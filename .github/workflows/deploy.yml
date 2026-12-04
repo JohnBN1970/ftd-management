@@ -2,6 +2,15 @@ name: FTD controlled deployment
 
 on:
   workflow_dispatch:
+    inputs:
+      operation:
+        description: 'Read-only VPS preflight or deploy'
+        required: true
+        type: choice
+        options:
+          - preflight
+          - deploy
+        default: preflight
 
 permissions:
   contents: read
@@ -28,7 +37,31 @@ jobs:
         working-directory: server
         run: python -m unittest discover -v
 
+  preflight:
+    needs: verify
+    if: inputs.operation == 'preflight'
+    runs-on: ubuntu-latest
+    environment: ftd-production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check SSH configuration
+        env:
+          DEPLOY_HOST: ${{ secrets.FTD_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.FTD_DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.FTD_DEPLOY_KEY }}
+          DEPLOY_HOST_KEY: ${{ secrets.FTD_DEPLOY_HOST_KEY }}
+        run: |
+          for var in DEPLOY_HOST DEPLOY_USER DEPLOY_KEY DEPLOY_HOST_KEY; do
+            if [ -z "${!var}" ]; then echo "::error::Missing $var"; exit 1; fi
+          done
+          install -m 700 -d ~/.ssh
+          printf '%s\\n' "$DEPLOY_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\\n' "$DEPLOY_HOST_KEY" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" 'bash -s' < scripts/ftd-deploy-preflight.sh
   deploy:
+    if: inputs.operation == 'deploy' && false
     needs: verify
     runs-on: ubuntu-latest
     environment: ftd-production
