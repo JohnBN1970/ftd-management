@@ -7,6 +7,7 @@ let denied=[],token='',role='',rows=[],current='',works=[],people=[],epoch=0;
 const el=id=>document.getElementById(id);
 function node(tag,text,parent){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(parent)parent.append(n);return n}
 async function api(path,body){const h={};if(token)h.Authorization='Bearer '+token;if(body!==undefined)h['Content-Type']='application/json';const r=await fetch(path,{headers:h,method:body===undefined?'GET':'POST',body:body===undefined?undefined:JSON.stringify(body),cache:'no-store',redirect:'error'});if(!r.ok){const err=await r.json().catch(()=>({}));throw Error(err.error||({401:'Aanmelding vereist of verlopen',403:'Geen toegang',409:'Gegevens gewijzigd of actie niet toegestaan',400:'Ongeldige invoer',429:'Te veel aanmeldpogingen'})[r.status]||'Serverfout '+r.status)}return r.json()}
+async function apiDelete(path){const r=await fetch(path,{method:'DELETE',headers:{Authorization:'Bearer '+token},cache:'no-store',redirect:'error'});if(!r.ok)throw Error('Verwijderen mislukt ('+r.status+')');return r.json()}
 function run(fn){return async e=>{if(e)e.preventDefault();el('error').textContent='';try{await fn(e)}catch(err){el('error').textContent=err.message}}}
 function button(parent,label,fn){const b=node('button',label,parent);b.type='button';b.onclick=run(fn);return b}
 const admin=()=>['directie','administratie'].includes(role),planner=()=>['directie','planner'].includes(role);
@@ -17,7 +18,7 @@ function form(fields,submit,label){const f=node('form',undefined,el('actions'));
 const workField=['work','Werk','',[]],personField=['person','Medewerker','',[]],dayField=['day','Datum','date'];
 async function show(path,label){const ticket=++epoch;const data=path==='/invoices/new'?[]:await api(path);const lists= ['/planning','/assignments','/hours','/invoices','/billing/settings'].includes(path)?await Promise.all([api('/works'),api('/people')]):[[],[]];if(ticket!==epoch)return;current=path;rows=Array.isArray(data)?data:[data];[works,people]=lists;el('heading').textContent=label;el('actions').replaceChildren();el('data').replaceChildren();workField[3]=works;personField[3]=people;
 if(path==='/invoices/new'){
- const a=el('actions'),out=el('data');const [projects,issued]=await Promise.all([api('/works'),api('/invoices')]);
+ const a=el('actions'),out=el('data');const [projects,issued,drafts]=await Promise.all([api('/works'),api('/invoices'),api('/invoices/drafts')]);
  if(ticket!==epoch)return;
  const f=node('form',undefined,a);
  node('h3','Factuur maken',f);
@@ -38,6 +39,36 @@ if(path==='/invoices/new'){
  const save=node('button','Factuur maken',f);save.type='submit';
  const sync=()=>{const isHours=type.value==='uren';hourFields.hidden=!isHours;customer.required=!isHours;lines.hidden=isHours;vat.parentElement.hidden=isHours;g.parentElement.hidden=isHours;term.parentElement.hidden=isHours;customer.parentElement.hidden=isHours;week.required=isHours;for(const row of lines.children){row.children[0].required=!isHours;row.children[1].required=!isHours}};
  type.onchange=sync;sync();
+ let activeDraft=null;
+ const toolbar=node('div',undefined,a);toolbar.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:12px 0';
+ const draftData=()=>({type:type.value,work:+project.value,customer:customer.value,vat:vat.value,g_percent:+g.value,term:+term.value,week:+week.value,lines:[...lines.children].map(row=>({description:row.children[0].value,amount:row.children[1].value}))});
+ const loadDraft=d=>{
+  activeDraft=d.id??null;type.value=d.type||'overig';project.value=d.work;
+  customer.value=d.customer||'';vat.value=d.vat||'21';g.value=d.g_percent??0;term.value=d.term??30;week.value=d.week??1;
+  lines.replaceChildren();for(const line of d.lines||[]){addLine();const row=lines.lastElementChild;row.children[0].value=line.description;row.children[1].value=line.amount}
+  if(!lines.children.length)addLine();sync();
+ };
+ const resetDraft=()=>{activeDraft=null;f.reset();type.value='overig';lines.replaceChildren();addLine();sync()};
+ button(toolbar,'Nieuw',resetDraft);
+ button(toolbar,'Bewerken',()=>{if(activeDraft===null)throw Error('Selecteer eerst een concept uit de lijst hieronder');node('p','Concept '+activeDraft+' staat klaar om te bewerken.',a)});
+ button(toolbar,'Kopiëren',()=>{activeDraft=null;node('p','Kopie gemaakt als nieuw concept. Klik op Concept opslaan.',a)});
+ button(toolbar,'Verwijderen',async()=>{
+  if(activeDraft===null)throw Error('Selecteer eerst een concept om te verwijderen');
+  if(!confirm('Dit concept definitief verwijderen?'))return;
+  await apiDelete('/invoices/drafts/'+activeDraft);await show('/invoices/new','Facturatie');
+ });
+ button(toolbar,'Concept opslaan',async()=>{
+  const d=draftData();if(activeDraft!==null)d.id=activeDraft;
+  const result=await api('/invoices/drafts',d);activeDraft=result.id;await show('/invoices/new','Facturatie');
+ });
+ const draftsSection=node('section',undefined,a);node('h3','Conceptfacturen',draftsSection);
+ if(!drafts.length)node('p','Geen opgeslagen concepten.',draftsSection);
+ for(const d of drafts){const line=node('p','Concept '+d.id+' — '+(projects.find(w=>w.id===d.work)?.name||'Werk '+d.work)+' — '+d.type+' ',draftsSection);
+  button(line,'Bewerken',()=>loadDraft(d));
+  button(line,'Kopiëren',()=>{loadDraft(d);activeDraft=null});
+  button(line,'Verwijderen',async()=>{if(!confirm('Concept verwijderen?'))return;await apiDelete('/invoices/drafts/'+d.id);await show('/invoices/new','Facturatie')});
+ }
+ 
  f.onsubmit=run(async e=>{e.preventDefault();if(!confirm('Factuur definitief aanmaken?'))return;save.disabled=true;try{
  let result;
  if(type.value==='uren'){
