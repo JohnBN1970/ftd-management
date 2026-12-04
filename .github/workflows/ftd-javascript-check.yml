@@ -1,0 +1,57 @@
+name: FTD JavaScript syntax
+
+on:
+  pull_request:
+    paths:
+      - 'server/templates/index.html'
+      - '.github/workflows/ftd-javascript-check.yml'
+  workflow_dispatch:
+
+jobs:
+  javascript:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Extract and validate inline JavaScript
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          import subprocess
+          import tempfile
+
+          html = Path("server/templates/index.html").read_text()
+          scripts = re.findall(
+              r'<script\b([^>]*)>(.*?)</script\s*>',
+              html,
+              flags=re.I | re.S
+          )
+
+          scripts = [
+              body for attrs, body in scripts
+              if body.strip()
+              and not re.search(
+                  r'\bsrc\s*=',
+                  attrs,
+                  flags=re.I
+              )
+          ]
+
+          assert scripts, "Geen inline JavaScript gevonden"
+
+          with tempfile.TemporaryDirectory() as d:
+              for i, script in enumerate(scripts):
+                  file = Path(d) / f"script_{i}.js"
+                  file.write_text(script)
+                  subprocess.run(
+                      ["node", "--check", str(file)],
+                      check=True
+                  )
+
+          print("JAVASCRIPT_SYNTAX=PASS")
+          PY
