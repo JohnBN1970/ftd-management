@@ -1,0 +1,23 @@
+[Unit]
+Description=FTD Management
+After=network.target
+
+[Service]
+Type=simple
+User=ftd
+Group=ftd
+WorkingDirectory=/srv/ftd/management/server
+Environment=FTD_DB=/srv/ftd/data/ftd.sqlite
+Environment=FTD_COMPANY_CONFIG=/srv/ftd/data/company.json
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/srv/ftd/venv/bin/gunicorn --workers 2 --bind 127.0.0.1:8765 --timeout 60 wsgi:app
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/ftd/data /srv/ftd/logs
+
+[Install]
+WantedBy=multi-user.target
