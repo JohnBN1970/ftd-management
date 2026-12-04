@@ -1,0 +1,181 @@
+import os,sqlite3,secrets,hashlib,time,json
+from flask import Flask,request,jsonify,abort,Response
+from werkzeug.security import generate_password_hash,check_password_hash
+from security_headers import install
+app=Flask(__name__)
+install(app)
+app.config['MAX_CONTENT_LENGTH']=2*1024*1024
+DB=os.environ.get('FTD_DB','ftd.sqlite')
+def db():
+ c=sqlite3.connect(DB,timeout=15); c.row_factory=sqlite3.Row; c.execute('PRAGMA foreign_keys=ON'); return c
+def init():
+ from assignments import init_assignments
+ from billing import init_billing
+ from finance import init_finance
+ with db() as c:
+  c.executescript("""CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY,password TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('directie','planner','administratie','uitvoerder')),active INTEGER DEFAULT 1); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,name TEXT REFERENCES users(name),expires INTEGER); CREATE TABLE IF NOT EXISTS people(id INTEGER PRIMARY KEY,name TEXT UNIQUE NOT NULL,inkoop REAL,verkoop REAL); CREATE TABLE IF NOT EXISTS works(id INTEGER PRIMARY KEY,name TEXT UNIQUE NOT NULL); CREATE TABLE IF NOT EXISTS hours(id INTEGER PRIMARY KEY,person INTEGER REFERENCES people(id),work INTEGER REFERENCES works(id),day TEXT NOT NULL,hours REAL CHECK(hours>=0 AND hours<=24),owner TEXT REFERENCES users(name),status TEXT DEFAULT 'open',UNIQUE(person,work,day)); CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,actor TEXT,action TEXT,stamp TEXT DEFAULT CURRENT_TIMESTAMP); CREATE TABLE IF NOT EXISTS planning(work INTEGER REFERENCES works(id),week INTEGER CHECK(week BETWEEN 1 AND 52),count REAL CHECK(count>=0),PRIMARY KEY(work,week)); CREATE TABLE IF NOT EXISTS work_access(name TEXT REFERENCES users(name),work INTEGER REFERENCES works(id),PRIMARY KEY(name,work)); CREATE TABLE IF NOT EXISTS login_attempts(name TEXT,stamp INTEGER); CREATE INDEX IF NOT EXISTS login_attempts_idx ON login_attempts(name,stamp);""")
+  init_assignments(c); init_billing(c); init_finance(c)
+def tokenhash():
+ return hashlib.sha256(request.headers.get('Authorization','').removeprefix('Bearer ').encode()).hexdigest()
+def auth(*roles):
+ with db() as c: u=c.execute('SELECT u.name,u.role FROM sessions s JOIN users u ON u.name=s.name WHERE s.token=? AND s.expires>? AND u.active=1',(tokenhash(),time.time())).fetchone()
+ if not u: abort(401)
+ if roles and u['role'] not in roles: abort(403)
+ return u
+def payload():
+ d=request.get_json()
+ if not isinstance(d,dict): abort(400)
+ return d
+@app.get('/health')
+def health(): return 'FTD-ready'
+@app.post('/login')
+def login():
+ d=payload(); name=d.get('name'); pw=d.get('password')
+ if not isinstance(name,str) or len(name)>128 or not isinstance(pw,str) or len(pw)>1024: abort(400)
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE'); now=int(time.time())
+  c.execute('DELETE FROM login_attempts WHERE stamp<?',(now-900,))
+  if c.execute('SELECT count(*) FROM login_attempts WHERE name=?',(name.lower(),)).fetchone()[0]>=5: abort(429)
+  c.execute('INSERT INTO login_attempts VALUES(?,?)',(name.lower(),now))
+ with db() as c:
+  u=c.execute('SELECT * FROM users WHERE name=? AND active=1',(name,)).fetchone()
+  if not u or not check_password_hash(u['password'],pw): abort(401)
+  t=secrets.token_urlsafe(32); c.execute('INSERT INTO sessions VALUES(?,?,?)',(hashlib.sha256(t.encode()).hexdigest(),name,now+3600))
+ return jsonify(token=t,role=u['role'])
+@app.post('/logout')
+def logout():
+ auth()
+ with db() as c: c.execute('DELETE FROM sessions WHERE token=?',(tokenhash(),))
+ return jsonify(ok=True)
+@app.get('/people')
+def people():
+ u=auth()
+ with db() as c:
+  if u['role']=='uitvoerder': return jsonify([dict(r) for r in c.execute('SELECT DISTINCT p.id,p.name FROM people p JOIN assignments a ON a.person=p.id JOIN work_access w ON w.work=a.work WHERE w.name=?',(u['name'],))])
+  cols={'directie':'id,name,inkoop,verkoop','administratie':'id,name,verkoop'}.get(u['role'],'id,name')
+  return jsonify([dict(r) for r in c.execute('SELECT '+cols+' FROM people ORDER BY name')])
+@app.get('/works')
+def works():
+ u=auth()
+ with db() as c:
+  if u['role']=='uitvoerder': return jsonify([dict(r) for r in c.execute('SELECT w.* FROM works w JOIN work_access a ON a.work=w.id WHERE a.name=? ORDER BY w.name',(u['name'],))])
+  return jsonify([dict(r) for r in c.execute('SELECT * FROM works ORDER BY name')])
+@app.get('/planning')
+def planning():
+ auth('directie','planner','administratie')
+ with db() as c: return jsonify([dict(r) for r in c.execute('SELECT * FROM planning')])
+def mutate(fn,roles,batch=False,limit=5000):
+ u=auth(*roles); rows=request.get_json() if batch else [payload()]
+ if not isinstance(rows,list) or len(rows)>limit: abort(400)
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   for d in rows: fn(c,d,u)
+ except (ValueError,KeyError,TypeError,sqlite3.IntegrityError): abort(400)
+ except RuntimeError: abort(409)
+ return jsonify(ok=True,count=len(rows))
+def plan(c,d,u):
+ from mutations import change_plan
+ change_plan(c,d['work'],d['week'],d['count'],d['expected'],u['name'])
+@app.post('/planning')
+def plan_write(): return mutate(plan,('directie','planner'))
+@app.post('/planning/batch')
+def plan_batch(): return mutate(plan,('directie','planner'),True,10000)
+def hour(c,d,u):
+ from access import allowed
+ from hours_chain import record
+ if u['role']=='uitvoerder' and not allowed(c,u['name'],d['work'],d['person']): abort(403)
+ record(c,d['person'],d['work'],d['day'],d['hours'],u['name'],d.get('expected'))
+@app.post('/hours')
+def hours_write(): return mutate(hour,('directie','administratie','uitvoerder'))
+@app.post('/hours/batch')
+def hours_batch(): return mutate(hour,('directie','administratie','uitvoerder'),True)
+@app.get('/hours')
+def hours_read():
+ u=auth(); q='SELECT * FROM hours'; args=()
+ if u['role']=='uitvoerder': q+=' WHERE owner=? AND work IN (SELECT work FROM work_access WHERE name=?)'; args=(u['name'],u['name'])
+ with db() as c: return jsonify([dict(r) for r in c.execute(q,args)])
+@app.get('/week/<int:week>')
+def week_read(week):
+ auth('directie','administratie','planner')
+ from hours_chain import week_rows
+ if not 1<=week<=52: abort(400)
+ with db() as c: return jsonify(week_rows(c,week))
+@app.post('/approve/<int:id>')
+def approve(id):
+ u=auth('directie','administratie')
+ with db() as c:
+  r=c.execute("UPDATE hours SET status='approved' WHERE id=? AND status='open' AND owner<>?",(id,u['name']))
+  if r.rowcount!=1: abort(409)
+  c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'approved {id}'))
+ return jsonify(ok=True)
+@app.get('/assignments')
+def assignments_read():
+ auth('directie','planner','administratie')
+ from assignments import overview
+ with db() as c: return jsonify(overview(c))
+@app.post('/assignments')
+def assignments_write():
+ from assignments import assign
+ return mutate(lambda c,d,u:assign(c,d['person'],d['work'],d['day'],d['planned'],d['expected'],u['name']),('directie','planner'))
+@app.post('/invoices')
+def invoice_issue():
+ u=auth('directie','administratie'); d=payload()
+ from billing import issue
+ from documents import archive
+ try:
+  with db() as c:
+   result=issue(c,d['work'],d['week'],u['name'],d['expected_ids'])
+   archive(c,result['number'])
+ except (ValueError,TypeError,KeyError,sqlite3.IntegrityError): abort(400)
+ except RuntimeError: abort(409)
+ return jsonify(result)
+@app.get('/invoices')
+def invoice_list():
+ auth('directie','administratie')
+ with db() as c: return jsonify([json.loads(r[0]) for r in c.execute('SELECT snapshot FROM invoices ORDER BY id')])
+@app.get('/invoices/<number>/documents/<kind>')
+def invoice_document(number,kind):
+ auth('directie','administratie')
+ from documents import archive,draft
+ if kind not in ('invoice','weekstaat','email') or not number.isdigit(): abort(404)
+ try:
+  with db() as c: data=draft(c,number) if kind=='email' else archive(c,number)[0 if kind=='invoice' else 1]
+ except ValueError: abort(404)
+ ext='eml' if kind=='email' else 'pdf'
+ return Response(data,mimetype='message/rfc822' if kind=='email' else 'application/pdf',headers={'Content-Disposition':f'attachment; filename="{kind}-{number}.{ext}"'})
+@app.get('/finance/ledger')
+def finance_ledger():
+ auth('directie','administratie')
+ from finance import ledger
+ with db() as c: return jsonify(ledger(c))
+@app.get('/finance/dashboard')
+def finance_dashboard():
+ auth('directie')
+ from finance import dashboard
+ with db() as c: return jsonify(dashboard(c))
+@app.post('/finance/payments')
+def finance_payment():
+ u=auth('directie','administratie'); d=payload()
+ from finance import payment
+ try:
+  with db() as c: payment(c,d['number'],d['reference'],d['day'],d['amount_cents'],d['account'],u['name'])
+ except (ValueError,TypeError,KeyError,sqlite3.IntegrityError): abort(400)
+ return jsonify(ok=True)
+@app.get('/work-access')
+def access_read():
+ auth('directie')
+ with db() as c: return jsonify([dict(r) for r in c.execute('SELECT * FROM work_access ORDER BY name,work')])
+@app.post('/work-access')
+def access_write():
+ from access import set_access
+ return mutate(lambda c,d,u:set_access(c,d['name'],d['work'],d['enabled'],u['name']),('directie',))
+if __name__=='__main__':
+ import argparse,getpass
+ p=argparse.ArgumentParser(); p.add_argument('--user'); p.add_argument('--role',choices=['directie','planner','administratie','uitvoerder']); a=p.parse_args(); init()
+ if a.user:
+  if not a.role: p.error('--role required')
+  pw=getpass.getpass('Password: ')
+  if len(pw)<14: p.error('Minimum 14 characters')
+  with db() as c: c.execute('INSERT INTO users(name,password,role) VALUES(?,?,?)',(a.user,generate_password_hash(pw),a.role))
+ else: app.run(host='127.0.0.1',port=8765,debug=False)
