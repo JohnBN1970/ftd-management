@@ -42,6 +42,7 @@ def login():
  with db() as c:
   u=c.execute('SELECT * FROM users WHERE name=? AND active=1',(name,)).fetchone()
   if not u or not check_password_hash(u['password'],pw): abort(401)
+  c.execute('DELETE FROM login_attempts WHERE name=?',(name.lower(),))
   t=secrets.token_urlsafe(32); c.execute('INSERT INTO sessions VALUES(?,?,?)',(hashlib.sha256(t.encode()).hexdigest(),name,now+3600))
  return jsonify(token=t,role=u['role'])
 @app.post('/logout')
