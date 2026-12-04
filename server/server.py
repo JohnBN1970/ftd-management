@@ -1,5 +1,5 @@
 import os,sqlite3,secrets,hashlib,time,json
-from flask import Flask,request,jsonify,abort,Response
+from flask import Flask,request,jsonify,abort,Response,render_template
 from werkzeug.security import generate_password_hash,check_password_hash
 from security_headers import install
 app=Flask(__name__)
@@ -26,6 +26,8 @@ def payload():
  d=request.get_json()
  if not isinstance(d,dict): abort(400)
  return d
+@app.get('/')
+def index(): return render_template('index.html')
 @app.get('/health')
 def health(): return 'FTD-ready'
 @app.post('/login')
