@@ -1,0 +1,44 @@
+import os,tempfile,unittest
+from werkzeug.security import generate_password_hash
+import server
+
+class ApiTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.old=server.DB
+        server.DB=os.path.join(self.tmp.name,'test.sqlite')
+        server.init()
+        with server.db() as c:
+            for name,role in [('director','directie'),('worker','uitvoerder'),('planner','planner')]:
+                c.execute('INSERT INTO users(name,password,role) VALUES(?,?,?)',(name,generate_password_hash('test-only-password'),role))
+        self.client=server.app.test_client()
+    def tearDown(self):
+        server.DB=self.old
+        self.tmp.cleanup()
+    def login(self,name):
+        r=self.client.post('/login',json={'name':name,'password':'test-only-password'})
+        self.assertEqual(r.status_code,200)
+        return {'Authorization':'Bearer '+r.json['token']}
+    def test_health(self):
+        r=self.client.get('/health')
+        self.assertEqual(r.status_code,200)
+        self.assertEqual(r.headers['Cache-Control'],'no-store')
+    def test_anonymous(self):
+        for path in ['/people','/works','/planning','/hours','/invoices','/finance/ledger','/work-access']:
+            self.assertEqual(self.client.get(path).status_code,401,path)
+    def test_roles(self):
+        h=self.login('worker')
+        for path in ['/invoices','/finance/ledger','/finance/dashboard','/work-access','/planning']:
+            self.assertEqual(self.client.get(path,headers=h).status_code,403,path)
+        h=self.login('director')
+        self.assertEqual(self.client.get('/work-access',headers=h).status_code,200)
+    def test_logout(self):
+        h=self.login('director')
+        self.assertEqual(self.client.post('/logout',headers=h).status_code,200)
+        self.assertEqual(self.client.get('/people',headers=h).status_code,401)
+    def test_rate_limit(self):
+        for i in range(5):
+            self.assertEqual(self.client.post('/login',json={'name':'unknown','password':'wrong'}).status_code,401)
+        self.assertEqual(self.client.post('/login',json={'name':'unknown','password':'wrong'}).status_code,429)
+
+if __name__=='__main__': unittest.main(verbosity=2)
