@@ -121,6 +121,10 @@ def assignments_read():
 def assignments_write():
  from assignments import assign
  return mutate(lambda c,d,u:assign(c,d['person'],d['work'],d['day'],d['planned'],d['expected'],u['name']),('directie','planner'))
+@app.post('/assignments/batch')
+def assignments_batch():
+ from assignments import assign
+ return mutate(lambda c,d,u:assign(c,d['person'],d['work'],d['day'],d['planned'],d['expected'],u['name']),('directie','planner'),True)
 @app.post('/invoices')
 def invoice_issue():
  u=auth('directie','administratie'); d=payload()
