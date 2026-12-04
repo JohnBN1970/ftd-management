@@ -172,6 +172,41 @@ def access_read():
 def access_write():
  from access import set_access
  return mutate(lambda c,d,u:set_access(c,d['name'],d['work'],d['enabled'],u['name']),('directie',))
+@app.post('/works/manage')
+def manage_work():
+ u=auth('directie','administratie'); d=payload()
+ name=d.get('name')
+ if not isinstance(name,str) or not name.strip() or len(name)>200: abort(400)
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   if d.get('id') is None: ident=c.execute('INSERT INTO works(name) VALUES(?)',(name.strip(),)).lastrowid
+   else:
+    ident=d['id']
+    if c.execute('UPDATE works SET name=? WHERE id=? AND name=?',(name.strip(),ident,d.get('expected_name'))).rowcount!=1: abort(409)
+   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'work manage {ident}'))
+ except sqlite3.IntegrityError: abort(409)
+ return jsonify(id=ident)
+@app.post('/people/manage')
+def manage_person():
+ u=auth('directie'); d=payload()
+ name=d.get('name')
+ if not isinstance(name,str) or not name.strip() or len(name)>200: abort(400)
+ import math
+ for k in ('inkoop','verkoop'):
+  v=d.get(k)
+  if type(v) not in (int,float) or not math.isfinite(v) or v<0: abort(400)
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   if d.get('id') is None: ident=c.execute('INSERT INTO people(name,inkoop,verkoop) VALUES(?,?,?)',(name.strip(),d['inkoop'],d['verkoop'])).lastrowid
+   else:
+    ident=d['id']; old=d.get('expected')
+    if not isinstance(old,dict): abort(400)
+    if c.execute('UPDATE people SET name=?,inkoop=?,verkoop=? WHERE id=? AND name=? AND inkoop IS ? AND verkoop IS ?',(name.strip(),d['inkoop'],d['verkoop'],ident,old.get('name'),old.get('inkoop'),old.get('verkoop'))).rowcount!=1: abort(409)
+   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'person manage {ident}'))
+ except sqlite3.IntegrityError: abort(409)
+ return jsonify(id=ident)
 if __name__=='__main__':
  import argparse,getpass
  p=argparse.ArgumentParser(); p.add_argument('--user'); p.add_argument('--role',choices=['directie','planner','administratie','uitvoerder']); a=p.parse_args(); init()
