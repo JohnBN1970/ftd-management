@@ -279,6 +279,34 @@ def billing_contracts_write():
  except (ValueError,KeyError,TypeError,OverflowError,sqlite3.IntegrityError): abort(400)
  return jsonify(ok=True),201
 
+@app.post('/billing/contracts/<int:contract_id>/changes')
+def billing_change_create(contract_id):
+ u=auth('directie','administratie')
+ from billing_contracts import money_cents
+ d=payload()
+ try:
+  description=d['description']
+  if not isinstance(description,str) or not description.strip() or len(description)>1000: abort(400)
+  amount=money_cents(d['amount'])
+  if amount<=0: abort(400)
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   if not c.execute('SELECT 1 FROM billing_contracts WHERE id=?',(contract_id,)).fetchone(): abort(404)
+   c.execute('INSERT INTO billing_change_orders(contract_id,description,amount_cents) VALUES(?,?,?)',(contract_id,description.strip(),amount))
+   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'meerwerk concept '+str(contract_id)))
+ except (ValueError,TypeError,KeyError,OverflowError,sqlite3.IntegrityError): abort(400)
+ return jsonify(ok=True),201
+
+@app.post('/billing/changes/<int:change_id>/approve')
+def billing_change_approve(change_id):
+ u=auth('directie')
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  cur=c.execute("UPDATE billing_change_orders SET status='approved',approved_by=?,approved_at=CURRENT_TIMESTAMP WHERE id=? AND status='draft'",(u['name'],change_id))
+  if cur.rowcount!=1: abort(409)
+  c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'meerwerk goedgekeurd '+str(change_id)))
+ return jsonify(ok=True)
+
 @app.get('/billing/settings')
 def billing_settings_read():
  auth('directie','administratie')
@@ -365,7 +393,7 @@ def users_manage():
   c.execute('DELETE FROM sessions WHERE name=?',(name,))
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'account beheer '+name))
  return jsonify(ok=True)
-RESTRICTABLE={'planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch','hours_read','hours_write','hours_batch','week_read','hours_roster','approve','invoice_issue','invoice_list','invoice_document','finance_ledger','finance_payment','billing_settings_read','billing_settings_write','billing_contracts_read','billing_contracts_write','manage_work'}
+RESTRICTABLE={'planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch','hours_read','hours_write','hours_batch','week_read','hours_roster','approve','invoice_issue','invoice_list','invoice_document','finance_ledger','finance_payment','billing_settings_read','billing_settings_write','billing_contracts_read','billing_contracts_write','billing_change_create','billing_change_approve','manage_work'}
 @app.get('/users/rights')
 def user_rights_read():
  auth('directie')
