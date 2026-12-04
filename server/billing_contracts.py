@@ -99,3 +99,34 @@ def issue_milestone(c, milestone_id, actor):
     if changed.rowcount!=1:
         raise RuntimeError("Termijnstatus is gewijzigd")
     return json.loads(snapshot)
+
+def issue_change_order(c, change_id, actor):
+    """Reserve approved change order exactly once; caller owns transaction."""
+    import json
+    row=c.execute("""SELECT x.id,x.contract_id,x.description,x.amount_cents,
+      x.status,k.work FROM billing_change_orders x
+      JOIN billing_contracts k ON k.id=x.contract_id WHERE x.id=?""",
+      (change_id,)).fetchone()
+    if row is None:
+        raise ValueError("Meerwerk bestaat niet")
+    if row["status"]!="approved":
+        raise RuntimeError("Meerwerk is niet goedgekeurd of al verwerkt")
+    c.execute("""CREATE TABLE IF NOT EXISTS billing_issued_items (
+        id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('termijn','meerwerk')),
+        source_id INTEGER NOT NULL, work INTEGER NOT NULL,
+        amount_cents INTEGER NOT NULL CHECK(amount_cents>=0),
+        snapshot TEXT NOT NULL, issued_by TEXT NOT NULL,
+        issued_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(kind,source_id))""")
+    snapshot=json.dumps({"kind":"meerwerk","contract_id":row["contract_id"],
+      "description":row["description"],"work":row["work"],
+      "amount_cents":row["amount_cents"]},sort_keys=True)
+    c.execute("""INSERT INTO billing_issued_items
+      (kind,source_id,work,amount_cents,snapshot,issued_by)
+      VALUES('meerwerk',?,?,?,?,?)""",
+      (change_id,row["work"],row["amount_cents"],snapshot,actor))
+    changed=c.execute("""UPDATE billing_change_orders SET status='invoiced'
+      WHERE id=? AND status='approved'""",(change_id,))
+    if changed.rowcount!=1:
+        raise RuntimeError("Meerwerkstatus is gewijzigd")
+    return json.loads(snapshot)
