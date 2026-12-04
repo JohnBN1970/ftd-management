@@ -54,6 +54,28 @@ if(path==='/invoices/new'){
  }
  await show('/invoices/new','Facturatie');node('p','Factuur '+result.number+' aangemaakt.',el('actions'));
  }finally{save.disabled=false}});
+ if(role==='directie'){
+  const rates=await api('/finance/rates');if(ticket!==epoch)return;
+  const section=node('section',undefined,out);
+  node('h3','Interne tarieven en marges (alleen directie)',section);
+  node('p','Tarieven per uur. Dit overzicht wordt nooit op de klantfactuur afgedrukt.',section);
+  const table=node('table',undefined,section),head=node('tr',undefined,table);
+  for(const name of ['Medewerker','Inkoop','FTD-inkoop','Klantverkoop','Marge leverancier','Marge FTD','Totale marge',''])node('th',name,head);
+  const euro=value=>value===null?'Niet ingesteld':new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(value/100);
+  for(const r of rates){
+   const tr=node('tr',undefined,table);node('td',r.name,tr);
+   node('td',euro(r.original_cost_cents),tr);node('td',euro(r.ftd_buy_cents),tr);
+   node('td',euro(r.customer_sell_cents),tr);node('td',euro(r.supplier_margin_cents),tr);
+   node('td',euro(r.ftd_margin_cents),tr);node('td',euro(r.total_margin_cents),tr);
+   button(node('td',undefined,tr),'FTD-inkoop instellen',async()=>{
+    const value=prompt('Inkoopprijs voor FTD per uur (EUR)',r.ftd_buy_cents===null?'':String(r.ftd_buy_cents/100));
+    if(value===null)return;
+    if(!/^\\d+(?:[.,]\\d{1,2})?$/.test(value.trim()))throw Error('Ongeldig tarief');
+    await api('/finance/rates',{person:r.person,ftd_buy:value.replace(',','.')});
+    await show('/invoices/new','Facturatie');
+   });
+  }
+ }
  node('h3','Bestaande facturen',out);
  if(!issued.length)node('p','Nog geen facturen.',out);
  else {const table=node('table',undefined,out),head=node('tr',undefined,table);
