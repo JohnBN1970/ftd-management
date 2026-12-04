@@ -300,17 +300,30 @@ def users_list():
 def users_manage():
  u=auth('directie'); d=payload()
  name=d.get('name'); role=d.get('role'); pw=d.get('password',''); active=d.get('active',True)
+ if isinstance(name,str): name=name.strip()
+ rights=d.get('rights')
  if not isinstance(name,str) or not name.strip() or len(name)>128 or role not in ('planner','administratie','uitvoerder') or type(active) is not bool or not isinstance(pw,str) or (pw and not 14<=len(pw)<=1024): abort(400)
  with db() as c:
   c.execute('BEGIN IMMEDIATE')
   old=c.execute('SELECT role FROM users WHERE name=?',(name,)).fetchone()
   if old and old['role']=='directie': abort(403)
+  if d.get('create') and old: return jsonify(error='Gebruikersnaam bestaat al'),409
   if not old:
-   if not pw: abort(400)
+   if not pw: return jsonify(error='Wachtwoord verplicht voor nieuw account'),400
    c.execute('INSERT INTO users VALUES(?,?,?,?)',(name,generate_password_hash(pw),role,int(active)))
   else:
    c.execute('UPDATE users SET role=?,active=? WHERE name=?',(role,int(active),name))
    if pw: c.execute('UPDATE users SET password=? WHERE name=?',(generate_password_hash(pw),name))
+  if rights is not None:
+   if not isinstance(rights,dict): abort(400)
+   denied=rights.get('denied'); person=rights.get('person'); works=rights.get('works')
+   if not isinstance(denied,list) or any(not isinstance(x,str) or x not in RESTRICTABLE for x in denied) or not isinstance(works,list) or any(type(x) is not int for x in works): abort(400)
+   if person is not None and (role!='uitvoerder' or type(person) is not int or not c.execute('SELECT id FROM people WHERE id=?',(person,)).fetchone()): abort(400)
+   if role!='uitvoerder' and works: abort(400)
+   if any(not c.execute('SELECT id FROM works WHERE id=?',(w,)).fetchone() for w in works): abort(400)
+   c.execute('INSERT INTO user_restrictions VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET denied=excluded.denied,person=excluded.person',(name,json.dumps(sorted(set(denied))),person))
+   c.execute('DELETE FROM work_access WHERE name=?',(name,))
+   c.executemany('INSERT INTO work_access(name,work) VALUES(?,?)',[(name,w) for w in sorted(set(works))])
   c.execute('DELETE FROM sessions WHERE name=?',(name,))
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'account beheer '+name))
  return jsonify(ok=True)
