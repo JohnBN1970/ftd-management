@@ -1,0 +1,21 @@
+from datetime import date
+import math
+
+def record(c, person, work, day, hours, actor, expected=None):
+    d=date.fromisoformat(day)
+    if d.isocalendar().year!=2027 or type(person) is not int or type(work) is not int or type(hours) not in (int,float) or not math.isfinite(hours) or not 0<=hours<=24: raise ValueError('Ongeldige uren')
+    if not c.in_transaction: c.execute('BEGIN IMMEDIATE')
+    old=c.execute('SELECT hours,owner,status FROM hours WHERE person=? AND work=? AND day=?',(person,work,day)).fetchone()
+    if old and (old[1]!=actor or old[2]!='open' or old[0]!=expected): raise RuntimeError('Uren gewijzigd of afgesloten')
+    if not old and expected is not None: raise RuntimeError('Uren ontbreken')
+    total=c.execute('SELECT COALESCE(SUM(hours),0) FROM hours WHERE person=? AND day=? AND work<>?',(person,day,work)).fetchone()[0]
+    if total+hours>24: raise ValueError('Daglimiet')
+    c.execute('INSERT INTO hours(person,work,day,hours,owner) VALUES(?,?,?,?,?) ON CONFLICT(person,work,day) DO UPDATE SET hours=excluded.hours',(person,work,day,hours,actor))
+    c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(actor,f'uren {person}/{work}/{day}: {hours}'))
+
+def week_rows(c,week,actor=None):
+    start=date.fromisocalendar(2027,week,1); end=date.fromisocalendar(2027,week,7)
+    q='''WITH keys AS (SELECT person,work,day FROM assignments UNION SELECT person,work,day FROM hours) SELECT k.person,k.work,k.day,COALESCE(a.planned,0) planned,h.hours actual,h.status,h.owner FROM keys k LEFT JOIN assignments a USING(person,work,day) LEFT JOIN hours h USING(person,work,day) WHERE k.day BETWEEN ? AND ?'''
+    args=[str(start),str(end)]
+    if actor is not None: q+=' AND (h.owner=? OR h.owner IS NULL)'; args.append(actor)
+    return [dict(r) for r in c.execute(q+' ORDER BY k.work,k.person,k.day',args)]
