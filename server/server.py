@@ -207,6 +207,24 @@ def manage_person():
    c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'person manage {ident}'))
  except sqlite3.IntegrityError: abort(409)
  return jsonify(id=ident)
+@app.get('/billing/settings')
+def billing_settings_read():
+ auth('directie','administratie')
+ with db() as c: return jsonify([dict(r) for r in c.execute('SELECT * FROM billing_settings ORDER BY work')])
+@app.post('/billing/settings')
+def billing_settings_write():
+ u=auth('directie','administratie'); d=payload()
+ try:
+  work=d['work']; customer=d['customer']; g=d['g_percent']; vat=d['vat']; term=d['term']
+  if type(work) is not int or not isinstance(customer,str) or not customer.strip() or len(customer)>500 or type(g) is not int or not 0<=g<=100 or vat not in ('verlegd','21','9','0') or type(term) is not int or not 1<=term<=365: abort(400)
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   old=c.execute('SELECT * FROM billing_settings WHERE work=?',(work,)).fetchone()
+   if (dict(old) if old else None)!=d.get('expected'): abort(409)
+   c.execute('INSERT INTO billing_settings VALUES(?,?,?,?,?) ON CONFLICT(work) DO UPDATE SET customer=excluded.customer,g_percent=excluded.g_percent,vat=excluded.vat,term=excluded.term',(work,customer.strip(),g,vat,term))
+   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'billing settings {work}'))
+ except (KeyError,TypeError,sqlite3.IntegrityError): abort(400)
+ return jsonify(ok=True)
 if __name__=='__main__':
  import argparse,getpass
  p=argparse.ArgumentParser(); p.add_argument('--user'); p.add_argument('--role',choices=['directie','planner','administratie','uitvoerder']); a=p.parse_args(); init()
