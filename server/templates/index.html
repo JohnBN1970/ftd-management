@@ -44,7 +44,7 @@ if(path==='/invoices/new'){
   const w=+week.value;if(!Number.isInteger(w)||w<1||w>52)throw Error('Ongeldige week');
   const jan4=new Date(Date.UTC(2027,0,4));jan4.setUTCDate(jan4.getUTCDate()-(jan4.getUTCDay()+6)%7+(w-1)*7);
   const start=jan4.toISOString().slice(0,10);jan4.setUTCDate(jan4.getUTCDate()+6);const end=jan4.toISOString().slice(0,10);
-  const billed=new Set(issued.flatMap(r=>(r.lines||[]).map(l=>l.id)));
+  const billed=new Set(issued.flatMap(r=>(r.lines||[]).filter(l=>l.day&&l.id!=null).map(l=>l.id)));
   const eligible=(await api('/hours')).filter(r=>r.work===+project.value&&r.status==='approved'&&r.hours>0&&r.day>=start&&r.day<=end&&!billed.has(r.id));
   if(!eligible.length)throw Error('Geen factureerbare uren voor deze week');
   result=await api('/invoices',{work:+project.value,week:w,expected_ids:eligible.map(r=>r.id)});
