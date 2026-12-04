@@ -1,0 +1,65 @@
+"""Contract and billing-schedule foundation for FTD.
+
+This module does not issue invoices. Existing approved-hours invoices remain
+unchanged; invoice allocation is added only after explicit acceptance tests.
+"""
+from decimal import Decimal, ROUND_HALF_UP
+
+MODES = ("regie", "aanneemsom", "gemengd")
+KINDS = ("termijn", "meerwerk")
+
+def money_cents(value):
+    amount = Decimal(str(value))
+    if not amount.is_finite() or amount < 0:
+        raise ValueError("Bedrag moet positief of nul zijn")
+    return int((amount * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+def validate_schedule(terms):
+    """Validate an agreed payment schedule, using integer basis points."""
+    if not terms or sum(int(t["basis_points"]) for t in terms) != 10000:
+        raise ValueError("Termijnen moeten samen 100% bedragen")
+    for term in terms:
+        bp = term["basis_points"]
+        if not isinstance(bp, int) or isinstance(bp, bool) or bp <= 0:
+            raise ValueError("Elke termijn moet een positief percentage hebben")
+    return True
+
+def allocate_fixed_price(total_cents, terms):
+    validate_schedule(terms)
+    if not isinstance(total_cents, int) or total_cents < 0:
+        raise ValueError("Ongeldige aanneemsom")
+    amounts = [total_cents * t["basis_points"] // 10000 for t in terms]
+    amounts[-1] += total_cents - sum(amounts)
+    return amounts
+
+def init_contract_billing(c):
+    c.executescript("""
+    CREATE TABLE IF NOT EXISTS billing_contracts (
+        id INTEGER PRIMARY KEY,
+        work INTEGER NOT NULL UNIQUE REFERENCES works(id),
+        mode TEXT NOT NULL CHECK(mode IN ('regie','aanneemsom','gemengd')),
+        fixed_price_cents INTEGER NOT NULL DEFAULT 0 CHECK(fixed_price_cents>=0),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE IF NOT EXISTS billing_milestones (
+        id INTEGER PRIMARY KEY,
+        contract_id INTEGER NOT NULL REFERENCES billing_contracts(id),
+        sequence INTEGER NOT NULL CHECK(sequence>0),
+        label TEXT NOT NULL,
+        basis_points INTEGER NOT NULL CHECK(basis_points BETWEEN 1 AND 10000),
+        status TEXT NOT NULL DEFAULT 'planned'
+          CHECK(status IN ('planned','ready','invoiced')),
+        UNIQUE(contract_id,sequence)
+    );
+    CREATE TABLE IF NOT EXISTS billing_change_orders (
+        id INTEGER PRIMARY KEY,
+        contract_id INTEGER NOT NULL REFERENCES billing_contracts(id),
+        description TEXT NOT NULL,
+        amount_cents INTEGER NOT NULL CHECK(amount_cents>=0),
+        status TEXT NOT NULL DEFAULT 'draft'
+          CHECK(status IN ('draft','approved','invoiced')),
+        approved_by TEXT,
+        approved_at TEXT,
+        CHECK(status='draft' OR (approved_by IS NOT NULL AND approved_at IS NOT NULL))
+    );
+    """)
