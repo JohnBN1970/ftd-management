@@ -1,6 +1,10 @@
 name: Windows installer
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - 'windows/**'
+      - '.github/workflows/windows-build.yml'
 jobs:
   build:
     runs-on: windows-latest
