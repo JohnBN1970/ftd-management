@@ -19,6 +19,9 @@ def init():
   init_assignments(c); init_billing(c); init_contract_billing(c); init_invoice_links(c); init_finance(c)
   from rate_levels import init_rates
   init_rates(c)
+  c.execute("""CREATE TABLE IF NOT EXISTS invoice_drafts(
+   id INTEGER PRIMARY KEY, actor TEXT NOT NULL REFERENCES users(name),
+   payload TEXT NOT NULL, updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
   c.execute("CREATE TABLE IF NOT EXISTS user_restrictions(name TEXT PRIMARY KEY REFERENCES users(name), denied TEXT NOT NULL DEFAULT '[]', person INTEGER REFERENCES people(id))")
 def tokenhash():
  return hashlib.sha256(request.headers.get('Authorization','').removeprefix('Bearer ').encode()).hexdigest()
@@ -200,6 +203,53 @@ def manual_invoice_issue():
  except (ValueError,TypeError,KeyError,OverflowError,sqlite3.IntegrityError): abort(400)
  except RuntimeError: abort(409)
  return jsonify(result),201
+
+@app.get('/invoices/drafts')
+def invoice_drafts_list():
+ u=auth('directie','administratie')
+ with db() as c:
+  return jsonify([dict(id=r['id'],**json.loads(r['payload'])) for r in c.execute('SELECT id,payload FROM invoice_drafts WHERE actor=? ORDER BY id DESC',(u['name'],))])
+
+@app.post('/invoices/drafts')
+def invoice_drafts_save():
+ u=auth('directie','administratie'); d=payload()
+ kind=d.get('type')
+ if kind not in ('uren','regie','termijn','overig'): abort(400)
+ work=d.get('work')
+ if type(work) is not int: abort(400)
+ customer=d.get('customer','')
+ if not isinstance(customer,str) or len(customer)>500: abort(400)
+ lines=d.get('lines',[])
+ if not isinstance(lines,list) or len(lines)>100: abort(400)
+ for line in lines:
+  if not isinstance(line,dict) or not isinstance(line.get('description'),str) or len(line['description'])>1000: abort(400)
+  try:
+   from manual_invoice import amount_cents
+   amount_cents(line.get('amount'))
+  except (ValueError,TypeError): abort(400)
+ if d.get('vat') not in ('0','9','21','verlegd'): abort(400)
+ if type(d.get('g_percent')) is not int or not 0<=d['g_percent']<=100: abort(400)
+ if type(d.get('term')) is not int or not 1<=d['term']<=365: abort(400)
+ if type(d.get('week')) is not int or not 1<=d['week']<=52: abort(400)
+ clean={key:d[key] for key in ('type','work','customer','lines','vat','g_percent','term','week')}
+ with db() as c:
+  if not c.execute('SELECT 1 FROM works WHERE id=?',(work,)).fetchone(): abort(400)
+  if d.get('id') is None:
+   ident=c.execute('INSERT INTO invoice_drafts(actor,payload) VALUES(?,?)',(u['name'],json.dumps(clean))).lastrowid
+  else:
+   if type(d['id']) is not int: abort(400)
+   ident=d['id']
+   if c.execute("UPDATE invoice_drafts SET payload=?,updated=CURRENT_TIMESTAMP WHERE id=? AND actor=?",(json.dumps(clean),ident,u['name'])).rowcount!=1: abort(404)
+  c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'invoice draft saved '+str(ident)))
+ return jsonify(id=ident)
+
+@app.delete('/invoices/drafts/<int:ident>')
+def invoice_drafts_delete(ident):
+ u=auth('directie','administratie')
+ with db() as c:
+  if c.execute('DELETE FROM invoice_drafts WHERE id=? AND actor=?',(ident,u['name'])).rowcount!=1: abort(404)
+  c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'invoice draft deleted '+str(ident)))
+ return jsonify(ok=True)
 
 @app.get('/invoices')
 def invoice_list():
