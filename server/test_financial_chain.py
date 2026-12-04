@@ -1,0 +1,50 @@
+import os,json,hashlib
+from datetime import date
+from pathlib import Path
+from unittest.mock import patch
+from email import policy
+from email.parser import BytesParser
+import test_api
+import server
+
+class FinancialChain(test_api.ApiTest):
+    def test_invoice_to_payment(self):
+        with server.db() as c:
+            c.execute("INSERT INTO people VALUES(1,'Synthetic person',20,40)")
+            c.execute("INSERT INTO works VALUES(1,'Synthetic work')")
+            c.execute("INSERT INTO billing_settings VALUES(1,'Synthetic customer',30,'21',30)")
+            c.execute("INSERT INTO hours(person,work,day,hours,owner,status) VALUES(1,1,'2027-01-04',8,'worker','approved')")
+        cfg=Path(self.tmp.name)/'company.json'
+        cfg.write_text(json.dumps(dict(name='Test company',address='Test address',kvk='TEST',vat='TEST',email='test@example.invalid',iban='TEST-REGULAR',g_iban='TEST-G')))
+        h=self.login('director')
+        def post(path,data,status=200):
+            r=self.client.post(path,json=data,headers=h)
+            self.assertEqual(r.status_code,status,(path,r.get_data(as_text=True)))
+            return r.json
+        with patch.dict(os.environ,{'FTD_COMPANY_CONFIG':str(cfg)}):
+            s=post('/invoices',dict(work=1,week=1,expected_ids=[1]))
+            self.assertEqual((s['net_cents'],s['vat_cents'],s['total_cents'],s['g_cents'],s['regular_cents']),(32000,6720,38720,9600,29120))
+            n=s['number']
+            post('/invoices',dict(work=1,week=1,expected_ids=[1]),409)
+            base='/invoices/'+n+'/documents/'
+            for kind in ('invoice','weekstaat'):
+                r=self.client.get(base+kind,headers=h)
+                self.assertEqual(r.status_code,200)
+                self.assertTrue(r.data.startswith(b'%PDF'))
+                self.assertEqual(r.data,self.client.get(base+kind,headers=h).data)
+            r=self.client.get(base+'email',headers=h)
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(len(list(BytesParser(policy=policy.default).parsebytes(r.data).iter_attachments())),2)
+            with server.db() as c:
+                a,b,ah,bh=c.execute('SELECT invoice,weekstaat,invoice_hash,week_hash FROM invoice_documents').fetchone()
+                self.assertEqual(hashlib.sha256(a).hexdigest(),ah)
+                self.assertEqual(hashlib.sha256(b).hexdigest(),bh)
+            def pay(ref,amount,account,status=200):
+                post('/finance/payments',dict(number=n,reference=ref,day=str(date.today()),amount_cents=amount,account=account),status)
+            pay('TEST-1',29120,'regular')
+            pay('TEST-2',9601,'g',400)
+            pay('TEST-3',9600,'g')
+            row=self.client.get('/finance/ledger',headers=h).json[0]
+            self.assertEqual(row['open_cents'],0)
+            self.assertEqual(row['status'],'betaald')
+            self.assertEqual(self.client.get('/finance/dashboard',headers=h).json['paid_cents'],38720)
