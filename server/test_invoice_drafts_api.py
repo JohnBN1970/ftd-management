@@ -46,6 +46,21 @@ class InvoiceDraftAPITests(unittest.TestCase):
   self.assertEqual(self.call('DELETE',f'/invoices/drafts/{ident}',who='other').status_code,404)
   self.assertEqual(self.call('DELETE',f'/invoices/drafts/{ident}').status_code,200)
   self.assertEqual(len(self.call('GET','/invoices/drafts').json),1)
+ def test_invoice_year_and_iso_week_validation(self):
+  from datetime import date
+  from billing import issue
+  with ftd.db() as conn:
+   conn.execute("INSERT INTO billing_settings(work,customer,g_percent,vat,term) VALUES(1,'Testklant',0,'21',30)")
+   with self.assertRaises(ValueError):
+    issue(conn,1,53,'director',[],2027)
+   with self.assertRaises(ValueError):
+    issue(conn,1,1,'director',[],2019)
+   self.assertEqual(date.fromisocalendar(2026,53,1).isocalendar().year,2026)
+  bad=self.sample();bad['year']=2019
+  self.assertEqual(self.call('POST','/invoices/drafts',data=bad).status_code,400)
+  bad=self.sample();bad['week']=54
+  self.assertEqual(self.call('POST','/invoices/drafts',data=bad).status_code,400)
+
  def test_permissions_and_validation(self):
   self.assertEqual(self.call('GET','/invoices/drafts',who='planner').status_code,403)
   self.assertEqual(self.call('GET','/finance/rates',who='admin').status_code,403)
