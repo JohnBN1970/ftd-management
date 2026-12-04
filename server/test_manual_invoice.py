@@ -46,6 +46,19 @@ class ManualInvoiceTests(unittest.TestCase):
                     self.invoice(**invalid)
         self.assertEqual(self.c.execute("SELECT COUNT(*) FROM invoices").fetchone()[0],0)
 
+    def test_invoice_type_persisted_without_internal_margins(self):
+        for kind in ("regie","termijn","overig"):
+            with self.c:
+                result=self.invoice(type=kind)
+            self.assertEqual(result["kind"],kind)
+            for forbidden in ("ftd_buy_cents","original_cost_cents","supplier_margin_cents","ftd_margin_cents","total_margin_cents"):
+                self.assertNotIn(forbidden,result)
+
+    def test_rejects_invalid_invoice_type(self):
+        with self.assertRaises(ValueError):
+            with self.c:
+                self.invoice(type="uren")
+
     def test_no_contract_needed(self):
         with self.c:
             result=self.invoice(vat="verlegd",g_percent=0)
