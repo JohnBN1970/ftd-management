@@ -152,8 +152,49 @@ if(path==='/invoices/new'){
   button(line,'Kopiëren',()=>{loadDraft(d);activeDraft=null});
   button(line,'Verwijderen',async()=>{if(!confirm('Concept verwijderen?'))return;await apiDelete('/invoices/drafts/'+d.id);await show('/invoices/new','Facturatie')});
  }
- 
- f.onsubmit=run(async e=>{e.preventDefault();if(!confirm('Factuur definitief aanmaken?'))return;save.disabled=true;try{
+
+
+ const invoiceConfirmation=()=>{
+  const money=n=>new Intl.NumberFormat(
+   'nl-NL',{style:'currency',currency:'EUR'}
+  ).format(n);
+  const isHours=type.value==='uren';
+  const workName=project.options[project.selectedIndex]?.textContent||'';
+  const typeName=type.options[type.selectedIndex]?.textContent||'';
+  const details=[
+   'FACTUURCONTROLE',
+   '',
+   'Type: '+typeName,
+   'Werk: '+workName
+  ];
+  if(isHours){
+   details.push('Jaar: '+year.value);
+   details.push('Week: '+week.value);
+   details.push('Bedrag: wordt bepaald op basis van goedgekeurde uren');
+  }else{
+   const entries=[...lines.children].map(row=>({
+    description:row.children[0].value,
+    amount:Number(row.children[1].value)
+   }));
+   if(!entries.length||entries.some(e=>
+     !e.description.trim()||
+     !Number.isFinite(e.amount)||
+     e.amount<0
+   ))throw Error('Controleer de factuurregels en bedragen');
+   const net=entries.reduce((sum,e)=>sum+e.amount,0);
+   const vatRate=vat.value==='verlegd'?0:Number(vat.value);
+   const gross=net*(1+vatRate/100);
+   details.push('Klant: '+customer.value);
+   details.push('Regels: '+entries.length);
+   details.push('Bedrag excl. btw: '+money(net));
+   details.push('Indicatief incl. btw: '+money(gross));
+   details.push('Betaaltermijn: '+term.value+' dagen');
+  }
+  details.push('');
+  details.push('Definitieve factuur aanmaken?');
+  return details.join('\\n');
+ };
+f.onsubmit=run(async e=>{e.preventDefault();if(!confirm(invoiceConfirmation()))return;save.disabled=true;try{
  let result;
  if(type.value==='uren'){
   const w=+week.value;if(!Number.isInteger(w)||w<1||w>53)throw Error('Ongeldige week');
