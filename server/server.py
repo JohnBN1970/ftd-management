@@ -307,6 +307,42 @@ def billing_change_approve(change_id):
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'meerwerk goedgekeurd '+str(change_id)))
  return jsonify(ok=True)
 
+@app.post('/billing/milestones/<int:milestone_id>/ready')
+def billing_milestone_ready(milestone_id):
+ u=auth('directie','administratie')
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  changed=c.execute("UPDATE billing_milestones SET status='ready' WHERE id=? AND status='planned'",(milestone_id,))
+  if changed.rowcount!=1: abort(409)
+  c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'termijn vrijgegeven '+str(milestone_id)))
+ return jsonify(ok=True)
+
+@app.post('/billing/milestones/<int:milestone_id>/reserve')
+def billing_milestone_reserve(milestone_id):
+ u=auth('directie','administratie')
+ from billing_contracts import issue_milestone
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   result=issue_milestone(c,milestone_id,u['name'])
+   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'termijn gereserveerd '+str(milestone_id)))
+ except ValueError: abort(404)
+ except (RuntimeError,sqlite3.IntegrityError): abort(409)
+ return jsonify(result),201
+
+@app.post('/billing/changes/<int:change_id>/reserve')
+def billing_change_reserve(change_id):
+ u=auth('directie','administratie')
+ from billing_contracts import issue_change_order
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   result=issue_change_order(c,change_id,u['name'])
+   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'meerwerk gereserveerd '+str(change_id)))
+ except ValueError: abort(404)
+ except (RuntimeError,sqlite3.IntegrityError): abort(409)
+ return jsonify(result),201
+
 @app.get('/billing/settings')
 def billing_settings_read():
  auth('directie','administratie')
@@ -393,7 +429,7 @@ def users_manage():
   c.execute('DELETE FROM sessions WHERE name=?',(name,))
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'account beheer '+name))
  return jsonify(ok=True)
-RESTRICTABLE={'planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch','hours_read','hours_write','hours_batch','week_read','hours_roster','approve','invoice_issue','invoice_list','invoice_document','finance_ledger','finance_payment','billing_settings_read','billing_settings_write','billing_contracts_read','billing_contracts_write','billing_change_create','billing_change_approve','manage_work'}
+RESTRICTABLE={'planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch','hours_read','hours_write','hours_batch','week_read','hours_roster','approve','invoice_issue','invoice_list','invoice_document','finance_ledger','finance_payment','billing_settings_read','billing_settings_write','billing_contracts_read','billing_contracts_write','billing_change_create','billing_change_approve','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','manage_work'}
 @app.get('/users/rights')
 def user_rights_read():
  auth('directie')
