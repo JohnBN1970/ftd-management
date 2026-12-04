@@ -48,7 +48,13 @@ def release_week(c,year,week,actor,reason):
     if year!=2027 or not 1<=week<=52 or not isinstance(reason,str) or not reason.strip(): raise ValueError('Reden verplicht')
     if not can_release(c,actor): abort(403)
     if not c.in_transaction: c.execute('BEGIN IMMEDIATE')
+    start=date.fromisocalendar(year,week,1).isoformat()
+    end=date.fromisocalendar(year,week,7).isoformat()
+    if c.execute("""SELECT 1 FROM invoice_hours i JOIN hours h ON h.id=i.hour_id
+                    WHERE h.day BETWEEN ? AND ? LIMIT 1""",(start,end)).fetchone():
+        raise RuntimeError('Gefactureerde uren mogen niet worden vrijgegeven')
     cur=c.execute("""UPDATE week_locks SET status='open',released_by=?,released_at=CURRENT_TIMESTAMP,
                     release_reason=? WHERE year=? AND week=? AND status='closed'""",(actor,reason.strip(),year,week))
     if cur.rowcount!=1: raise RuntimeError('Week is niet afgesloten')
+    c.execute("UPDATE hours SET status='open' WHERE day BETWEEN ? AND ? AND status='approved'",(start,end))
     c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(actor,f'week released {year}-{week}: {reason.strip()}'))
