@@ -16,12 +16,14 @@ def money_cents(value):
 
 def validate_schedule(terms):
     """Validate an agreed payment schedule, using integer basis points."""
-    if not terms or sum(int(t["basis_points"]) for t in terms) != 10000:
-        raise ValueError("Termijnen moeten samen 100% bedragen")
+    if not isinstance(terms, list) or not terms:
+        raise ValueError("Termijnen ontbreken")
     for term in terms:
         bp = term["basis_points"]
         if not isinstance(bp, int) or isinstance(bp, bool) or bp <= 0:
             raise ValueError("Elke termijn moet een positief percentage hebben")
+    if sum(t["basis_points"] for t in terms) != 10000:
+        raise ValueError("Termijnen moeten samen 100% bedragen")
     return True
 
 def allocate_fixed_price(total_cents, terms):
