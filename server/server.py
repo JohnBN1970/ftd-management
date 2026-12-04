@@ -168,6 +168,20 @@ def invoice_issue():
  except (ValueError,TypeError,KeyError,sqlite3.IntegrityError): abort(400)
  except RuntimeError: abort(409)
  return jsonify(result)
+@app.post('/invoices/manual')
+def manual_invoice_issue():
+ u=auth('directie','administratie'); d=payload()
+ from manual_invoice import issue_manual
+ from documents import archive
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   result=issue_manual(c,d,u['name'])
+   archive(c,result['number'])
+ except (ValueError,TypeError,KeyError,OverflowError,sqlite3.IntegrityError): abort(400)
+ except RuntimeError: abort(409)
+ return jsonify(result),201
+
 @app.get('/invoices')
 def invoice_list():
  auth('directie','administratie')
@@ -442,7 +456,7 @@ def users_manage():
   c.execute('DELETE FROM sessions WHERE name=?',(name,))
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'account beheer '+name))
  return jsonify(ok=True)
-RESTRICTABLE={'planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch','hours_read','hours_write','hours_batch','week_read','hours_roster','approve','invoice_issue','invoice_list','invoice_document','finance_ledger','finance_payment','billing_settings_read','billing_settings_write','billing_contracts_read','billing_contracts_write','billing_change_create','billing_change_approve','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','manage_work'}
+RESTRICTABLE={'planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch','hours_read','hours_write','hours_batch','week_read','hours_roster','approve','invoice_issue','manual_invoice_issue','invoice_list','invoice_document','finance_ledger','finance_payment','billing_settings_read','billing_settings_write','billing_contracts_read','billing_contracts_write','billing_change_create','billing_change_approve','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','manage_work'}
 @app.get('/users/rights')
 def user_rights_read():
  auth('directie')
