@@ -154,6 +154,47 @@ def approve(id):
   if r.rowcount!=1: abort(409)
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'approved {id}'))
  return jsonify(ok=True)
+@app.post('/week-locks/permissions')
+def week_lock_permission_write():
+  u=auth('directie')
+  d=payload()
+  if not isinstance(d.get('name'),str) or type(d.get('can_release')) is not bool: abort(400)
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   if not c.execute('SELECT 1 FROM users WHERE name=?',(d['name'],)).fetchone(): abort(404)
+   c.execute('INSERT INTO week_lock_permissions(name,can_release) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET can_release=excluded.can_release',(d['name'],int(d['can_release'])))
+   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f"week release permission {d['name']}={d['can_release']}"))
+  return jsonify(ok=True)
+
+@app.get('/week-locks/<int:year>/<int:week>')
+def week_lock_read(year,week):
+  u=auth('directie','administratie','planner')
+  if year!=2027 or not 1<=week<=52: abort(400)
+  from week_lock import can_release
+  with db() as c:
+   r=c.execute('SELECT * FROM week_locks WHERE year=? AND week=?',(year,week)).fetchone()
+   return jsonify(status=r['status'] if r else 'open',can_release=can_release(c,u['name']),checked_by=r['checked_by'] if r else None)
+
+@app.post('/week-locks/<int:year>/<int:week>/close')
+def week_lock_close(year,week):
+  u=auth('directie','administratie')
+  from week_lock import close_week
+  try:
+   with db() as c: close_week(c,year,week,u['name'])
+  except ValueError: abort(400)
+  except RuntimeError: abort(409)
+  return jsonify(ok=True)
+
+@app.post('/week-locks/<int:year>/<int:week>/release')
+def week_lock_release(year,week):
+  u=auth()
+  from week_lock import release_week
+  try:
+   with db() as c: release_week(c,year,week,u['name'],payload().get('reason'))
+  except ValueError: abort(400)
+  except RuntimeError: abort(409)
+  return jsonify(ok=True)
+
 @app.get('/assignments')
 def assignments_read():
  auth('directie','planner','administratie')
