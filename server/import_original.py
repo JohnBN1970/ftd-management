@@ -1,0 +1,70 @@
+import argparse
+import sqlite3
+import math
+from openpyxl import load_workbook
+
+def rows(path,sheet):
+    w=load_workbook(path,read_only=True,data_only=True)
+    try:
+        s=w[sheet]; s.reset_dimensions()
+        return list(s.values)
+    finally:
+        w.close()
+
+def clean(v):
+    return str(v).strip() if v is not None else ''
+
+def number(v):
+    return type(v) in (int,float) and math.isfinite(v) and v>=0
+
+def run(db,personnel,planning,apply=False):
+    p=rows(personnel,'Personeel')
+    q=rows(planning,'2027 Planning')
+    if tuple(p[0][:3])!=('Medewerker','Inkoop per uur','Verkoop per uur') or tuple(q[1][:3])!=('Opdrachtgever','Werk','Locatie') or tuple(q[1][4:56])!=tuple(range(1,53)):
+        raise ValueError('Unexpected workbook layout')
+    c=sqlite3.connect(db)
+    c.execute('PRAGMA foreign_keys=ON')
+    counts=dict(people=0,works=0,weeks=0,incomplete_rates=0,existing=0)
+    try:
+        c.execute('BEGIN IMMEDIATE')
+        c.execute('CREATE TABLE IF NOT EXISTS work_source_details(work INTEGER PRIMARY KEY REFERENCES works(id),customer TEXT,project TEXT,location TEXT,category TEXT)')
+        for r in p[1:]:
+            name=clean(r[0])
+            if not name: continue
+            if not all(number(v) for v in r[1:3]):
+                counts['incomplete_rates']+=1
+                continue
+            cur=c.execute('INSERT OR IGNORE INTO people(name,inkoop,verkoop) VALUES(?,?,?)',(name,r[1],r[2]))
+            counts['people']+=cur.rowcount
+            counts['existing']+=1-cur.rowcount
+        for r in q[2:]:
+            customer=clean(r[0])
+            if not customer or customer.casefold()=='monteurs nodig': continue
+            project,location,category=map(clean,r[1:4])
+            name=' | '.join(v for v in (customer,project,location) if v)
+            cur=c.execute('INSERT OR IGNORE INTO works(name) VALUES(?)',(name,))
+            counts['works']+=cur.rowcount
+            work=c.execute('SELECT id FROM works WHERE name=?',(name,)).fetchone()[0]
+            c.execute('INSERT OR IGNORE INTO work_source_details VALUES(?,?,?,?,?)',(work,customer,project,location,category))
+            for week,v in enumerate(r[4:56],1):
+                if not clean(v): continue
+                if not number(v) or int(v)!=v: raise ValueError('Invalid staffing value in week '+str(week))
+                cur=c.execute('INSERT OR IGNORE INTO planning(work,week,count) VALUES(?,?,?)',(work,week,int(v)))
+                counts['weeks']+=cur.rowcount
+        if apply:
+            c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',('import','original workbook import'))
+            c.commit()
+        else: c.rollback()
+        return counts
+    finally:
+        c.close()
+
+if __name__=='__main__':
+    a=argparse.ArgumentParser()
+    a.add_argument('--db',required=True)
+    a.add_argument('--personnel',required=True)
+    a.add_argument('--planning',required=True)
+    a.add_argument('--apply',action='store_true')
+    x=a.parse_args()
+    print(run(x.db,x.personnel,x.planning,x.apply))
+    print('APPLIED' if x.apply else 'DRY_RUN_ROLLED_BACK')
