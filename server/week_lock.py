@@ -18,6 +18,7 @@ def week_of(day):
 
 def is_closed(c,day):
     year,week=week_of(day)
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='week_locks'").fetchone(): return False
     r=c.execute("SELECT status FROM week_locks WHERE year=? AND week=?",(year,week)).fetchone()
     return bool(r and r[0]=='closed')
 
