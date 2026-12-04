@@ -77,6 +77,16 @@
 @media(max-width:700px) {
  .invoice-line {grid-template-columns:1fr}
 }
+
+/* Compacte Excel-matrix voor tarieven; bestaande pulldowns blijven intact. */
+.rates-panel{max-width:100%;overflow-x:auto}
+.rates-panel .rates-matrix{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+.rates-panel .rates-matrix th,.rates-panel .rates-matrix td{padding:6px 8px;white-space:nowrap}
+.rates-panel .rates-matrix th{background:#eee9f0;position:sticky;top:0;z-index:1}
+.rates-panel .rates-matrix tbody tr:nth-child(even){background:#f2f3f5}
+.rates-panel .rates-matrix tbody tr:nth-child(odd){background:#fff}
+.rates-panel .rates-matrix td:not(:first-child){text-align:right}
+.rates-panel .rates-matrix button{font-size:12px;padding:4px 7px;margin:0}
 </style>
 
 <style>body{margin:0;font:16px system-ui;background:#f5f5f7;color:#222}header{background:#a62688;color:white;padding:20px;font-size:24px;font-weight:bold}main{padding:20px}button,input,select{font:inherit;padding:9px;margin:4px}button{cursor:pointer}nav{background:white;padding:10px}table{border-collapse:collapse;background:white;width:100%}td,th{padding:9px;border-bottom:1px solid #ddd;text-align:left}#data{overflow:auto}#error{color:#a00}form{background:white;padding:15px;margin-bottom:12px}label{display:inline-block}small{color:#555}nav{display:flex;flex-wrap:wrap;gap:6px;align-items:center;border-radius:8px}button{border:1px solid #ddd;border-radius:6px;background:white}button:hover{background:#ead1e5}th{background:#f0e5ee;position:sticky;top:0}td button{font-size:12px;padding:4px}form{border-radius:8px}#data{max-height:70vh}table th:first-child{min-width:160px}.planboard{width:max-content;min-width:100%;border-collapse:separate;border-spacing:0;font-size:13px}.planboard td,.planboard th{min-width:30px;padding:8px 4px;text-align:center;border-bottom:1px solid #ececf0;height:24px}.planboard th:first-child{position:sticky;left:0;z-index:2;min-width:240px;max-width:240px;text-align:left;padding-left:12px;background:#fff;box-shadow:1px 0 #ddd}.planboard tr:first-child th{position:sticky;top:0;z-index:3;background:#f0e5ee}.planboard tr:nth-child(2) th{position:sticky;top:41px;z-index:3;background:#e8d5e5}.planboard tr:first-child th:first-child,.planboard tr:nth-child(2) th:first-child{z-index:4}.planboard td.occupied{background:#e5c4df;color:#672056;font-weight:600}.planboard td.editable{cursor:pointer}.planboard td.editable:hover,.planboard td.editable:focus{outline:2px solid #a62688;outline-offset:-2px;background:#f4e3ef}.planboard td:nth-child(4n+2){border-left:1px solid #dedee4}.hoursmatrix{width:auto;min-width:800px}.hoursmatrix td,.hoursmatrix th{text-align:center;padding:5px}.hoursmatrix th:first-child{text-align:left;min-width:220px;position:sticky;left:0;background:#f0e5ee}.hoursmatrix input{width:64px;text-align:right;padding:6px;border:1px solid #ddd;border-radius:4px}.hoursmatrix input:disabled{background:#e5e5e5}.hoursmatrix tr:nth-child(even){background:#fafafa}</style>
@@ -285,15 +295,15 @@ if(path==='/hours'){
   section.className='rates-panel';
   node('h3','Uurtarieven en marges (alleen directie)',section);
   node('p','Tarieven per uur. Dit overzicht wordt nooit op de klantfactuur afgedrukt.',section);
-  const table=node('table',undefined,section),head=node('tr',undefined,table);
+  const table=node('table',undefined,section);table.className='rates-matrix';const head=node('tr',undefined,node('thead',undefined,table));const body=node('tbody',undefined,table);
   for(const name of ['Medewerker','Inkoop','FTD-inkoop','Klantverkoop','Marge leverancier','Marge FTD','Totale marge',''])node('th',name,head);
   const euro=value=>value===null?'Niet ingesteld':new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(value/100);
   for(const r of rates){
-   const tr=node('tr',undefined,table);node('td',r.name,tr);
+   const tr=node('tr',undefined,body);node('td',r.name,tr);
    node('td',euro(r.original_cost_cents),tr);node('td',euro(r.ftd_buy_cents),tr);
    node('td',euro(r.customer_sell_cents),tr);node('td',euro(r.supplier_margin_cents),tr);
    node('td',euro(r.ftd_margin_cents),tr);node('td',euro(r.total_margin_cents),tr);
-   button(node('td',undefined,tr),'FTD-inkoop instellen',async()=>{
+   button(node('td',undefined,tr),'Instellen',async()=>{
     const value=prompt('Inkoopprijs voor FTD per uur (EUR)',r.ftd_buy_cents===null?'':String(r.ftd_buy_cents/100));
     if(value===null)return;
     if(!/^\\d+(?:[.,]\\d{1,2})?$/.test(value.trim()))throw Error('Ongeldig tarief');
