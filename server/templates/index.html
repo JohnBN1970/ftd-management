@@ -103,4 +103,53 @@ if(path==='/planning'){node('p','Klik op een weekcel om de bezetting te wijzigen
 if(!rows.length){node('p','Geen gegevens beschikbaar',el('data'));return}
 const cols=Object.keys(rows[0]).filter(k=>k!=='lines');const t=node('table',undefined,el('data')),head=node('tr',undefined,node('thead',undefined,t));for(const k of cols)node('th',k,head);const body=node('tbody',undefined,t);
 for(const r of rows){const tr=node('tr',undefined,body);for(const k of cols){let v=r[k];if(k==='work')v=works.find(w=>w.id===v)?.name??v;if(k==='person')v=people.find(p=>p.id===v)?.name??v;if(k.endsWith('_cents')&&typeof v==='number')v=(v/100).toFixed(2);node('td',typeof v==='object'?JSON.stringify(v):String(v??''),tr)}if(path==='/works'&&admin())button(node('td',undefined,tr),'Bewerken',async()=>{const name=prompt('Werknaam',r.name);if(name===null)return;await api('/works/manage',{id:r.id,name,expected_name:r.name});await show(path,label)});if(path==='/people'&&role==='directie')button(node('td',undefined,tr),'Bewerken',async()=>{const name=prompt('Naam',r.name);if(name===null)return;const a=prompt('Inkooptarief',r.inkoop??0);if(a===null)return;const b=prompt('Verkooptarief',r.verkoop??0);if(b===null)return;await api('/people/manage',{id:r.id,name,inkoop:+a,verkoop:+b,expected:r});await show(path,label)});if(path==='/hours'&&admin()&&r.status==='open')button(node('td',undefined,tr),'Goedkeuren',async()=>{if(confirm('Uren goedkeuren?')){await api('/approve/'+r.id,{});await show(path,label)}});if(path==='/invoices')for(const [kind,name] of [['invoice','Factuur'],['weekstaat','Weekstaat'],['email','E-mail']])button(node('td',undefined,tr),name,async()=>{const res=await fetch('/invoices/'+encodeURIComponent(r.number)+'/documents/'+kind,{headers:{Authorization:'Bearer '+token},redirect:'error'});if(!res.ok)throw Error('Download mislukt');const url=URL.createObjectURL(await res.blob());const a=node('a');a.href=url;a.download=kind+'-'+r.number+(kind==='email'?'.eml':'.pdf');a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)})}}
+</script>
+<style>
+#ftd-guide-launch{position:fixed;right:18px;bottom:18px;z-index:10010;background:#a62688;color:white;border:0;border-radius:30px;padding:12px 18px;box-shadow:0 3px 12px #0003}
+#ftd-guide-box{position:fixed;right:18px;bottom:75px;z-index:10011;width:min(360px,calc(100vw - 36px));background:white;border:2px solid #a62688;border-radius:12px;box-shadow:0 8px 32px #0004;padding:16px;box-sizing:border-box}
+#ftd-guide-box[hidden],#ftd-guide-launch[hidden]{display:none}
+.ftd-guide-target{outline:4px solid #a62688!important;outline-offset:4px;position:relative;z-index:10009;background:#fff!important}
+#ftd-guide-box button{margin:3px}#ftd-guide-box progress{width:100%;accent-color:#a62688}
+</style>
+<button type="button" id="ftd-guide-launch" hidden aria-label="Open interactieve FTD-gids">? Hulp bij dit scherm</button>
+<aside id="ftd-guide-box" hidden role="dialog" aria-label="Interactieve schermgids" aria-modal="false">
+ <strong id="ftd-guide-title">FTD schermgids</strong>
+ <p id="ftd-guide-text"></p><progress id="ftd-guide-progress" max="1" value="0"></progress>
+ <div><button type="button" id="ftd-guide-prev">Vorige</button><button type="button" id="ftd-guide-next">Volgende</button><button type="button" id="ftd-guide-close">Sluiten</button></div>
+</aside>
+<script>
+(function(){
+'use strict';
+const byId=id=>document.getElementById(id);
+const guide={
+'/invoices/new':[
+ ['#nav','Je bent bij Factuur maken. Kies hieronder de klant en eventueel het werk.'],
+ ['#actions form','Vul de klant- en factuurgegevens in. Een contract is niet nodig.'],
+ ['#actions form input, #actions form select','Controleer de invoer per veld. Gebruik Tab om naar het volgende veld te gaan.'],
+ ['#actions form button[type=submit], #actions form button:not([type])','Controleer alle bedragen en klik pas daarna zelf op de knop om de factuur aan te maken.']
+],
+'/hours':[
+ ['#nav','Hier vind je de geregistreerde manuren.'],
+ ['#actions form','Voer uren in via het formulier als dit voor jouw rol beschikbaar is.'],
+ ['#data','Controleer de uren, medewerker, datum en status. Goedkeuren gebeurt afzonderlijk.']
+],
+'/invoices':[
+ ['#data','Hier vind je facturen en de bijbehorende documenten.'],
+ ['#data button','Download hier de factuur of weekstaat bij de juiste factuur.']
+],
+'/finance/ledger':[['#data','Controleer hier de debiteurenadministratie en openstaande posten.']]
+};
+let steps=[],index=0,target=null;
+function clear(){if(target)target.classList.remove('ftd-guide-target');target=null}
+function close(){clear();byId('ftd-guide-box').hidden=true}
+function paint(){clear();if(!steps.length)return;const [element,message]=steps[index];target=element;target.classList.add('ftd-guide-target');byId('ftd-guide-text').textContent=message;byId('ftd-guide-title').textContent='Stap '+(index+1)+' van '+steps.length;byId('ftd-guide-progress').max=steps.length;byId('ftd-guide-progress').value=index+1;byId('ftd-guide-prev').disabled=index===0;byId('ftd-guide-next').textContent=index===steps.length-1?'Afronden':'Volgende';target.scrollIntoView({block:'nearest',behavior:'smooth'})}
+function refresh(){close();const path=typeof current==='string'?current:'';steps=(guide[path]||[]).map(([selector,message])=>[document.querySelector(selector),message]).filter(([e])=>e&&e.getClientRects().length);byId('ftd-guide-launch').hidden=!steps.length}
+byId('ftd-guide-launch').onclick=()=>{refresh();if(!steps.length)return;index=0;byId('ftd-guide-box').hidden=false;paint()};
+byId('ftd-guide-next').onclick=()=>{if(index>=steps.length-1){close();return}index++;paint()};
+byId('ftd-guide-prev').onclick=()=>{if(index>0){index--;paint()}};
+byId('ftd-guide-close').onclick=close;
+document.addEventListener('keydown',e=>{if(e.key==='Escape')close()});
+new MutationObserver(()=>{if(!byId('ftd-guide-box').hidden)return;clearTimeout(window.__ftdGuideRefresh);window.__ftdGuideRefresh=setTimeout(refresh,100)}).observe(byId('workspace'),{childList:true,subtree:true,attributes:true,attributeFilter:['hidden']});
+refresh();
+})();
 </script></html>
