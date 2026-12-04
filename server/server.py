@@ -242,6 +242,43 @@ def manage_person():
    c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'person manage {ident}'))
  except sqlite3.IntegrityError: abort(409)
  return jsonify(id=ident)
+@app.get('/billing/contracts')
+def billing_contracts_read():
+ auth('directie','administratie')
+ with db() as c:
+  result=[dict(r) for r in c.execute('SELECT * FROM billing_contracts ORDER BY work')]
+  for contract in result:
+   contract['terms']=[dict(r) for r in c.execute('SELECT sequence,label,basis_points,status FROM billing_milestones WHERE contract_id=? ORDER BY sequence',(contract['id'],))]
+   contract['changes']=[dict(r) for r in c.execute('SELECT id,description,amount_cents,status,approved_by,approved_at FROM billing_change_orders WHERE contract_id=? ORDER BY id',(contract['id'],))]
+ return jsonify(result)
+
+@app.post('/billing/contracts')
+def billing_contracts_write():
+ u=auth('directie','administratie')
+ from billing_contracts import validate_schedule,money_cents,MODES
+ d=payload()
+ try:
+  work=d['work']; mode=d['mode']; terms=d.get('terms',[])
+  if not isinstance(work,int) or isinstance(work,bool) or work<=0 or mode not in MODES: abort(400)
+  amount=money_cents(d.get('fixed_price',0))
+  if mode=='regie':
+   if amount or terms: abort(400)
+  else:
+   if not amount: abort(400)
+   validate_schedule(terms)
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   if not c.execute('SELECT 1 FROM works WHERE id=?',(work,)).fetchone(): abort(404)
+   if c.execute('SELECT 1 FROM billing_contracts WHERE work=?',(work,)).fetchone(): abort(409)
+   cur=c.execute('INSERT INTO billing_contracts(work,mode,fixed_price_cents) VALUES(?,?,?)',(work,mode,amount))
+   for n,t in enumerate(terms,1):
+    label=t.get('label','Termijn '+str(n))
+    if not isinstance(label,str) or not label.strip() or len(label)>160: abort(400)
+    c.execute('INSERT INTO billing_milestones(contract_id,sequence,label,basis_points) VALUES(?,?,?,?)',(cur.lastrowid,n,label.strip(),t['basis_points']))
+   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'contract '+str(work)))
+ except (ValueError,KeyError,TypeError,OverflowError,sqlite3.IntegrityError): abort(400)
+ return jsonify(ok=True),201
+
 @app.get('/billing/settings')
 def billing_settings_read():
  auth('directie','administratie')
@@ -328,7 +365,7 @@ def users_manage():
   c.execute('DELETE FROM sessions WHERE name=?',(name,))
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'account beheer '+name))
  return jsonify(ok=True)
-RESTRICTABLE={'planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch','hours_read','hours_write','hours_batch','week_read','hours_roster','approve','invoice_issue','invoice_list','invoice_document','finance_ledger','finance_payment','billing_settings_read','billing_settings_write','manage_work'}
+RESTRICTABLE={'planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch','hours_read','hours_write','hours_batch','week_read','hours_roster','approve','invoice_issue','invoice_list','invoice_document','finance_ledger','finance_payment','billing_settings_read','billing_settings_write','billing_contracts_read','billing_contracts_write','manage_work'}
 @app.get('/users/rights')
 def user_rights_read():
  auth('directie')
