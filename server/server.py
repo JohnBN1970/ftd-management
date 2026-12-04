@@ -17,6 +17,8 @@ def init():
  with db() as c:
   c.executescript("""CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY,password TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('directie','planner','administratie','uitvoerder')),active INTEGER DEFAULT 1); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,name TEXT REFERENCES users(name),expires INTEGER); CREATE TABLE IF NOT EXISTS people(id INTEGER PRIMARY KEY,name TEXT UNIQUE NOT NULL,inkoop REAL,verkoop REAL); CREATE TABLE IF NOT EXISTS works(id INTEGER PRIMARY KEY,name TEXT UNIQUE NOT NULL); CREATE TABLE IF NOT EXISTS hours(id INTEGER PRIMARY KEY,person INTEGER REFERENCES people(id),work INTEGER REFERENCES works(id),day TEXT NOT NULL,hours REAL CHECK(hours>=0 AND hours<=24),owner TEXT REFERENCES users(name),status TEXT DEFAULT 'open',UNIQUE(person,work,day)); CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,actor TEXT,action TEXT,stamp TEXT DEFAULT CURRENT_TIMESTAMP); CREATE TABLE IF NOT EXISTS planning(work INTEGER REFERENCES works(id),week INTEGER CHECK(week BETWEEN 1 AND 52),count REAL CHECK(count>=0),PRIMARY KEY(work,week)); CREATE TABLE IF NOT EXISTS work_access(name TEXT REFERENCES users(name),work INTEGER REFERENCES works(id),PRIMARY KEY(name,work)); CREATE TABLE IF NOT EXISTS login_attempts(name TEXT,stamp INTEGER); CREATE INDEX IF NOT EXISTS login_attempts_idx ON login_attempts(name,stamp);""")
   init_assignments(c); init_billing(c); init_contract_billing(c); init_invoice_links(c); init_finance(c)
+  from rate_levels import init_rates
+  init_rates(c)
   c.execute("CREATE TABLE IF NOT EXISTS user_restrictions(name TEXT PRIMARY KEY REFERENCES users(name), denied TEXT NOT NULL DEFAULT '[]', person INTEGER REFERENCES people(id))")
 def tokenhash():
  return hashlib.sha256(request.headers.get('Authorization','').removeprefix('Bearer ').encode()).hexdigest()
@@ -68,6 +70,23 @@ def people():
    return jsonify([dict(r) for r in c.execute(q,args)])
   cols={'directie':'id,name,inkoop,verkoop','administratie':'id,name,verkoop'}.get(u['role'],'id,name')
   return jsonify([dict(r) for r in c.execute('SELECT '+cols+' FROM people ORDER BY name')])
+@app.get('/finance/rates')
+def finance_rates():
+ auth('directie')
+ from rate_levels import director_rates
+ with db() as c: return jsonify(director_rates(c))
+
+@app.post('/finance/rates')
+def finance_rates_write():
+ u=auth('directie'); d=payload()
+ from rate_levels import set_ftd_rate
+ try:
+  with db() as c:
+   set_ftd_rate(c,d.get('person'),d.get('ftd_buy'))
+   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'ftd rate updated for person '+str(d.get('person'))))
+ except (ValueError,TypeError): abort(400)
+ return jsonify(ok=True)
+
 @app.get('/works')
 def works():
  u=auth()
