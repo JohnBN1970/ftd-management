@@ -1,4 +1,52 @@
 <!doctype html><html lang="nl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FTD Management</title>
+
+<style id="ftd-invoice-layout">
+.invoice-workspace {
+ display:grid;
+ grid-template-columns:minmax(0,1fr);
+ gap:20px;
+ width:100%;
+}
+.invoice-editor {
+ display:grid;
+ grid-template-columns:repeat(2,minmax(0,1fr));
+ gap:14px 20px;
+ padding:20px;
+ border:1px solid #dce1e8;
+ border-radius:12px;
+ background:#fff;
+}
+.invoice-editor h3 {
+ grid-column:1/-1;
+}
+.invoice-editor label {
+ display:flex;
+ flex-direction:column;
+ gap:6px;
+ min-width:0;
+}
+.invoice-editor input,
+.invoice-editor select {
+ box-sizing:border-box;
+ width:100%;
+ min-width:0;
+ padding:10px;
+}
+.invoice-editor > div {
+ min-width:0;
+}
+.invoice-editor > button[type="submit"] {
+ grid-column:1/-1;
+ justify-self:start;
+}
+@media(max-width:800px) {
+ .invoice-editor {
+  grid-template-columns:1fr;
+  padding:12px;
+ }
+}
+</style>
+
 <style>body{margin:0;font:16px system-ui;background:#f5f5f7;color:#222}header{background:#a62688;color:white;padding:20px;font-size:24px;font-weight:bold}main{padding:20px}button,input,select{font:inherit;padding:9px;margin:4px}button{cursor:pointer}nav{background:white;padding:10px}table{border-collapse:collapse;background:white;width:100%}td,th{padding:9px;border-bottom:1px solid #ddd;text-align:left}#data{overflow:auto}#error{color:#a00}form{background:white;padding:15px;margin-bottom:12px}label{display:inline-block}small{color:#555}nav{display:flex;flex-wrap:wrap;gap:6px;align-items:center;border-radius:8px}button{border:1px solid #ddd;border-radius:6px;background:white}button:hover{background:#ead1e5}th{background:#f0e5ee;position:sticky;top:0}td button{font-size:12px;padding:4px}form{border-radius:8px}#data{max-height:70vh}table th:first-child{min-width:160px}.planboard{width:max-content;min-width:100%;border-collapse:separate;border-spacing:0;font-size:13px}.planboard td,.planboard th{min-width:30px;padding:8px 4px;text-align:center;border-bottom:1px solid #ececf0;height:24px}.planboard th:first-child{position:sticky;left:0;z-index:2;min-width:240px;max-width:240px;text-align:left;padding-left:12px;background:#fff;box-shadow:1px 0 #ddd}.planboard tr:first-child th{position:sticky;top:0;z-index:3;background:#f0e5ee}.planboard tr:nth-child(2) th{position:sticky;top:41px;z-index:3;background:#e8d5e5}.planboard tr:first-child th:first-child,.planboard tr:nth-child(2) th:first-child{z-index:4}.planboard td.occupied{background:#e5c4df;color:#672056;font-weight:600}.planboard td.editable{cursor:pointer}.planboard td.editable:hover,.planboard td.editable:focus{outline:2px solid #a62688;outline-offset:-2px;background:#f4e3ef}.planboard td:nth-child(4n+2){border-left:1px solid #dedee4}.hoursmatrix{width:auto;min-width:800px}.hoursmatrix td,.hoursmatrix th{text-align:center;padding:5px}.hoursmatrix th:first-child{text-align:left;min-width:220px;position:sticky;left:0;background:#f0e5ee}.hoursmatrix input{width:64px;text-align:right;padding:6px;border:1px solid #ddd;border-radius:4px}.hoursmatrix input:disabled{background:#e5e5e5}.hoursmatrix tr:nth-child(even){background:#fafafa}</style>
 <header>FTD MANAGEMENT 2027</header><main><form id="login"><label>Gebruiker <input name="name" autocomplete="username" required></label><label>Wachtwoord <input name="password" type="password" autocomplete="current-password" required></label><button>Inloggen</button></form><section id="workspace" hidden><nav id="nav"></nav><h2 id="heading"></h2><div id="actions"></div><div id="data"></div></section><p id="error" role="alert"></p></main>
 <script>
@@ -20,8 +68,11 @@ async function show(path,label){const ticket=++epoch;const data=path==='/invoice
 if(path==='/invoices/new'){
  const a=el('actions'),out=el('data');const [projects,issued,drafts]=await Promise.all([api('/works'),api('/invoices'),api('/invoices/drafts')]);
  if(ticket!==epoch)return;
- const f=node('form',undefined,a);
- node('h3','Factuur maken',f);
+ const layout=node('div',undefined,a);
+ layout.className='invoice-workspace';
+ const f=node('form',undefined,layout);
+ f.className='invoice-editor';
+ node('h3','Factuurgegevens',f);
  const type=node('select',undefined,node('label','Soort factuur ',f));
  for(const [value,title] of [['uren','Urenfactuur'],['regie','Regiefactuur'],['termijn','Termijnfactuur'],['overig','Overige factuur']]){const o=node('option',title,type);o.value=value}
  const hourFields=node('div',undefined,f);
@@ -34,7 +85,7 @@ if(path==='/invoices/new'){
  const vat=node('select',undefined,node('label','BTW ',f));for(const v of ['21','9','0','verlegd']){const o=node('option',v==='verlegd'?'Verlegd':v+'%',vat);o.value=v}
  const g=node('input',undefined,node('label','G-rekening % ',f));g.type='number';g.min=0;g.max=100;g.step=1;g.value=0;
  const term=node('input',undefined,node('label','Betaaltermijn (dagen) ',f));term.type='number';term.min=1;term.max=365;term.value=30;
- node('h3','Factuurregels',f);const lines=node('div',undefined,f);
+ node('h3','Factuurregels en bedragen',f);const lines=node('div',undefined,f);
  const addLine=()=>{const row=node('div',undefined,lines);const description=node('input',undefined,row);description.placeholder='Omschrijving';description.required=true;description.maxLength=1000;const amount=node('input',undefined,row);amount.placeholder='Bedrag excl. btw';amount.type='number';amount.step='0.01';amount.min=0;amount.required=type.value!=='uren';description.required=type.value!=='uren';button(row,'Verwijder',()=>{if(lines.children.length>1)row.remove()})};
  addLine();button(f,'Regel toevoegen',addLine);
  const save=node('button','Factuur maken',f);save.type='submit';
