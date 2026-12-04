@@ -121,6 +121,15 @@ def assignments_read():
 def assignments_write():
  from assignments import assign
  return mutate(lambda c,d,u:assign(c,d['person'],d['work'],d['day'],d['planned'],d['expected'],u['name']),('directie','planner'))
+@app.get('/hours/roster')
+def hours_roster():
+ u=auth()
+ with db() as c:
+  q='SELECT person,work,day,planned FROM assignments WHERE planned>0'
+  args=()
+  if u['role']=='uitvoerder':
+   q+=' AND work IN (SELECT work FROM work_access WHERE name=?)'; args=(u['name'],)
+  return jsonify([dict(r) for r in c.execute(q,args)])
 @app.post('/assignments/batch')
 def assignments_batch():
  from assignments import assign
