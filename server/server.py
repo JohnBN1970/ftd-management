@@ -225,6 +225,39 @@ def billing_settings_write():
    c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'billing settings {work}'))
  except (KeyError,TypeError,sqlite3.IntegrityError): abort(400)
  return jsonify(ok=True)
+@app.get('/import')
+def import_info():
+ auth('directie')
+ return jsonify(ready=True)
+@app.post('/import')
+def import_upload():
+ u=auth('directie')
+ import io,zipfile,hmac
+ from import_original import run
+ from itsdangerous import URLSafeTimedSerializer,BadSignature
+ files=[]
+ for key in ('personnel','planning'):
+  f=request.files.get(key)
+  if not f or not f.filename.lower().endswith('.xlsx'): abort(400)
+  raw=f.read()
+  try:
+   with zipfile.ZipFile(io.BytesIO(raw)) as z:
+    if len(z.infolist())>2000 or sum(i.file_size for i in z.infolist())>30*1024*1024: abort(400)
+  except zipfile.BadZipFile: abort(400)
+  files.append(raw)
+ digest=hashlib.sha256(files[0]).hexdigest()+hashlib.sha256(files[1]).hexdigest()
+ # Bind confirmation to the authenticated session and exact uploaded bytes.
+ signer=URLSafeTimedSerializer(tokenhash(),salt='ftd-import-v1')
+ apply=request.form.get('apply')=='1'
+ if apply:
+  try:
+   if not hmac.compare_digest(signer.loads(request.form.get('confirmation',''),max_age=600),digest): abort(409)
+  except BadSignature: abort(409)
+ try:
+  result=run(DB,io.BytesIO(files[0]),io.BytesIO(files[1]),apply)
+ except (ValueError,KeyError,IndexError,TypeError,sqlite3.IntegrityError,zipfile.BadZipFile):
+  return jsonify(error='Excel-indeling of gegevens ongeldig; niets opgeslagen'),400
+ return jsonify(counts=result,applied=apply,confirmation=None if apply else signer.dumps(digest))
 if __name__=='__main__':
  import argparse,getpass
  p=argparse.ArgumentParser(); p.add_argument('--user'); p.add_argument('--role',choices=['directie','planner','administratie','uitvoerder']); a=p.parse_args(); init()
