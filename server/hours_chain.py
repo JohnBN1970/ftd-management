@@ -5,6 +5,8 @@ def record(c, person, work, day, hours, actor, expected=None):
     d=date.fromisoformat(day)
     if d.isocalendar().year!=2027 or type(person) is not int or type(work) is not int or type(hours) not in (int,float) or not math.isfinite(hours) or not 0<=hours<=24: raise ValueError('Ongeldige uren')
     if not c.in_transaction: c.execute('BEGIN IMMEDIATE')
+    from week_lock import assert_open
+    assert_open(c,day)
     old=c.execute('SELECT hours,owner,status FROM hours WHERE person=? AND work=? AND day=?',(person,work,day)).fetchone()
     if old and (old[1]!=actor or old[2]!='open' or old[0]!=expected): raise RuntimeError('Uren gewijzigd of afgesloten')
     if not old and expected is not None: raise RuntimeError('Uren ontbreken')
