@@ -29,7 +29,7 @@ class InvoiceDraftAPITests(unittest.TestCase):
  def call(self,method,path,who='admin',data=None):
   return self.client.open(path,method=method,headers=self.headers[who],json=data)
  def sample(self):
-  return {'type':'overig','work':1,'customer':'','vat':'21','g_percent':0,'term':30,'week':1,
+  return {'type':'overig','work':1,'customer':'','vat':'21','g_percent':0,'term':30,'week':1,'year':2027,
           'lines':[{'description':'Nog in te vullen','amount':''}]}
  def test_new_edit_copy_delete_and_account_isolation(self):
   first=self.call('POST','/invoices/drafts',data=self.sample())
