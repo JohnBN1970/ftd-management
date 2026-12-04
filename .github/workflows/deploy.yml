@@ -1,0 +1,85 @@
+name: FTD controlled deployment
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ftd-production
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f server/requirements.txt ]; then pip install -r server/requirements.txt; else pip install flask werkzeug; fi
+      - name: Compile Python
+        run: python -m compileall -q server
+      - name: Run existing tests
+        working-directory: server
+        run: python -m unittest discover -v
+
+  deploy:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: ftd-production
+    steps:
+      - name: Validate required configuration
+        env:
+          DEPLOY_HOST: ${{ secrets.FTD_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.FTD_DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.FTD_DEPLOY_KEY }}
+          DEPLOY_HOST_KEY: ${{ secrets.FTD_DEPLOY_HOST_KEY }}
+        run: |
+          for var in DEPLOY_HOST DEPLOY_USER DEPLOY_KEY DEPLOY_HOST_KEY; do
+            if [ -z "${!var}" ]; then echo "::error::Missing $var"; exit 1; fi
+          done
+      - name: Configure SSH
+        env:
+          DEPLOY_KEY: ${{ secrets.FTD_DEPLOY_KEY }}
+          DEPLOY_HOST_KEY: ${{ secrets.FTD_DEPLOY_HOST_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$DEPLOY_HOST_KEY" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+      - name: Deploy with rollback
+        env:
+          DEPLOY_HOST: ${{ secrets.FTD_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.FTD_DEPLOY_USER }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" "TARGET_SHA=$TARGET_SHA bash -se" <<'REMOTE'
+          set -euo pipefail
+          cd /srv/ftd/management
+          test "$(git status --porcelain)" = "" || { echo "Working tree not clean"; exit 1; }
+          old_sha="$(git rev-parse HEAD)"
+          backup_dir="$(mktemp -d /srv/ftd/ftd-release-backup.XXXXXXXX)"
+          if [ -f /srv/ftd/management/ftd.sqlite ]; then
+            cp -p /srv/ftd/management/ftd.sqlite "$backup_dir/ftd.sqlite"
+          fi
+          rollback() {
+            echo "Deployment failed; reverting application commit"
+            git reset --hard "$old_sha"
+            sudo -n /bin/systemctl restart ftd-management || true
+          }
+          trap rollback ERR
+          git fetch --ff-only origin main
+          git merge-base --is-ancestor "$old_sha" "$TARGET_SHA"
+          git checkout --detach "$TARGET_SHA"
+          sudo -n /bin/systemctl restart ftd-management
+          sleep 5
+          curl --fail --silent --show-error --max-time 15 https://uren.funderingtotdakwerk.nl/health
+          trap - ERR
+          echo "Deployed $TARGET_SHA; backup: $backup_dir"
+          REMOTE
