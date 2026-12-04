@@ -81,7 +81,7 @@ if(path==='/invoices/new'){
   result=await api('/invoices',{work:+project.value,week:w,expected_ids:eligible.map(r=>r.id)});
  }else{
   const entries=[...lines.children].map(row=>({description:row.children[0].value,amount:row.children[1].value}));
-  result=await api('/invoices/manual',{customer:customer.value,work:+project.value,vat:vat.value,g_percent:+g.value,term:+term.value,lines:entries});
+  result=await api('/invoices/manual',{type:type.value,customer:customer.value,work:+project.value,vat:vat.value,g_percent:+g.value,term:+term.value,lines:entries});
  }
  await show('/invoices/new','Facturatie');node('p','Factuur '+result.number+' aangemaakt.',el('actions'));
  }finally{save.disabled=false}});
