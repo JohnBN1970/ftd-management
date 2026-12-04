@@ -185,7 +185,7 @@ def invoice_issue():
  from documents import archive
  try:
   with db() as c:
-   result=issue(c,d['work'],d['week'],u['name'],d['expected_ids'])
+   result=issue(c,d['work'],d['week'],u['name'],d['expected_ids'],d.get('year',2027))
    archive(c,result['number'])
  except (ValueError,TypeError,KeyError,sqlite3.IntegrityError): abort(400)
  except RuntimeError: abort(409)
@@ -231,8 +231,9 @@ def invoice_drafts_save():
  if d.get('vat') not in ('0','9','21','verlegd'): abort(400)
  if type(d.get('g_percent')) is not int or not 0<=d['g_percent']<=100: abort(400)
  if type(d.get('term')) is not int or not 1<=d['term']<=365: abort(400)
- if type(d.get('week')) is not int or not 1<=d['week']<=52: abort(400)
- clean={key:d[key] for key in ('type','work','customer','lines','vat','g_percent','term','week')}
+ if type(d.get('week')) is not int or not 1<=d['week']<=53: abort(400)
+ if type(d.get('year')) is not int or not 2020<=d['year']<=2100: abort(400)
+ clean={key:d[key] for key in ('type','work','customer','lines','vat','g_percent','term','week','year')}
  with db() as c:
   if not c.execute('SELECT 1 FROM works WHERE id=?',(work,)).fetchone(): abort(400)
   if d.get('id') is None:
