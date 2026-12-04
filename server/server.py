@@ -17,6 +17,11 @@ def init():
  with db() as c:
   c.executescript("""CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY,password TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('directie','planner','administratie','uitvoerder')),active INTEGER DEFAULT 1); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,name TEXT REFERENCES users(name),expires INTEGER); CREATE TABLE IF NOT EXISTS people(id INTEGER PRIMARY KEY,name TEXT UNIQUE NOT NULL,inkoop REAL,verkoop REAL); CREATE TABLE IF NOT EXISTS works(id INTEGER PRIMARY KEY,name TEXT UNIQUE NOT NULL); CREATE TABLE IF NOT EXISTS hours(id INTEGER PRIMARY KEY,person INTEGER REFERENCES people(id),work INTEGER REFERENCES works(id),day TEXT NOT NULL,hours REAL CHECK(hours>=0 AND hours<=24),owner TEXT REFERENCES users(name),status TEXT DEFAULT 'open',UNIQUE(person,work,day)); CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,actor TEXT,action TEXT,stamp TEXT DEFAULT CURRENT_TIMESTAMP); CREATE TABLE IF NOT EXISTS planning(work INTEGER REFERENCES works(id),week INTEGER CHECK(week BETWEEN 1 AND 52),count REAL CHECK(count>=0),PRIMARY KEY(work,week)); CREATE TABLE IF NOT EXISTS work_access(name TEXT REFERENCES users(name),work INTEGER REFERENCES works(id),PRIMARY KEY(name,work)); CREATE TABLE IF NOT EXISTS login_attempts(name TEXT,stamp INTEGER); CREATE INDEX IF NOT EXISTS login_attempts_idx ON login_attempts(name,stamp);""")
   init_assignments(c); init_billing(c); init_contract_billing(c); init_invoice_links(c); init_finance(c)
+  from rate_levels import init_rates
+  init_rates(c)
+  c.execute("""CREATE TABLE IF NOT EXISTS invoice_drafts(
+   id INTEGER PRIMARY KEY, actor TEXT NOT NULL REFERENCES users(name),
+   payload TEXT NOT NULL, updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
   c.execute("CREATE TABLE IF NOT EXISTS user_restrictions(name TEXT PRIMARY KEY REFERENCES users(name), denied TEXT NOT NULL DEFAULT '[]', person INTEGER REFERENCES people(id))")
 def tokenhash():
  return hashlib.sha256(request.headers.get('Authorization','').removeprefix('Bearer ').encode()).hexdigest()
@@ -68,6 +73,23 @@ def people():
    return jsonify([dict(r) for r in c.execute(q,args)])
   cols={'directie':'id,name,inkoop,verkoop','administratie':'id,name,verkoop'}.get(u['role'],'id,name')
   return jsonify([dict(r) for r in c.execute('SELECT '+cols+' FROM people ORDER BY name')])
+@app.get('/finance/rates')
+def finance_rates():
+ auth('directie')
+ from rate_levels import director_rates
+ with db() as c: return jsonify(director_rates(c))
+
+@app.post('/finance/rates')
+def finance_rates_write():
+ u=auth('directie'); d=payload()
+ from rate_levels import set_ftd_rate
+ try:
+  with db() as c:
+   set_ftd_rate(c,d.get('person'),d.get('ftd_buy'))
+   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'ftd rate updated for person '+str(d.get('person'))))
+ except (ValueError,TypeError): abort(400)
+ return jsonify(ok=True)
+
 @app.get('/works')
 def works():
  u=auth()
@@ -163,7 +185,7 @@ def invoice_issue():
  from documents import archive
  try:
   with db() as c:
-   result=issue(c,d['work'],d['week'],u['name'],d['expected_ids'])
+   result=issue(c,d['work'],d['week'],u['name'],d['expected_ids'],d.get('year',2027))
    archive(c,result['number'])
  except (ValueError,TypeError,KeyError,sqlite3.IntegrityError): abort(400)
  except RuntimeError: abort(409)
@@ -181,6 +203,55 @@ def manual_invoice_issue():
  except (ValueError,TypeError,KeyError,OverflowError,sqlite3.IntegrityError): abort(400)
  except RuntimeError: abort(409)
  return jsonify(result),201
+
+@app.get('/invoices/drafts')
+def invoice_drafts_list():
+ u=auth('directie','administratie')
+ with db() as c:
+  return jsonify([dict(id=r['id'],**json.loads(r['payload'])) for r in c.execute('SELECT id,payload FROM invoice_drafts WHERE actor=? ORDER BY id DESC',(u['name'],))])
+
+@app.post('/invoices/drafts')
+def invoice_drafts_save():
+ u=auth('directie','administratie'); d=payload()
+ kind=d.get('type')
+ if kind not in ('uren','regie','termijn','overig'): abort(400)
+ work=d.get('work')
+ if type(work) is not int: abort(400)
+ customer=d.get('customer','')
+ if not isinstance(customer,str) or len(customer)>500: abort(400)
+ lines=d.get('lines',[])
+ if not isinstance(lines,list) or len(lines)>100: abort(400)
+ for line in lines:
+  if not isinstance(line,dict) or not isinstance(line.get('description'),str) or len(line['description'])>1000: abort(400)
+  if line.get('amount') not in ('',None):
+   try:
+    from manual_invoice import amount_cents
+    amount_cents(line.get('amount'))
+   except (ValueError,TypeError): abort(400)
+ if d.get('vat') not in ('0','9','21','verlegd'): abort(400)
+ if type(d.get('g_percent')) is not int or not 0<=d['g_percent']<=100: abort(400)
+ if type(d.get('term')) is not int or not 1<=d['term']<=365: abort(400)
+ if type(d.get('week')) is not int or not 1<=d['week']<=53: abort(400)
+ if type(d.get('year')) is not int or not 2020<=d['year']<=2100: abort(400)
+ clean={key:d[key] for key in ('type','work','customer','lines','vat','g_percent','term','week','year')}
+ with db() as c:
+  if not c.execute('SELECT 1 FROM works WHERE id=?',(work,)).fetchone(): abort(400)
+  if d.get('id') is None:
+   ident=c.execute('INSERT INTO invoice_drafts(actor,payload) VALUES(?,?)',(u['name'],json.dumps(clean))).lastrowid
+  else:
+   if type(d['id']) is not int: abort(400)
+   ident=d['id']
+   if c.execute("UPDATE invoice_drafts SET payload=?,updated=CURRENT_TIMESTAMP WHERE id=? AND actor=?",(json.dumps(clean),ident,u['name'])).rowcount!=1: abort(404)
+  c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'invoice draft saved '+str(ident)))
+ return jsonify(id=ident)
+
+@app.delete('/invoices/drafts/<int:ident>')
+def invoice_drafts_delete(ident):
+ u=auth('directie','administratie')
+ with db() as c:
+  if c.execute('DELETE FROM invoice_drafts WHERE id=? AND actor=?',(ident,u['name'])).rowcount!=1: abort(404)
+  c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'invoice draft deleted '+str(ident)))
+ return jsonify(ok=True)
 
 @app.get('/invoices')
 def invoice_list():
