@@ -249,7 +249,7 @@ def billing_contracts_read():
  with db() as c:
   result=[dict(r) for r in c.execute('SELECT * FROM billing_contracts ORDER BY work')]
   for contract in result:
-   contract['terms']=[dict(r) for r in c.execute('SELECT sequence,label,basis_points,status FROM billing_milestones WHERE contract_id=? ORDER BY sequence',(contract['id'],))]
+   contract['terms']=[dict(r) for r in c.execute('SELECT id,sequence,label,basis_points,status FROM billing_milestones WHERE contract_id=? ORDER BY sequence',(contract['id'],))]
    contract['changes']=[dict(r) for r in c.execute('SELECT id,description,amount_cents,status,approved_by,approved_at FROM billing_change_orders WHERE contract_id=? ORDER BY id',(contract['id'],))]
  return jsonify(result)
 
