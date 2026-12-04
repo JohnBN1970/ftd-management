@@ -272,6 +272,28 @@ def import_upload():
  except (ValueError,KeyError,IndexError,TypeError,sqlite3.IntegrityError,zipfile.BadZipFile):
   return jsonify(error='Excel-indeling of gegevens ongeldig; niets opgeslagen'),400
  return jsonify(counts=result,applied=apply,confirmation=None if apply else signer.dumps(digest))
+@app.get('/users/manage')
+def users_list():
+ auth('directie')
+ with db() as c: return jsonify([dict(r) for r in c.execute('SELECT name,role,active FROM users ORDER BY name')])
+@app.post('/users/manage')
+def users_manage():
+ u=auth('directie'); d=payload()
+ name=d.get('name'); role=d.get('role'); pw=d.get('password',''); active=d.get('active',True)
+ if not isinstance(name,str) or not name.strip() or len(name)>128 or role not in ('planner','administratie','uitvoerder') or type(active) is not bool or not isinstance(pw,str) or (pw and not 14<=len(pw)<=1024): abort(400)
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  old=c.execute('SELECT role FROM users WHERE name=?',(name,)).fetchone()
+  if old and old['role']=='directie': abort(403)
+  if not old:
+   if not pw: abort(400)
+   c.execute('INSERT INTO users VALUES(?,?,?,?)',(name,generate_password_hash(pw),role,int(active)))
+  else:
+   c.execute('UPDATE users SET role=?,active=? WHERE name=?',(role,int(active),name))
+   if pw: c.execute('UPDATE users SET password=? WHERE name=?',(generate_password_hash(pw),name))
+  c.execute('DELETE FROM sessions WHERE name=?',(name,))
+  c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'account beheer '+name))
+ return jsonify(ok=True)
 if __name__=='__main__':
  import argparse,getpass
  p=argparse.ArgumentParser(); p.add_argument('--user'); p.add_argument('--role',choices=['directie','planner','administratie','uitvoerder']); a=p.parse_args(); init()
