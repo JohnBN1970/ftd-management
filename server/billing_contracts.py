@@ -65,3 +65,37 @@ def init_contract_billing(c):
         CHECK(status='draft' OR (approved_by IS NOT NULL AND approved_at IS NOT NULL))
     );
     """)
+
+def issue_milestone(c, milestone_id, actor):
+    """Atomically reserve a ready installment and store an immutable billing record."""
+    row=c.execute("""SELECT m.id,m.contract_id,m.sequence,m.label,m.basis_points,
+        m.status,k.work,k.fixed_price_cents
+        FROM billing_milestones m JOIN billing_contracts k ON k.id=m.contract_id
+        WHERE m.id=?""",(milestone_id,)).fetchone()
+    if row is None:
+        raise ValueError("Termijn bestaat niet")
+    if row["status"]!="ready":
+        raise RuntimeError("Termijn is niet vrijgegeven of al gefactureerd")
+    terms=[dict(r) for r in c.execute(
+        "SELECT id,basis_points FROM billing_milestones WHERE contract_id=? ORDER BY sequence",
+        (row["contract_id"],))]
+    amounts=allocate_fixed_price(row["fixed_price_cents"],terms)
+    index=next(i for i,t in enumerate(terms) if t["id"]==milestone_id)
+    amount=amounts[index]
+    c.execute("""CREATE TABLE IF NOT EXISTS billing_issued_items (
+        id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('termijn','meerwerk')),
+        source_id INTEGER NOT NULL, work INTEGER NOT NULL,
+        amount_cents INTEGER NOT NULL CHECK(amount_cents>=0),
+        snapshot TEXT NOT NULL, issued_by TEXT NOT NULL,
+        issued_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(kind,source_id))""")
+    import json
+    snapshot=json.dumps({"kind":"termijn","contract_id":row["contract_id"],
+        "sequence":row["sequence"],"label":row["label"],"work":row["work"],
+        "basis_points":row["basis_points"],"amount_cents":amount},sort_keys=True)
+    c.execute("INSERT INTO billing_issued_items(kind,source_id,work,amount_cents,snapshot,issued_by) VALUES('termijn',?,?,?,?,?)",
+        (milestone_id,row["work"],amount,snapshot,actor))
+    changed=c.execute("UPDATE billing_milestones SET status='invoiced' WHERE id=? AND status='ready'",(milestone_id,))
+    if changed.rowcount!=1:
+        raise RuntimeError("Termijnstatus is gewijzigd")
+    return json.loads(snapshot)
