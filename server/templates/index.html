@@ -1,4 +1,84 @@
 <!doctype html><html lang="nl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FTD Management</title>
+
+<style id="ftd-invoice-layout">
+.invoice-workspace {
+ display:grid;
+ grid-template-columns:minmax(0,1fr);
+ gap:20px;
+ width:100%;
+}
+.invoice-editor {
+ display:grid;
+ grid-template-columns:repeat(2,minmax(0,1fr));
+ gap:14px 20px;
+ padding:20px;
+ border:1px solid #dce1e8;
+ border-radius:12px;
+ background:#fff;
+}
+.invoice-editor h3 {
+ grid-column:1/-1;
+}
+.invoice-editor label {
+ display:flex;
+ flex-direction:column;
+ gap:6px;
+ min-width:0;
+}
+.invoice-editor input,
+.invoice-editor select {
+ box-sizing:border-box;
+ width:100%;
+ min-width:0;
+ padding:10px;
+}
+.invoice-editor > div {
+ min-width:0;
+}
+.invoice-editor > button[type="submit"] {
+ grid-column:1/-1;
+ justify-self:start;
+}
+@media(max-width:800px) {
+ .invoice-editor {
+  grid-template-columns:1fr;
+  padding:12px;
+ }
+}
+
+.invoice-lines {
+ grid-column:1/-1;
+ display:flex;
+ flex-direction:column;
+ gap:10px;
+}
+.invoice-line {
+ display:grid;
+ grid-template-columns:minmax(0,3fr) minmax(120px,1fr) auto;
+ gap:10px;
+ align-items:center;
+ padding:10px;
+ border:1px solid #dce1e8;
+ border-radius:8px;
+}
+.invoice-draft-toolbar {
+ display:flex;
+ flex-wrap:wrap;
+ gap:10px;
+ padding:12px;
+ border:1px solid #dce1e8;
+ border-radius:10px;
+}
+.invoice-drafts {
+ padding:14px;
+ border:1px solid #dce1e8;
+ border-radius:10px;
+}
+@media(max-width:700px) {
+ .invoice-line {grid-template-columns:1fr}
+}
+</style>
+
 <style>body{margin:0;font:16px system-ui;background:#f5f5f7;color:#222}header{background:#a62688;color:white;padding:20px;font-size:24px;font-weight:bold}main{padding:20px}button,input,select{font:inherit;padding:9px;margin:4px}button{cursor:pointer}nav{background:white;padding:10px}table{border-collapse:collapse;background:white;width:100%}td,th{padding:9px;border-bottom:1px solid #ddd;text-align:left}#data{overflow:auto}#error{color:#a00}form{background:white;padding:15px;margin-bottom:12px}label{display:inline-block}small{color:#555}nav{display:flex;flex-wrap:wrap;gap:6px;align-items:center;border-radius:8px}button{border:1px solid #ddd;border-radius:6px;background:white}button:hover{background:#ead1e5}th{background:#f0e5ee;position:sticky;top:0}td button{font-size:12px;padding:4px}form{border-radius:8px}#data{max-height:70vh}table th:first-child{min-width:160px}.planboard{width:max-content;min-width:100%;border-collapse:separate;border-spacing:0;font-size:13px}.planboard td,.planboard th{min-width:30px;padding:8px 4px;text-align:center;border-bottom:1px solid #ececf0;height:24px}.planboard th:first-child{position:sticky;left:0;z-index:2;min-width:240px;max-width:240px;text-align:left;padding-left:12px;background:#fff;box-shadow:1px 0 #ddd}.planboard tr:first-child th{position:sticky;top:0;z-index:3;background:#f0e5ee}.planboard tr:nth-child(2) th{position:sticky;top:41px;z-index:3;background:#e8d5e5}.planboard tr:first-child th:first-child,.planboard tr:nth-child(2) th:first-child{z-index:4}.planboard td.occupied{background:#e5c4df;color:#672056;font-weight:600}.planboard td.editable{cursor:pointer}.planboard td.editable:hover,.planboard td.editable:focus{outline:2px solid #a62688;outline-offset:-2px;background:#f4e3ef}.planboard td:nth-child(4n+2){border-left:1px solid #dedee4}.hoursmatrix{width:auto;min-width:800px}.hoursmatrix td,.hoursmatrix th{text-align:center;padding:5px}.hoursmatrix th:first-child{text-align:left;min-width:220px;position:sticky;left:0;background:#f0e5ee}.hoursmatrix input{width:64px;text-align:right;padding:6px;border:1px solid #ddd;border-radius:4px}.hoursmatrix input:disabled{background:#e5e5e5}.hoursmatrix tr:nth-child(even){background:#fafafa}</style>
 <header>FTD MANAGEMENT 2027</header><main><form id="login"><label>Gebruiker <input name="name" autocomplete="username" required></label><label>Wachtwoord <input name="password" type="password" autocomplete="current-password" required></label><button>Inloggen</button></form><section id="workspace" hidden><nav id="nav"></nav><h2 id="heading"></h2><div id="actions"></div><div id="data"></div></section><p id="error" role="alert"></p></main>
 <script>
@@ -20,8 +100,11 @@ async function show(path,label){const ticket=++epoch;const data=path==='/invoice
 if(path==='/invoices/new'){
  const a=el('actions'),out=el('data');const [projects,issued,drafts]=await Promise.all([api('/works'),api('/invoices'),api('/invoices/drafts')]);
  if(ticket!==epoch)return;
- const f=node('form',undefined,a);
- node('h3','Factuur maken',f);
+ const layout=node('div',undefined,a);
+ layout.className='invoice-workspace';
+ const f=node('form',undefined,layout);
+ f.className='invoice-editor';
+ node('h3','Factuurgegevens',f);
  const type=node('select',undefined,node('label','Soort factuur ',f));
  for(const [value,title] of [['uren','Urenfactuur'],['regie','Regiefactuur'],['termijn','Termijnfactuur'],['overig','Overige factuur']]){const o=node('option',title,type);o.value=value}
  const hourFields=node('div',undefined,f);
@@ -34,14 +117,14 @@ if(path==='/invoices/new'){
  const vat=node('select',undefined,node('label','BTW ',f));for(const v of ['21','9','0','verlegd']){const o=node('option',v==='verlegd'?'Verlegd':v+'%',vat);o.value=v}
  const g=node('input',undefined,node('label','G-rekening % ',f));g.type='number';g.min=0;g.max=100;g.step=1;g.value=0;
  const term=node('input',undefined,node('label','Betaaltermijn (dagen) ',f));term.type='number';term.min=1;term.max=365;term.value=30;
- node('h3','Factuurregels',f);const lines=node('div',undefined,f);
- const addLine=()=>{const row=node('div',undefined,lines);const description=node('input',undefined,row);description.placeholder='Omschrijving';description.required=true;description.maxLength=1000;const amount=node('input',undefined,row);amount.placeholder='Bedrag excl. btw';amount.type='number';amount.step='0.01';amount.min=0;amount.required=type.value!=='uren';description.required=type.value!=='uren';button(row,'Verwijder',()=>{if(lines.children.length>1)row.remove()})};
+ node('h3','Factuurregels en bedragen',f);const lines=node('div',undefined,f);lines.className='invoice-lines';
+ const addLine=()=>{const row=node('div',undefined,lines);row.className='invoice-line';const description=node('input',undefined,row);description.placeholder='Omschrijving';description.required=true;description.maxLength=1000;const amount=node('input',undefined,row);amount.placeholder='Bedrag excl. btw';amount.type='number';amount.step='0.01';amount.min=0;amount.required=type.value!=='uren';description.required=type.value!=='uren';button(row,'Verwijder',()=>{if(lines.children.length>1)row.remove()})};
  addLine();button(f,'Regel toevoegen',addLine);
  const save=node('button','Factuur maken',f);save.type='submit';
  const sync=()=>{const isHours=type.value==='uren';hourFields.hidden=!isHours;customer.required=!isHours;lines.hidden=isHours;vat.parentElement.hidden=isHours;g.parentElement.hidden=isHours;term.parentElement.hidden=isHours;customer.parentElement.hidden=isHours;week.required=isHours;year.required=isHours;for(const row of lines.children){row.children[0].required=!isHours;row.children[1].required=!isHours}};
  type.onchange=sync;sync();
  let activeDraft=null;
- const toolbar=node('div',undefined,a);toolbar.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:12px 0';
+ const toolbar=node('div',undefined,a);toolbar.className='invoice-draft-toolbar';toolbar.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:12px 0';
  const draftData=()=>({type:type.value,work:+project.value,customer:customer.value,vat:vat.value,g_percent:+g.value,term:+term.value,week:+week.value,year:+year.value,lines:[...lines.children].map(row=>({description:row.children[0].value,amount:row.children[1].value}))});
  const loadDraft=d=>{
   activeDraft=d.id??null;type.value=d.type||'overig';project.value=d.work;
@@ -62,15 +145,56 @@ if(path==='/invoices/new'){
   const d=draftData();if(activeDraft!==null)d.id=activeDraft;
   const result=await api('/invoices/drafts',d);activeDraft=result.id;await show('/invoices/new','Facturatie');
  });
- const draftsSection=node('section',undefined,a);node('h3','Conceptfacturen',draftsSection);
+ const draftsSection=node('section',undefined,a);draftsSection.className='invoice-drafts';node('h3','Conceptfacturen',draftsSection);
  if(!drafts.length)node('p','Geen opgeslagen concepten.',draftsSection);
  for(const d of drafts){const line=node('p','Concept '+d.id+' — '+(projects.find(w=>w.id===d.work)?.name||'Werk '+d.work)+' — '+d.type+' ',draftsSection);
   button(line,'Bewerken',()=>loadDraft(d));
   button(line,'Kopiëren',()=>{loadDraft(d);activeDraft=null});
   button(line,'Verwijderen',async()=>{if(!confirm('Concept verwijderen?'))return;await apiDelete('/invoices/drafts/'+d.id);await show('/invoices/new','Facturatie')});
  }
- 
- f.onsubmit=run(async e=>{e.preventDefault();if(!confirm('Factuur definitief aanmaken?'))return;save.disabled=true;try{
+
+
+ const invoiceConfirmation=()=>{
+  const money=n=>new Intl.NumberFormat(
+   'nl-NL',{style:'currency',currency:'EUR'}
+  ).format(n);
+  const isHours=type.value==='uren';
+  const workName=project.options[project.selectedIndex]?.textContent||'';
+  const typeName=type.options[type.selectedIndex]?.textContent||'';
+  const details=[
+   'FACTUURCONTROLE',
+   '',
+   'Type: '+typeName,
+   'Werk: '+workName
+  ];
+  if(isHours){
+   details.push('Jaar: '+year.value);
+   details.push('Week: '+week.value);
+   details.push('Bedrag: wordt bepaald op basis van goedgekeurde uren');
+  }else{
+   const entries=[...lines.children].map(row=>({
+    description:row.children[0].value,
+    amount:Number(row.children[1].value)
+   }));
+   if(!entries.length||entries.some(e=>
+     !e.description.trim()||
+     !Number.isFinite(e.amount)||
+     e.amount<0
+   ))throw Error('Controleer de factuurregels en bedragen');
+   const net=entries.reduce((sum,e)=>sum+e.amount,0);
+   const vatRate=vat.value==='verlegd'?0:Number(vat.value);
+   const gross=net*(1+vatRate/100);
+   details.push('Klant: '+customer.value);
+   details.push('Regels: '+entries.length);
+   details.push('Bedrag excl. btw: '+money(net));
+   details.push('Indicatief incl. btw: '+money(gross));
+   details.push('Betaaltermijn: '+term.value+' dagen');
+  }
+  details.push('');
+  details.push('Definitieve factuur aanmaken?');
+  return details.join('\\n');
+ };
+f.onsubmit=run(async e=>{e.preventDefault();if(!confirm(invoiceConfirmation()))return;save.disabled=true;try{
  let result;
  if(type.value==='uren'){
   const w=+week.value;if(!Number.isInteger(w)||w<1||w>53)throw Error('Ongeldige week');
@@ -87,28 +211,6 @@ if(path==='/invoices/new'){
  }
  let cleanupFailed=false;if(activeDraft!==null){try{await apiDelete('/invoices/drafts/'+activeDraft)}catch(_){cleanupFailed=true}}await show('/invoices/new','Facturatie');node('p','Factuur '+result.number+' aangemaakt.'+(cleanupFailed?' Let op: het concept kon niet worden verwijderd. Maak de factuur niet opnieuw aan.':''),el('actions'));
  }finally{save.disabled=false}});
- if(role==='directie'){
-  const rates=await api('/finance/rates');if(ticket!==epoch)return;
-  const section=node('section',undefined,out);
-  node('h3','Interne tarieven en marges (alleen directie)',section);
-  node('p','Tarieven per uur. Dit overzicht wordt nooit op de klantfactuur afgedrukt.',section);
-  const table=node('table',undefined,section),head=node('tr',undefined,table);
-  for(const name of ['Medewerker','Inkoop','FTD-inkoop','Klantverkoop','Marge leverancier','Marge FTD','Totale marge',''])node('th',name,head);
-  const euro=value=>value===null?'Niet ingesteld':new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(value/100);
-  for(const r of rates){
-   const tr=node('tr',undefined,table);node('td',r.name,tr);
-   node('td',euro(r.original_cost_cents),tr);node('td',euro(r.ftd_buy_cents),tr);
-   node('td',euro(r.customer_sell_cents),tr);node('td',euro(r.supplier_margin_cents),tr);
-   node('td',euro(r.ftd_margin_cents),tr);node('td',euro(r.total_margin_cents),tr);
-   button(node('td',undefined,tr),'FTD-inkoop instellen',async()=>{
-    const value=prompt('Inkoopprijs voor FTD per uur (EUR)',r.ftd_buy_cents===null?'':String(r.ftd_buy_cents/100));
-    if(value===null)return;
-    if(!/^\\d+(?:[.,]\\d{1,2})?$/.test(value.trim()))throw Error('Ongeldig tarief');
-    await api('/finance/rates',{person:r.person,ftd_buy:value.replace(',','.')});
-    await show('/invoices/new','Facturatie');
-   });
-  }
- }
  node('h3','Bestaande facturen',out);
  if(!issued.length)node('p','Nog geen facturen.',out);
  else {const table=node('table',undefined,out),head=node('tr',undefined,table);
@@ -177,6 +279,29 @@ if(path==='/assignments'){
  const pairs=new Map();for(const r of rows.filter(r=>days.includes(r.day)))pairs.set(r.person+'/'+r.work,[r.person,r.work]);for(const [p,w] of pairs.values())add(p,w);if(planner()){add();button(out,'+ Invoerregel',()=>add());button(out,'Weekinzet opslaan',async()=>{const changes=[],seen=new Set();for(const l of lines){if(!l.p.value&&!l.w.value&&l.inputs.every(i=>!i.value))continue;if(!l.p.value||!l.w.value)throw Error('Selecteer medewerker en project');const person=+l.p.value,work=+l.w.value,key=person+'/'+work;if(seen.has(key))throw Error('Dubbele medewerker/project combinatie');seen.add(key);days.forEach((day,j)=>{const planned=+l.inputs[j].value;if(!Number.isFinite(planned)||planned<0||planned>24)throw Error('Ongeldige uren');const old=rows.find(r=>r.person===person&&r.work===work&&r.day===day);if(planned!==(old?.planned??0))changes.push({person,work,day,planned,expected:old?.revision??0})})}if(changes.length)await api('/assignments/batch',changes);rows=await api('/assignments');draw()})}recalc()};week.onchange=()=>{if(!dirty||confirm('Niet opgeslagen wijzigingen vervallen. Doorgaan?'))draw();else week.value=last};draw();return}
 if(false&&path==='/assignments'&&planner())form([workField,personField,dayField,['planned','Geplande uren','number']],async d=>{const work=+d.work,person=+d.person;await api(path,{work,person,day:d.day,planned:+d.planned,expected:rows.find(r=>r.work===work&&r.person===person&&r.day===d.day)?.revision??0})},'Inzet opslaan');
 if(path==='/hours'){
+ if(role==='directie'){
+  const rates=await api('/finance/rates');if(ticket!==epoch)return;
+  const section=node('section',undefined,el('actions'));
+  section.className='rates-panel';
+  node('h3','Uurtarieven en marges (alleen directie)',section);
+  node('p','Tarieven per uur. Dit overzicht wordt nooit op de klantfactuur afgedrukt.',section);
+  const table=node('table',undefined,section),head=node('tr',undefined,table);
+  for(const name of ['Medewerker','Inkoop','FTD-inkoop','Klantverkoop','Marge leverancier','Marge FTD','Totale marge',''])node('th',name,head);
+  const euro=value=>value===null?'Niet ingesteld':new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(value/100);
+  for(const r of rates){
+   const tr=node('tr',undefined,table);node('td',r.name,tr);
+   node('td',euro(r.original_cost_cents),tr);node('td',euro(r.ftd_buy_cents),tr);
+   node('td',euro(r.customer_sell_cents),tr);node('td',euro(r.supplier_margin_cents),tr);
+   node('td',euro(r.ftd_margin_cents),tr);node('td',euro(r.total_margin_cents),tr);
+   button(node('td',undefined,tr),'FTD-inkoop instellen',async()=>{
+    const value=prompt('Inkoopprijs voor FTD per uur (EUR)',r.ftd_buy_cents===null?'':String(r.ftd_buy_cents/100));
+    if(value===null)return;
+    if(!/^\\d+(?:[.,]\\d{1,2})?$/.test(value.trim()))throw Error('Ongeldig tarief');
+    await api('/finance/rates',{person:r.person,ftd_buy:value.replace(',','.')});
+    await show('/hours','Manuren');
+   });
+  }
+ }
  if(role!=='uitvoerder'){
   const reportForm=node('form',undefined,el('actions'));
   node('strong','Urenrapport per werk (PDF) ',reportForm);
