@@ -25,7 +25,8 @@ if(path==='/invoices/new'){
  const type=node('select',undefined,node('label','Soort factuur ',f));
  for(const [value,title] of [['uren','Urenfactuur'],['regie','Regiefactuur'],['termijn','Termijnfactuur'],['overig','Overige factuur']]){const o=node('option',title,type);o.value=value}
  const hourFields=node('div',undefined,f);
- const week=node('input',undefined,node('label','Weeknummer ',hourFields));week.type='number';week.min=1;week.max=52;week.value=1;
+ const year=node('input',undefined,node('label','Jaar ',hourFields));year.type='number';year.min=2020;year.max=2100;year.value=new Date().getFullYear();
+ const week=node('input',undefined,node('label','Weeknummer ',hourFields));week.type='number';week.min=1;week.max=53;week.value=1;
  const note=node('p','Urenfacturen gebruiken uitsluitend goedgekeurde, nog niet gefactureerde uren. De bestaande ingestelde klanttarieven worden gebruikt.',hourFields);
 
  const customer=node('input',undefined,node('label','Klant ',f));customer.required=true;customer.maxLength=500;
@@ -37,14 +38,14 @@ if(path==='/invoices/new'){
  const addLine=()=>{const row=node('div',undefined,lines);const description=node('input',undefined,row);description.placeholder='Omschrijving';description.required=true;description.maxLength=1000;const amount=node('input',undefined,row);amount.placeholder='Bedrag excl. btw';amount.type='number';amount.step='0.01';amount.min=0;amount.required=type.value!=='uren';description.required=type.value!=='uren';button(row,'Verwijder',()=>{if(lines.children.length>1)row.remove()})};
  addLine();button(f,'Regel toevoegen',addLine);
  const save=node('button','Factuur maken',f);save.type='submit';
- const sync=()=>{const isHours=type.value==='uren';hourFields.hidden=!isHours;customer.required=!isHours;lines.hidden=isHours;vat.parentElement.hidden=isHours;g.parentElement.hidden=isHours;term.parentElement.hidden=isHours;customer.parentElement.hidden=isHours;week.required=isHours;for(const row of lines.children){row.children[0].required=!isHours;row.children[1].required=!isHours}};
+ const sync=()=>{const isHours=type.value==='uren';hourFields.hidden=!isHours;customer.required=!isHours;lines.hidden=isHours;vat.parentElement.hidden=isHours;g.parentElement.hidden=isHours;term.parentElement.hidden=isHours;customer.parentElement.hidden=isHours;week.required=isHours;year.required=isHours;for(const row of lines.children){row.children[0].required=!isHours;row.children[1].required=!isHours}};
  type.onchange=sync;sync();
  let activeDraft=null;
  const toolbar=node('div',undefined,a);toolbar.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:12px 0';
- const draftData=()=>({type:type.value,work:+project.value,customer:customer.value,vat:vat.value,g_percent:+g.value,term:+term.value,week:+week.value,lines:[...lines.children].map(row=>({description:row.children[0].value,amount:row.children[1].value}))});
+ const draftData=()=>({type:type.value,work:+project.value,customer:customer.value,vat:vat.value,g_percent:+g.value,term:+term.value,week:+week.value,year:+year.value,lines:[...lines.children].map(row=>({description:row.children[0].value,amount:row.children[1].value}))});
  const loadDraft=d=>{
   activeDraft=d.id??null;type.value=d.type||'overig';project.value=d.work;
-  customer.value=d.customer||'';vat.value=d.vat||'21';g.value=d.g_percent??0;term.value=d.term??30;week.value=d.week??1;
+  customer.value=d.customer||'';vat.value=d.vat||'21';g.value=d.g_percent??0;term.value=d.term??30;week.value=d.week??1;year.value=d.year??2027;
   lines.replaceChildren();for(const line of d.lines||[]){addLine();const row=lines.lastElementChild;row.children[0].value=line.description;row.children[1].value=line.amount}
   if(!lines.children.length)addLine();sync();
  };
@@ -72,13 +73,14 @@ if(path==='/invoices/new'){
  f.onsubmit=run(async e=>{e.preventDefault();if(!confirm('Factuur definitief aanmaken?'))return;save.disabled=true;try{
  let result;
  if(type.value==='uren'){
-  const w=+week.value;if(!Number.isInteger(w)||w<1||w>52)throw Error('Ongeldige week');
-  const jan4=new Date(Date.UTC(2027,0,4));jan4.setUTCDate(jan4.getUTCDate()-(jan4.getUTCDay()+6)%7+(w-1)*7);
+  const w=+week.value;if(!Number.isInteger(w)||w<1||w>53)throw Error('Ongeldige week');
+  const y=+year.value;if(!Number.isInteger(y)||y<2020||y>2100)throw Error('Ongeldig jaar');
+  const jan4=new Date(Date.UTC(y,0,4));jan4.setUTCDate(jan4.getUTCDate()-(jan4.getUTCDay()+6)%7+(w-1)*7);
   const start=jan4.toISOString().slice(0,10);jan4.setUTCDate(jan4.getUTCDate()+6);const end=jan4.toISOString().slice(0,10);
   const billed=new Set(issued.flatMap(r=>(r.lines||[]).filter(l=>l.day&&l.id!=null).map(l=>l.id)));
   const eligible=(await api('/hours')).filter(r=>r.work===+project.value&&r.status==='approved'&&r.hours>0&&r.day>=start&&r.day<=end&&!billed.has(r.id));
   if(!eligible.length)throw Error('Geen factureerbare uren voor deze week');
-  result=await api('/invoices',{work:+project.value,week:w,expected_ids:eligible.map(r=>r.id)});
+  result=await api('/invoices',{work:+project.value,year:y,week:w,expected_ids:eligible.map(r=>r.id)});
  }else{
   const entries=[...lines.children].map(row=>({description:row.children[0].value,amount:row.children[1].value}));
   result=await api('/invoices/manual',{type:type.value,customer:customer.value,work:+project.value,vat:vat.value,g_percent:+g.value,term:+term.value,lines:entries});
