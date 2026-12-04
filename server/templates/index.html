@@ -87,28 +87,6 @@ if(path==='/invoices/new'){
  }
  let cleanupFailed=false;if(activeDraft!==null){try{await apiDelete('/invoices/drafts/'+activeDraft)}catch(_){cleanupFailed=true}}await show('/invoices/new','Facturatie');node('p','Factuur '+result.number+' aangemaakt.'+(cleanupFailed?' Let op: het concept kon niet worden verwijderd. Maak de factuur niet opnieuw aan.':''),el('actions'));
  }finally{save.disabled=false}});
- if(role==='directie'){
-  const rates=await api('/finance/rates');if(ticket!==epoch)return;
-  const section=node('section',undefined,out);
-  node('h3','Interne tarieven en marges (alleen directie)',section);
-  node('p','Tarieven per uur. Dit overzicht wordt nooit op de klantfactuur afgedrukt.',section);
-  const table=node('table',undefined,section),head=node('tr',undefined,table);
-  for(const name of ['Medewerker','Inkoop','FTD-inkoop','Klantverkoop','Marge leverancier','Marge FTD','Totale marge',''])node('th',name,head);
-  const euro=value=>value===null?'Niet ingesteld':new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(value/100);
-  for(const r of rates){
-   const tr=node('tr',undefined,table);node('td',r.name,tr);
-   node('td',euro(r.original_cost_cents),tr);node('td',euro(r.ftd_buy_cents),tr);
-   node('td',euro(r.customer_sell_cents),tr);node('td',euro(r.supplier_margin_cents),tr);
-   node('td',euro(r.ftd_margin_cents),tr);node('td',euro(r.total_margin_cents),tr);
-   button(node('td',undefined,tr),'FTD-inkoop instellen',async()=>{
-    const value=prompt('Inkoopprijs voor FTD per uur (EUR)',r.ftd_buy_cents===null?'':String(r.ftd_buy_cents/100));
-    if(value===null)return;
-    if(!/^\\d+(?:[.,]\\d{1,2})?$/.test(value.trim()))throw Error('Ongeldig tarief');
-    await api('/finance/rates',{person:r.person,ftd_buy:value.replace(',','.')});
-    await show('/invoices/new','Facturatie');
-   });
-  }
- }
  node('h3','Bestaande facturen',out);
  if(!issued.length)node('p','Nog geen facturen.',out);
  else {const table=node('table',undefined,out),head=node('tr',undefined,table);
@@ -177,6 +155,29 @@ if(path==='/assignments'){
  const pairs=new Map();for(const r of rows.filter(r=>days.includes(r.day)))pairs.set(r.person+'/'+r.work,[r.person,r.work]);for(const [p,w] of pairs.values())add(p,w);if(planner()){add();button(out,'+ Invoerregel',()=>add());button(out,'Weekinzet opslaan',async()=>{const changes=[],seen=new Set();for(const l of lines){if(!l.p.value&&!l.w.value&&l.inputs.every(i=>!i.value))continue;if(!l.p.value||!l.w.value)throw Error('Selecteer medewerker en project');const person=+l.p.value,work=+l.w.value,key=person+'/'+work;if(seen.has(key))throw Error('Dubbele medewerker/project combinatie');seen.add(key);days.forEach((day,j)=>{const planned=+l.inputs[j].value;if(!Number.isFinite(planned)||planned<0||planned>24)throw Error('Ongeldige uren');const old=rows.find(r=>r.person===person&&r.work===work&&r.day===day);if(planned!==(old?.planned??0))changes.push({person,work,day,planned,expected:old?.revision??0})})}if(changes.length)await api('/assignments/batch',changes);rows=await api('/assignments');draw()})}recalc()};week.onchange=()=>{if(!dirty||confirm('Niet opgeslagen wijzigingen vervallen. Doorgaan?'))draw();else week.value=last};draw();return}
 if(false&&path==='/assignments'&&planner())form([workField,personField,dayField,['planned','Geplande uren','number']],async d=>{const work=+d.work,person=+d.person;await api(path,{work,person,day:d.day,planned:+d.planned,expected:rows.find(r=>r.work===work&&r.person===person&&r.day===d.day)?.revision??0})},'Inzet opslaan');
 if(path==='/hours'){
+ if(role==='directie'){
+  const rates=await api('/finance/rates');if(ticket!==epoch)return;
+  const section=node('section',undefined,el('actions'));
+  section.className='rates-panel';
+  node('h3','Uurtarieven en marges (alleen directie)',section);
+  node('p','Tarieven per uur. Dit overzicht wordt nooit op de klantfactuur afgedrukt.',section);
+  const table=node('table',undefined,section),head=node('tr',undefined,table);
+  for(const name of ['Medewerker','Inkoop','FTD-inkoop','Klantverkoop','Marge leverancier','Marge FTD','Totale marge',''])node('th',name,head);
+  const euro=value=>value===null?'Niet ingesteld':new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(value/100);
+  for(const r of rates){
+   const tr=node('tr',undefined,table);node('td',r.name,tr);
+   node('td',euro(r.original_cost_cents),tr);node('td',euro(r.ftd_buy_cents),tr);
+   node('td',euro(r.customer_sell_cents),tr);node('td',euro(r.supplier_margin_cents),tr);
+   node('td',euro(r.ftd_margin_cents),tr);node('td',euro(r.total_margin_cents),tr);
+   button(node('td',undefined,tr),'FTD-inkoop instellen',async()=>{
+    const value=prompt('Inkoopprijs voor FTD per uur (EUR)',r.ftd_buy_cents===null?'':String(r.ftd_buy_cents/100));
+    if(value===null)return;
+    if(!/^\\d+(?:[.,]\\d{1,2})?$/.test(value.trim()))throw Error('Ongeldig tarief');
+    await api('/finance/rates',{person:r.person,ftd_buy:value.replace(',','.')});
+    await show('/hours','Manuren');
+   });
+  }
+ }
  if(role!=='uitvoerder'){
   const reportForm=node('form',undefined,el('actions'));
   node('strong','Urenrapport per werk (PDF) ',reportForm);
