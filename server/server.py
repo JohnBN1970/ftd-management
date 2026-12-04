@@ -186,6 +186,17 @@ def manual_invoice_issue():
 def invoice_list():
  auth('directie','administratie')
  with db() as c: return jsonify([json.loads(r[0]) for r in c.execute('SELECT snapshot FROM invoices ORDER BY id')])
+@app.get('/works/<int:work>/hours-report.pdf')
+def work_hours_report_pdf(work):
+ auth('directie','administratie','planner')
+ from work_hours_report import report
+ start=request.args.get('start',''); end=request.args.get('end','')
+ try:
+  with db() as c: pdf=report(c,work,start,end)
+ except ValueError: abort(400)
+ except LookupError: abort(404)
+ return Response(pdf,mimetype='application/pdf',headers={'Content-Disposition':f'attachment; filename="urenrapport-werk-{work}.pdf"','Cache-Control':'no-store'})
+
 @app.get('/invoices/<number>/documents/<kind>')
 def invoice_document(number,kind):
  auth('directie','administratie')
