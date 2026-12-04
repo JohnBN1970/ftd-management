@@ -8,9 +8,12 @@ def init_billing(c):
 def cents(x):
  return int((Decimal(str(x))*100).quantize(Decimal('1'),rounding=ROUND_HALF_UP))
 
-def issue(c,work,week,actor,expected_ids):
+def issue(c,work,week,actor,expected_ids,year=2027):
+ if type(year) is not int or not 2020<=year<=2100 or type(week) is not int or not 1<=week<=53: raise ValueError('Ongeldig jaar of week')
+ try:
+  start=date.fromisocalendar(year,week,1); end=date.fromisocalendar(year,week,7)
+ except ValueError: raise ValueError('Ongeldige ISO-week')
  if not c.in_transaction: c.execute('BEGIN IMMEDIATE')
- start=date.fromisocalendar(2027,week,1); end=date.fromisocalendar(2027,week,7)
  s=c.execute('SELECT * FROM billing_settings WHERE work=?',(work,)).fetchone()
  if not s: raise ValueError('Factuurinstellingen ontbreken')
  rows=c.execute('''SELECT h.id,h.day,h.hours,p.name,p.verkoop FROM hours h JOIN people p ON p.id=h.person WHERE h.work=? AND h.day BETWEEN ? AND ? AND h.status='approved' AND h.hours>0 AND NOT EXISTS(SELECT 1 FROM invoice_hours i WHERE i.hour_id=h.id) ORDER BY h.id''',(work,str(start),str(end))).fetchall()
@@ -21,7 +24,7 @@ def issue(c,work,week,actor,expected_ids):
   lines.append(dict(id=r[0],day=r[1],hours=r[2],name=r[3],rate_cents=cents(r[4]),amount_cents=cents(Decimal(str(r[2]))*Decimal(str(r[4])))))
  net=sum(r['amount_cents'] for r in lines); vat=0 if s['vat']=='verlegd' else cents(Decimal(net)*Decimal(s['vat'])/10000); gross=net+vat
  g=cents(Decimal(net)*s['g_percent']/10000)
- seq=c.execute('SELECT COALESCE(MAX(id),0)+1 FROM invoices').fetchone()[0]; number=f'2027{seq:03d}'
- snap=dict(number=number,customer=s['customer'],week=week,kind='uren',lines=lines,net_cents=net,vat_cents=vat,total_cents=gross,g_cents=g,regular_cents=gross-g,vat_regime=s['vat'],term=s['term'])
+ seq=c.execute('SELECT COALESCE(MAX(id),0)+1 FROM invoices').fetchone()[0]; number=f'{date.today().year}{seq:03d}'
+ snap=dict(number=number,customer=s['customer'],week=week,year=year,kind='uren',lines=lines,net_cents=net,vat_cents=vat,total_cents=gross,g_cents=g,regular_cents=gross-g,vat_regime=s['vat'],term=s['term'])
  cur=c.execute('INSERT INTO invoices(number,work,issued,actor,snapshot) VALUES(?,?,?,?,?)',(number,work,str(date.today()),actor,json.dumps(snap)))
  c.executemany('INSERT INTO invoice_hours VALUES(?,?)',[(r['id'],cur.lastrowid) for r in lines]); c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(actor,'factuur '+number)); return snap
