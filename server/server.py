@@ -48,7 +48,8 @@ def login():
   if not u or not check_password_hash(u['password'],pw): abort(401)
   c.execute('DELETE FROM login_attempts WHERE name=?',(name.lower(),))
   t=secrets.token_urlsafe(32); c.execute('INSERT INTO sessions VALUES(?,?,?)',(hashlib.sha256(t.encode()).hexdigest(),name,now+3600))
- return jsonify(token=t,role=u['role'])
+  restriction=c.execute('SELECT denied FROM user_restrictions WHERE name=?',(name,)).fetchone()
+ return jsonify(token=t,role=u['role'],denied=json.loads(restriction['denied']) if restriction and u['role']!='directie' else [])
 @app.post('/logout')
 def logout():
  auth()
@@ -58,7 +59,11 @@ def logout():
 def people():
  u=auth()
  with db() as c:
-  if u['role']=='uitvoerder': return jsonify([dict(r) for r in c.execute('SELECT DISTINCT p.id,p.name FROM people p JOIN assignments a ON a.person=p.id JOIN work_access w ON w.work=a.work WHERE w.name=?',(u['name'],))])
+  if u['role']=='uitvoerder':
+   person=own_person(c,u)
+   q='SELECT DISTINCT p.id,p.name FROM people p JOIN assignments a ON a.person=p.id JOIN work_access w ON w.work=a.work WHERE w.name=?'; args=(u['name'],)
+   if person is not None: q+=' AND p.id=?'; args+=(person,)
+   return jsonify([dict(r) for r in c.execute(q,args)])
   cols={'directie':'id,name,inkoop,verkoop','administratie':'id,name,verkoop'}.get(u['role'],'id,name')
   return jsonify([dict(r) for r in c.execute('SELECT '+cols+' FROM people ORDER BY name')])
 @app.get('/works')
@@ -88,9 +93,15 @@ def plan(c,d,u):
 def plan_write(): return mutate(plan,('directie','planner'))
 @app.post('/planning/batch')
 def plan_batch(): return mutate(plan,('directie','planner'),True,10000)
+def own_person(c,u):
+ if u['role']!='uitvoerder': return None
+ r=c.execute('SELECT person FROM user_restrictions WHERE name=?',(u['name'],)).fetchone()
+ return r['person'] if r else None
 def hour(c,d,u):
  from access import allowed
  from hours_chain import record
+ person=own_person(c,u)
+ if person is not None and d['person']!=person: abort(403)
  if u['role']=='uitvoerder' and not allowed(c,u['name'],d['work'],d['person']): abort(403)
  record(c,d['person'],d['work'],d['day'],d['hours'],u['name'],d.get('expected'))
 @app.post('/hours')
@@ -101,7 +112,10 @@ def hours_batch(): return mutate(hour,('directie','administratie','uitvoerder'),
 def hours_read():
  u=auth(); q='SELECT * FROM hours'; args=()
  if u['role']=='uitvoerder': q+=' WHERE owner=? AND work IN (SELECT work FROM work_access WHERE name=?)'; args=(u['name'],u['name'])
- with db() as c: return jsonify([dict(r) for r in c.execute(q,args)])
+ with db() as c:
+  person=own_person(c,u)
+  if person is not None: q+=' AND person=?'; args+= (person,)
+  return jsonify([dict(r) for r in c.execute(q,args)])
 @app.get('/week/<int:week>')
 def week_read(week):
  auth('directie','administratie','planner')
@@ -133,6 +147,8 @@ def hours_roster():
   args=()
   if u['role']=='uitvoerder':
    q+=' AND work IN (SELECT work FROM work_access WHERE name=?)'; args=(u['name'],)
+  person=own_person(c,u)
+  if person is not None: q+=' AND person=?'; args+=(person,)
   return jsonify([dict(r) for r in c.execute(q,args)])
 @app.post('/assignments/batch')
 def assignments_batch():
