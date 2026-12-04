@@ -19,15 +19,24 @@ def issue_reserved(c, kind, source_id, actor):
     if c.execute("SELECT 1 FROM billing_invoice_links WHERE item_id=?",(row["id"],)).fetchone():
         raise RuntimeError("Factuurbron reeds gefactureerd")
     source=json.loads(row["snapshot"])
+    if not actor or not str(actor).strip():
+        raise ValueError("Factuuruitgever ontbreekt")
+    g_percent = Decimal(str(settings["g_percent"]))
+    if not g_percent.is_finite() or not 0 <= g_percent <= 100:
+        raise ValueError("Ongeldig G-rekeningpercentage")
+    if settings["vat"] != "verlegd":
+        vat_percent = Decimal(str(settings["vat"]))
+        if not vat_percent.is_finite() or not 0 <= vat_percent <= 100:
+            raise ValueError("Ongeldig btw-percentage")
     net=row["amount_cents"]
     vat=0 if settings["vat"]=="verlegd" else int(
-        (Decimal(net)*Decimal(settings["vat"])/Decimal(100)).quantize(
+        (Decimal(net)*vat_percent/Decimal(100)).quantize(
             Decimal("1"),rounding=ROUND_HALF_UP))
-    g=int((Decimal(net)*Decimal(settings["g_percent"])/Decimal(100)).quantize(
+    g=int((Decimal(net)*g_percent/Decimal(100)).quantize(
         Decimal("1"),rounding=ROUND_HALF_UP))
     total=net+vat
     seq=c.execute("SELECT COALESCE(MAX(id),0)+1 FROM invoices").fetchone()[0]
-    number=f"2027{seq:03d}"
+    number=f"{date.today().year}{seq:03d}"
     snapshot=dict(number=number,customer=settings["customer"],week=None,
         kind=kind,source=source,
         lines=[dict(description=source.get("label",source.get("description","")),
