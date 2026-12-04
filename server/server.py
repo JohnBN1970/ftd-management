@@ -15,12 +15,16 @@ def init():
  with db() as c:
   c.executescript("""CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY,password TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('directie','planner','administratie','uitvoerder')),active INTEGER DEFAULT 1); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,name TEXT REFERENCES users(name),expires INTEGER); CREATE TABLE IF NOT EXISTS people(id INTEGER PRIMARY KEY,name TEXT UNIQUE NOT NULL,inkoop REAL,verkoop REAL); CREATE TABLE IF NOT EXISTS works(id INTEGER PRIMARY KEY,name TEXT UNIQUE NOT NULL); CREATE TABLE IF NOT EXISTS hours(id INTEGER PRIMARY KEY,person INTEGER REFERENCES people(id),work INTEGER REFERENCES works(id),day TEXT NOT NULL,hours REAL CHECK(hours>=0 AND hours<=24),owner TEXT REFERENCES users(name),status TEXT DEFAULT 'open',UNIQUE(person,work,day)); CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,actor TEXT,action TEXT,stamp TEXT DEFAULT CURRENT_TIMESTAMP); CREATE TABLE IF NOT EXISTS planning(work INTEGER REFERENCES works(id),week INTEGER CHECK(week BETWEEN 1 AND 52),count REAL CHECK(count>=0),PRIMARY KEY(work,week)); CREATE TABLE IF NOT EXISTS work_access(name TEXT REFERENCES users(name),work INTEGER REFERENCES works(id),PRIMARY KEY(name,work)); CREATE TABLE IF NOT EXISTS login_attempts(name TEXT,stamp INTEGER); CREATE INDEX IF NOT EXISTS login_attempts_idx ON login_attempts(name,stamp);""")
   init_assignments(c); init_billing(c); init_finance(c)
+  c.execute("CREATE TABLE IF NOT EXISTS user_restrictions(name TEXT PRIMARY KEY REFERENCES users(name), denied TEXT NOT NULL DEFAULT '[]', person INTEGER REFERENCES people(id))")
 def tokenhash():
  return hashlib.sha256(request.headers.get('Authorization','').removeprefix('Bearer ').encode()).hexdigest()
 def auth(*roles):
  with db() as c: u=c.execute('SELECT u.name,u.role FROM sessions s JOIN users u ON u.name=s.name WHERE s.token=? AND s.expires>? AND u.active=1',(tokenhash(),time.time())).fetchone()
  if not u: abort(401)
  if roles and u['role'] not in roles: abort(403)
+ if u['role']!='directie':
+  with db() as c: restriction=c.execute('SELECT denied FROM user_restrictions WHERE name=?',(u['name'],)).fetchone()
+  if restriction and request.endpoint in json.loads(restriction['denied']): abort(403)
  return u
 def payload():
  d=request.get_json()
@@ -293,6 +297,24 @@ def users_manage():
    if pw: c.execute('UPDATE users SET password=? WHERE name=?',(generate_password_hash(pw),name))
   c.execute('DELETE FROM sessions WHERE name=?',(name,))
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'account beheer '+name))
+ return jsonify(ok=True)
+RESTRICTABLE={'planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch','hours_read','hours_write','hours_batch','week_read','hours_roster','approve','invoice_issue','invoice_list','invoice_document','finance_ledger','finance_payment','billing_settings_read','billing_settings_write','manage_work'}
+@app.get('/users/rights')
+def user_rights_read():
+ auth('directie')
+ with db() as c: return jsonify([{'name':r['name'],'denied':json.loads(r['denied']),'person':r['person']} for r in c.execute('SELECT * FROM user_restrictions')])
+@app.post('/users/rights')
+def user_rights_write():
+ u=auth('directie'); d=payload(); name=d.get('name'); denied=d.get('denied'); person=d.get('person')
+ if not isinstance(name,str) or not isinstance(denied,list) or any(not isinstance(x,str) or x not in RESTRICTABLE for x in denied) or (person is not None and type(person) is not int): abort(400)
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  target=c.execute('SELECT role FROM users WHERE name=?',(name,)).fetchone()
+  if not target or target['role']=='directie': abort(403)
+  if person is not None and (target['role']!='uitvoerder' or not c.execute('SELECT id FROM people WHERE id=?',(person,)).fetchone()): abort(400)
+  c.execute('INSERT INTO user_restrictions VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET denied=excluded.denied,person=excluded.person',(name,json.dumps(sorted(set(denied))),person))
+  c.execute('DELETE FROM sessions WHERE name=?',(name,))
+  c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'rechten gewijzigd '+name))
  return jsonify(ok=True)
 if __name__=='__main__':
  import argparse,getpass
