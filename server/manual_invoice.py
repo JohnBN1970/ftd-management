@@ -51,7 +51,10 @@ def issue_manual(c, data, actor):
     total = net + vat_cents
     sequence = c.execute("SELECT COALESCE(MAX(id),0)+1 FROM invoices").fetchone()[0]
     number = f"{date.today().year}{sequence:03d}"
-    snapshot = {"number":number,"customer":customer.strip(),"week":None,"kind":"handmatig",
+    invoice_type = data.get("type", "overig")
+    if invoice_type not in ("regie", "termijn", "overig"):
+        raise ValueError("Ongeldig factuurtype")
+    snapshot = {"number":number,"customer":customer.strip(),"week":None,"kind":invoice_type,
                 "lines":clean,"net_cents":net,"vat_cents":vat_cents,"total_cents":total,
                 "g_cents":g_cents,"regular_cents":total-g_cents,"vat_regime":vat,"term":term}
     c.execute("INSERT INTO invoices(number,work,issued,actor,snapshot) VALUES(?,?,?,?,?)",
