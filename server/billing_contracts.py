@@ -53,6 +53,17 @@ def init_contract_billing(c):
           CHECK(status IN ('planned','ready','invoiced')),
         UNIQUE(contract_id,sequence)
     );
+    CREATE TABLE IF NOT EXISTS billing_issued_items (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL CHECK(kind IN ('termijn','meerwerk')),
+        source_id INTEGER NOT NULL,
+        work INTEGER NOT NULL REFERENCES works(id),
+        amount_cents INTEGER NOT NULL CHECK(amount_cents>=0),
+        snapshot TEXT NOT NULL,
+        issued_by TEXT NOT NULL,
+        issued_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(kind,source_id)
+    );
     CREATE TABLE IF NOT EXISTS billing_change_orders (
         id INTEGER PRIMARY KEY,
         contract_id INTEGER NOT NULL REFERENCES billing_contracts(id),
