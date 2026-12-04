@@ -11,10 +11,12 @@ def db():
 def init():
  from assignments import init_assignments
  from billing import init_billing
+ from billing_contracts import init_contract_billing
+ from billing_invoice_issue import init_invoice_links
  from finance import init_finance
  with db() as c:
   c.executescript("""CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY,password TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('directie','planner','administratie','uitvoerder')),active INTEGER DEFAULT 1); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,name TEXT REFERENCES users(name),expires INTEGER); CREATE TABLE IF NOT EXISTS people(id INTEGER PRIMARY KEY,name TEXT UNIQUE NOT NULL,inkoop REAL,verkoop REAL); CREATE TABLE IF NOT EXISTS works(id INTEGER PRIMARY KEY,name TEXT UNIQUE NOT NULL); CREATE TABLE IF NOT EXISTS hours(id INTEGER PRIMARY KEY,person INTEGER REFERENCES people(id),work INTEGER REFERENCES works(id),day TEXT NOT NULL,hours REAL CHECK(hours>=0 AND hours<=24),owner TEXT REFERENCES users(name),status TEXT DEFAULT 'open',UNIQUE(person,work,day)); CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,actor TEXT,action TEXT,stamp TEXT DEFAULT CURRENT_TIMESTAMP); CREATE TABLE IF NOT EXISTS planning(work INTEGER REFERENCES works(id),week INTEGER CHECK(week BETWEEN 1 AND 52),count REAL CHECK(count>=0),PRIMARY KEY(work,week)); CREATE TABLE IF NOT EXISTS work_access(name TEXT REFERENCES users(name),work INTEGER REFERENCES works(id),PRIMARY KEY(name,work)); CREATE TABLE IF NOT EXISTS login_attempts(name TEXT,stamp INTEGER); CREATE INDEX IF NOT EXISTS login_attempts_idx ON login_attempts(name,stamp);""")
-  init_assignments(c); init_billing(c); init_finance(c)
+  init_assignments(c); init_billing(c); init_contract_billing(c); init_invoice_links(c); init_finance(c)
   c.execute("CREATE TABLE IF NOT EXISTS user_restrictions(name TEXT PRIMARY KEY REFERENCES users(name), denied TEXT NOT NULL DEFAULT '[]', person INTEGER REFERENCES people(id))")
 def tokenhash():
  return hashlib.sha256(request.headers.get('Authorization','').removeprefix('Bearer ').encode()).hexdigest()
@@ -166,6 +168,20 @@ def invoice_issue():
  except (ValueError,TypeError,KeyError,sqlite3.IntegrityError): abort(400)
  except RuntimeError: abort(409)
  return jsonify(result)
+@app.post('/invoices/manual')
+def manual_invoice_issue():
+ u=auth('directie','administratie'); d=payload()
+ from manual_invoice import issue_manual
+ from documents import archive
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   result=issue_manual(c,d,u['name'])
+   archive(c,result['number'])
+ except (ValueError,TypeError,KeyError,OverflowError,sqlite3.IntegrityError): abort(400)
+ except RuntimeError: abort(409)
+ return jsonify(result),201
+
 @app.get('/invoices')
 def invoice_list():
  auth('directie','administratie')
@@ -241,6 +257,119 @@ def manage_person():
    c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'person manage {ident}'))
  except sqlite3.IntegrityError: abort(409)
  return jsonify(id=ident)
+@app.get('/billing/contracts')
+def billing_contracts_read():
+ auth('directie','administratie')
+ with db() as c:
+  result=[dict(r) for r in c.execute('SELECT * FROM billing_contracts ORDER BY work')]
+  for contract in result:
+   contract['terms']=[dict(r) for r in c.execute('SELECT id,sequence,label,basis_points,status FROM billing_milestones WHERE contract_id=? ORDER BY sequence',(contract['id'],))]
+   contract['changes']=[dict(r) for r in c.execute('SELECT id,description,amount_cents,status,approved_by,approved_at FROM billing_change_orders WHERE contract_id=? ORDER BY id',(contract['id'],))]
+ return jsonify(result)
+
+@app.post('/billing/contracts')
+def billing_contracts_write():
+ u=auth('directie','administratie')
+ from billing_contracts import validate_schedule,money_cents,MODES
+ d=payload()
+ try:
+  work=d['work']; mode=d['mode']; terms=d.get('terms',[])
+  if not isinstance(work,int) or isinstance(work,bool) or work<=0 or mode not in MODES: abort(400)
+  amount=money_cents(d.get('fixed_price',0))
+  if mode=='regie':
+   if amount or terms: abort(400)
+  else:
+   if not amount: abort(400)
+   validate_schedule(terms)
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   if not c.execute('SELECT 1 FROM works WHERE id=?',(work,)).fetchone(): abort(404)
+   if c.execute('SELECT 1 FROM billing_contracts WHERE work=?',(work,)).fetchone(): abort(409)
+   cur=c.execute('INSERT INTO billing_contracts(work,mode,fixed_price_cents) VALUES(?,?,?)',(work,mode,amount))
+   for n,t in enumerate(terms,1):
+    label=t.get('label','Termijn '+str(n))
+    if not isinstance(label,str) or not label.strip() or len(label)>160: abort(400)
+    c.execute('INSERT INTO billing_milestones(contract_id,sequence,label,basis_points) VALUES(?,?,?,?)',(cur.lastrowid,n,label.strip(),t['basis_points']))
+   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'contract '+str(work)))
+ except (ValueError,KeyError,TypeError,OverflowError,sqlite3.IntegrityError): abort(400)
+ return jsonify(ok=True),201
+
+@app.post('/billing/contracts/<int:contract_id>/changes')
+def billing_change_create(contract_id):
+ u=auth('directie','administratie')
+ from billing_contracts import money_cents
+ d=payload()
+ try:
+  description=d['description']
+  if not isinstance(description,str) or not description.strip() or len(description)>1000: abort(400)
+  amount=money_cents(d['amount'])
+  if amount<=0: abort(400)
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   if not c.execute('SELECT 1 FROM billing_contracts WHERE id=?',(contract_id,)).fetchone(): abort(404)
+   c.execute('INSERT INTO billing_change_orders(contract_id,description,amount_cents) VALUES(?,?,?)',(contract_id,description.strip(),amount))
+   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'meerwerk concept '+str(contract_id)))
+ except (ValueError,TypeError,KeyError,OverflowError,sqlite3.IntegrityError): abort(400)
+ return jsonify(ok=True),201
+
+@app.post('/billing/changes/<int:change_id>/approve')
+def billing_change_approve(change_id):
+ u=auth('directie')
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  cur=c.execute("UPDATE billing_change_orders SET status='approved',approved_by=?,approved_at=CURRENT_TIMESTAMP WHERE id=? AND status='draft'",(u['name'],change_id))
+  if cur.rowcount!=1: abort(409)
+  c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'meerwerk goedgekeurd '+str(change_id)))
+ return jsonify(ok=True)
+
+@app.post('/billing/milestones/<int:milestone_id>/ready')
+def billing_milestone_ready(milestone_id):
+ u=auth('directie','administratie')
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  changed=c.execute("UPDATE billing_milestones SET status='ready' WHERE id=? AND status='planned'",(milestone_id,))
+  if changed.rowcount!=1: abort(409)
+  c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'termijn vrijgegeven '+str(milestone_id)))
+ return jsonify(ok=True)
+
+@app.post('/billing/milestones/<int:milestone_id>/reserve')
+def billing_milestone_reserve(milestone_id):
+ u=auth('directie','administratie')
+ from billing_contracts import issue_milestone
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   result=issue_milestone(c,milestone_id,u['name'])
+   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'termijn gereserveerd '+str(milestone_id)))
+ except ValueError: abort(404)
+ except (RuntimeError,sqlite3.IntegrityError): abort(409)
+ return jsonify(result),201
+
+@app.post('/billing/changes/<int:change_id>/reserve')
+def billing_change_reserve(change_id):
+ u=auth('directie','administratie')
+ from billing_contracts import issue_change_order
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   result=issue_change_order(c,change_id,u['name'])
+   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'meerwerk gereserveerd '+str(change_id)))
+ except ValueError: abort(404)
+ except (RuntimeError,sqlite3.IntegrityError): abort(409)
+ return jsonify(result),201
+
+@app.post('/billing/invoices/<kind>/<int:source_id>')
+def billing_invoice_issue(kind,source_id):
+ u=auth('directie','administratie')
+ from billing_invoice_issue import issue_reserved
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   result=issue_reserved(c,kind,source_id,u['name'])
+ except ValueError: abort(400)
+ except (RuntimeError,sqlite3.IntegrityError): abort(409)
+ return jsonify(result),201
+
 @app.get('/billing/settings')
 def billing_settings_read():
  auth('directie','administratie')
@@ -327,7 +456,7 @@ def users_manage():
   c.execute('DELETE FROM sessions WHERE name=?',(name,))
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'account beheer '+name))
  return jsonify(ok=True)
-RESTRICTABLE={'planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch','hours_read','hours_write','hours_batch','week_read','hours_roster','approve','invoice_issue','invoice_list','invoice_document','finance_ledger','finance_payment','billing_settings_read','billing_settings_write','manage_work'}
+RESTRICTABLE={'planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch','hours_read','hours_write','hours_batch','week_read','hours_roster','approve','invoice_issue','manual_invoice_issue','invoice_list','invoice_document','finance_ledger','finance_payment','billing_settings_read','billing_settings_write','billing_contracts_read','billing_contracts_write','billing_change_create','billing_change_approve','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','manage_work'}
 @app.get('/users/rights')
 def user_rights_read():
  auth('directie')

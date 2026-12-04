@@ -16,10 +16,18 @@ def render(s,issued,weekstaat=False):
  story=[]
  if cfg.get('logo'):
   logo=Image(str(Path(cfg['logo']))); logo._restrictSize(150,65); story.append(logo)
- story.extend([Paragraph(('Weekstaat' if weekstaat else 'Factuur')+' '+escape(s['number']),styles['Title']),p(s['customer']),p('Datum: '+issued+' | Week: '+str(s['week'])),Spacer(1,16)])
- rows=[['Medewerker','Datum','Uren']+([] if weekstaat else ['Tarief','Bedrag'])]
- for r in s['lines']: rows.append([p(r['name']),r['day'],str(r['hours'])]+([] if weekstaat else [money(r['rate_cents']),money(r['amount_cents'])]))
- t=Table(rows,repeatRows=1,colWidths=[220,90,65] if weekstaat else [180,80,45,75,75]); t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#BD2393')),('TEXTCOLOR',(0,0),(-1,0),colors.white),('VALIGN',(0,0),(-1,-1),'TOP'),('BOTTOMPADDING',(0,0),(-1,-1),8)])); story.extend([t,Spacer(1,18),p('Totaal uren: '+str(sum(r['hours'] for r in s['lines'])))])
+ story.extend([Paragraph(('Weekstaat' if weekstaat else 'Factuur')+' '+escape(s['number']),styles['Title']),p(s['customer']),p('Datum: '+issued+(' | Week: '+str(s['week']) if s.get('week') is not None else '')),Spacer(1,16)])
+ if s.get('kind') in ('termijn','meerwerk','handmatig'):
+  rows=[['Omschrijving','Bedrag']]
+  for line in s['lines']:
+   rows.append([p(line['description']),money(line['amount_cents'])])
+  t=Table(rows,repeatRows=1,colWidths=[350,145])
+  t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#BD2393')),('TEXTCOLOR',(0,0),(-1,0),colors.white),('VALIGN',(0,0),(-1,-1),'TOP'),('BOTTOMPADDING',(0,0),(-1,-1),8)]))
+  story.extend([t,Spacer(1,18)])
+ else:
+  rows=[['Medewerker','Datum','Uren']+([] if weekstaat else ['Tarief','Bedrag'])]
+  for r in s['lines']: rows.append([p(r['name']),r['day'],str(r['hours'])]+([] if weekstaat else [money(r['rate_cents']),money(r['amount_cents'])]))
+  t=Table(rows,repeatRows=1,colWidths=[220,90,65] if weekstaat else [180,80,45,75,75]); t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#BD2393')),('TEXTCOLOR',(0,0),(-1,0),colors.white),('VALIGN',(0,0),(-1,-1),'TOP'),('BOTTOMPADDING',(0,0),(-1,-1),8)])); story.extend([t,Spacer(1,18),p('Totaal uren: '+str(sum(r['hours'] for r in s['lines'])))])
  if not weekstaat:
   for label,key in [('Excl. btw','net_cents'),('BTW ('+s['vat_regime']+')','vat_cents'),('Totaal','total_cents'),('G-rekening '+cfg['g_iban'],'g_cents'),('Reguliere rekening '+cfg['iban'],'regular_cents')]: story.append(p(label+': '+money(s[key])))
   story.append(p('Vervaldatum: '+str(date.fromisoformat(issued)+timedelta(days=s['term']))))
@@ -32,10 +40,10 @@ def archive(c,number):
  if not r:
   row=c.execute('SELECT snapshot,issued FROM invoices WHERE number=?',(number,)).fetchone()
   if not row: raise ValueError('Onbekende factuur')
-  s=json.loads(row[0]); a,b=render(s,row[1]),render(s,row[1],True); r=(a,b,hashlib.sha256(a).hexdigest(),hashlib.sha256(b).hexdigest()); c.execute('INSERT INTO invoice_documents VALUES(?,?,?,?,?)',(number,*r))
+  s=json.loads(row[0]); a=render(s,row[1]); b=a if s.get('kind') in ('termijn','meerwerk') else render(s,row[1],True); r=(a,b,hashlib.sha256(a).hexdigest(),hashlib.sha256(b).hexdigest()); c.execute('INSERT INTO invoice_documents VALUES(?,?,?,?,?)',(number,*r))
  if any(hashlib.sha256(r[i]).hexdigest()!=r[i+2] for i in range(2)): raise RuntimeError('Documentintegriteit')
  return r[0],r[1]
 def draft(c,number):
- a,b=archive(c,number); m=EmailMessage(); m['Subject']='FTD factuur '+number; m.set_content('Geachte heer/mevrouw,\n\nBijgaand de factuur en bijbehorende weekstaat.\n\nMet vriendelijke groet,\n'+company()['name'])
- for name,data in [('Factuur',a),('Weekstaat',b)]: m.add_attachment(data,maintype='application',subtype='pdf',filename=f'{name}-{number}.pdf')
+ a,b=archive(c,number); row=c.execute('SELECT snapshot FROM invoices WHERE number=?',(number,)).fetchone(); contract=json.loads(row[0]).get('kind') in ('termijn','meerwerk','handmatig'); m=EmailMessage(); m['Subject']='FTD factuur '+number; m.set_content('Geachte heer/mevrouw,\n\nBijgaand de factuur'+('.' if contract else ' en bijbehorende weekstaat.')+'\n\nMet vriendelijke groet,\n'+company()['name'])
+ for name,data in ([('Factuur',a)] if contract else [('Factuur',a),('Weekstaat',b)]): m.add_attachment(data,maintype='application',subtype='pdf',filename=f'{name}-{number}.pdf')
  return m.as_bytes()

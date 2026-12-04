@@ -10,12 +10,55 @@ async function api(path,body){const h={};if(token)h.Authorization='Bearer '+toke
 function run(fn){return async e=>{if(e)e.preventDefault();el('error').textContent='';try{await fn(e)}catch(err){el('error').textContent=err.message}}}
 function button(parent,label,fn){const b=node('button',label,parent);b.type='button';b.onclick=run(fn);return b}
 const admin=()=>['directie','administratie'].includes(role),planner=()=>['directie','planner'].includes(role);
-const menuEndpoint={'/planning':'planning','/assignments':'assignments_read','/hours':'hours_read','/billing/settings':'billing_settings_read','/invoices':'invoice_list','/finance/ledger':'finance_ledger'};
-const menus=[['Beheer','/users/manage',()=>role==='directie'],['Gegevensimport','/import',()=>role==='directie'],['Werken','/works',()=>true],['Medewerkers','/people',()=>true],['Jaarplanning','/planning',()=>role!=='uitvoerder'],['Weekinzet','/assignments',()=>role!=='uitvoerder'],['Manuren','/hours',()=>true],['Factuurinstellingen','/billing/settings',admin],['Facturen','/invoices',admin],['Debiteuren','/finance/ledger',admin],['Dashboard','/finance/dashboard',()=>role==='directie']];
+const menuEndpoint={'/planning':'planning','/assignments':'assignments_read','/hours':'hours_read','/billing/contracts':'billing_contracts_read','/billing/settings':'billing_settings_read','/invoices':'invoice_list','/finance/ledger':'finance_ledger'};
+const menus=[['Beheer','/users/manage',()=>role==='directie'],['Gegevensimport','/import',()=>role==='directie'],['Werken','/works',()=>true],['Medewerkers','/people',()=>true],['Jaarplanning','/planning',()=>role!=='uitvoerder'],['Weekinzet','/assignments',()=>role!=='uitvoerder'],['Manuren','/hours',()=>true],['Factuur maken','/invoices/new',admin],['Contractfacturatie','/billing/contracts',admin],['Factuurinstellingen','/billing/settings',admin],['Facturen','/invoices',admin],['Debiteuren','/finance/ledger',admin],['Dashboard','/finance/dashboard',()=>role==='directie']];
 el('login').onsubmit=run(async e=>{const f=e.target;const d=await api('/login',Object.fromEntries(new FormData(f)));token=d.token;role=d.role;denied=d.denied||[];f.reset();f.hidden=true;el('workspace').hidden=false;el('nav').replaceChildren();node('strong',role,el('nav'));for(const [label,path,allowed] of menus)if(allowed()&&!denied.includes(menuEndpoint[path]))button(el('nav'),label,()=>show(path,label));button(el('nav'),'Afmelden',async()=>{try{await api('/logout',{})}finally{token='';epoch++;el('workspace').hidden=true;el('data').replaceChildren();el('actions').replaceChildren();f.hidden=false}});await show(role==='directie'?'/finance/dashboard':'/works',role==='directie'?'Dashboard':'Werken')});
 function form(fields,submit,label){const f=node('form',undefined,el('actions'));for(const [key,title,type,options] of fields){const l=node('label',title+' ',f);let i;if(options){i=node('select',undefined,l);for(const r of options){const o=node('option',r.name,i);o.value=r.id}}else{i=node('input',undefined,l);i.type=type;if(type==='number')i.step='any'}i.name=key;i.required=true}const b=node('button',label,f);b.type='submit';f.onsubmit=run(async()=>{b.disabled=true;try{await submit(Object.fromEntries(new FormData(f)));await show(current,el('heading').textContent)}finally{b.disabled=false}})}
 const workField=['work','Werk','',[]],personField=['person','Medewerker','',[]],dayField=['day','Datum','date'];
-async function show(path,label){const ticket=++epoch;const data=await api(path);const lists= ['/planning','/assignments','/hours','/invoices','/billing/settings'].includes(path)?await Promise.all([api('/works'),api('/people')]):[[],[]];if(ticket!==epoch)return;current=path;rows=Array.isArray(data)?data:[data];[works,people]=lists;el('heading').textContent=label;el('actions').replaceChildren();el('data').replaceChildren();workField[3]=works;personField[3]=people;
+async function show(path,label){const ticket=++epoch;const data=path==='/invoices/new'?[]:await api(path);const lists= ['/planning','/assignments','/hours','/invoices','/billing/settings'].includes(path)?await Promise.all([api('/works'),api('/people')]):[[],[]];if(ticket!==epoch)return;current=path;rows=Array.isArray(data)?data:[data];[works,people]=lists;el('heading').textContent=label;el('actions').replaceChildren();el('data').replaceChildren();workField[3]=works;personField[3]=people;
+if(path==='/invoices/new'){
+ const a=el('actions'),out=el('data'),projects=await api('/works');
+ if(ticket!==epoch)return;
+ const f=node('form',undefined,a);
+ node('h3','Nieuwe factuur',f);
+ const customer=node('input',undefined,node('label','Klant ',f));customer.required=true;customer.maxLength=500;
+ const project=node('select',undefined,node('label','Werk ',f));for(const w of projects){const o=node('option',w.name,project);o.value=w.id}
+ const vat=node('select',undefined,node('label','BTW ',f));for(const v of ['21','9','0','verlegd']){const o=node('option',v==='verlegd'?'Verlegd':v+'%',vat);o.value=v}
+ const g=node('input',undefined,node('label','G-rekening % ',f));g.type='number';g.min=0;g.max=100;g.step=1;g.value=0;
+ const term=node('input',undefined,node('label','Betaaltermijn (dagen) ',f));term.type='number';term.min=1;term.max=365;term.value=30;
+ node('h3','Factuurregels',f);const lines=node('div',undefined,f);
+ const addLine=()=>{const row=node('div',undefined,lines);const description=node('input',undefined,row);description.placeholder='Omschrijving';description.required=true;description.maxLength=1000;const amount=node('input',undefined,row);amount.placeholder='Bedrag excl. btw';amount.type='number';amount.step='0.01';amount.min=0;amount.required=true;button(row,'Verwijder',()=>{if(lines.children.length>1)row.remove()})};
+ addLine();button(f,'Regel toevoegen',addLine);
+ const save=node('button','Factuur maken',f);save.type='submit';
+ f.onsubmit=run(async e=>{e.preventDefault();const entries=[...lines.children].map(row=>({description:row.children[0].value,amount:row.children[1].value}));if(!confirm('Factuur definitief aanmaken?'))return;save.disabled=true;try{const result=await api('/invoices/manual',{customer:customer.value,work:+project.value,vat:vat.value,g_percent:+g.value,term:+term.value,lines:entries});await show('/invoices','Facturen');node('p','Factuur '+result.number+' aangemaakt.',el('actions'))}finally{save.disabled=false}});
+ node('p','Maak een factuur zonder contract. Na opslaan verschijnt deze bij Facturen en Debiteuren.',out);return
+}
+if(path==='/billing/contracts'){
+ const a=el('actions'),out=el('data');
+ const contracts=rows;
+ const projects=await api('/works');
+ if(ticket!==epoch)return;
+ const f=node('form',undefined,a);
+ node('h3','Nieuw facturatiecontract',f);
+ const project=node('select',undefined,node('label','Werk ',f));
+ for(const w of projects){const o=node('option',w.name,project);o.value=w.id}
+ const mode=node('select',undefined,node('label','Type ',f));
+ for(const v of ['regie','aanneemsom','gemengd']){const o=node('option',v,mode);o.value=v}
+ const amount=node('input',undefined,node('label','Aanneemsom excl. btw ',f));amount.type='number';amount.step='0.01';amount.min='0';amount.value='0';
+ const terms=node('input',undefined,node('label','Termijnen in procenten (komma gescheiden) ',f));terms.placeholder='20, 12.5, 67.5';
+ const refresh=()=>{const fixed=mode.value!=='regie';amount.disabled=!fixed;terms.disabled=!fixed};mode.onchange=refresh;refresh();
+ const save=node('button','Contract opslaan',f);save.type='submit';
+ f.onsubmit=run(async e=>{e.preventDefault();const fixed=mode.value!=='regie';const values=fixed?terms.value.split(',').map(x=>x.trim()):[];if(fixed&&(!values.length||values.some(x=>!/^[0-9]+(\\.[0-9]{1,2})?$/.test(x))))throw Error('Voer geldige percentages in, bijvoorbeeld 20, 12.5, 67.5');const basis=values.map(x=>Math.round(Number(x)*100));if(fixed&&basis.reduce((x,y)=>x+y,0)!==10000)throw Error('Termijnen moeten samen 100% zijn');save.disabled=true;try{await api('/billing/contracts',{work:+project.value,mode:mode.value,fixed_price:fixed?amount.value:0,terms:basis.map((basis_points,i)=>({label:'Termijn '+(i+1),basis_points}))});await show(path,label)}finally{save.disabled=false}});
+ for(const c of contracts){
+  const section=node('section',undefined,out);section.style.cssText='background:white;padding:12px;margin:12px 0;border-radius:8px';
+  node('h3',(projects.find(w=>w.id===c.work)?.name||'Werk '+c.work)+' — '+c.mode,section);
+  node('p','Aanneemsom: € '+(c.fixed_price_cents/100).toFixed(2),section);
+  for(const t of c.terms||[]){const line=node('p','Termijn '+t.sequence+': '+(t.basis_points/100)+'% — '+t.status+' ',section);if(t.status==='planned')button(line,'Vrijgeven',async()=>{await api('/billing/milestones/'+t.id+'/ready',{});await show(path,label)});if(t.status==='ready')button(line,'Reserveren',async()=>{await api('/billing/milestones/'+t.id+'/reserve',{});await show(path,label)});if(t.status==='invoiced')button(line,'Factuur aanmaken',async()=>{const result=await api('/billing/invoices/termijn/'+t.id,{});await show('/invoices','Facturen');node('p','Factuur '+result.number+' aangemaakt.',el('actions'))})}
+  const change=node('form',undefined,section);const desc=node('input',undefined,node('label','Meerwerk ',change));desc.required=true;const price=node('input',undefined,node('label','Bedrag excl. btw ',change));price.type='number';price.step='0.01';price.min='0.01';price.required=true;const add=node('button','Meerwerk toevoegen',change);add.type='submit';change.onsubmit=run(async e=>{e.preventDefault();await api('/billing/contracts/'+c.id+'/changes',{description:desc.value,amount:price.value});await show(path,label)});
+  for(const x of c.changes||[]){const line=node('p',x.description+' — € '+(x.amount_cents/100).toFixed(2)+' — '+x.status+' ',section);if(x.status==='draft'&&role==='directie')button(line,'Goedkeuren',async()=>{await api('/billing/changes/'+x.id+'/approve',{});await show(path,label)});if(x.status==='approved')button(line,'Reserveren',async()=>{await api('/billing/changes/'+x.id+'/reserve',{});await show(path,label)});if(x.status==='invoiced')button(line,'Factuur aanmaken',async()=>{const result=await api('/billing/invoices/meerwerk/'+x.id,{});await show('/invoices','Facturen');node('p','Factuur '+result.number+' aangemaakt.',el('actions'))})}
+ }
+ return
+}
 if(path==='/users/manage'){
  const out=el('data'),a=el('actions'),[projects,access,restrictions,staff]=await Promise.all([api('/works'),api('/work-access'),api('/users/rights'),api('/people')]);if(ticket!==epoch)return;
  const f=node('form',undefined,a),user=node('select',undefined,f);node('option','Nieuw account',user).value='';for(const r of rows.filter(r=>r.role!=='directie'))node('option',r.name,user).value=r.name;

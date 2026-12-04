@@ -1,0 +1,56 @@
+import json
+import sqlite3
+import unittest
+from unittest.mock import patch
+from billing import init_billing
+from manual_invoice import issue_manual
+
+class ManualInvoiceTests(unittest.TestCase):
+    def setUp(self):
+        self.c=sqlite3.connect(":memory:")
+        self.c.row_factory=sqlite3.Row
+        self.c.execute("PRAGMA foreign_keys=ON")
+        self.c.executescript("""CREATE TABLE works(id INTEGER PRIMARY KEY,name TEXT);
+            CREATE TABLE hours(id INTEGER PRIMARY KEY);
+            CREATE TABLE audit(id INTEGER PRIMARY KEY,actor TEXT,action TEXT);
+            INSERT INTO works VALUES(1,'Werk');""")
+        init_billing(self.c)
+        self.c.commit()
+
+    def tearDown(self):
+        self.c.close()
+
+    def invoice(self,**overrides):
+        data=dict(customer="Testklant",work=1,vat="21",g_percent=30,term=30,
+                  lines=[dict(description="Werkzaamheden",amount="100.01")])
+        data.update(overrides)
+        self.c.execute("BEGIN IMMEDIATE")
+        return issue_manual(self.c,data,"administratie")
+
+    def test_creates_invoice_and_ledger(self):
+        with self.c:
+            result=self.invoice()
+        self.assertEqual(result["net_cents"],10001)
+        self.assertEqual(result["vat_cents"],2100)
+        self.assertEqual(result["g_cents"],3000)
+        self.assertEqual(result["regular_cents"],9101)
+        from finance import init_finance,ledger
+        init_finance(self.c)
+        self.assertEqual(ledger(self.c)[0]["open_cents"],12101)
+
+    def test_rejects_bad_data_without_invoice(self):
+        for invalid in ({"customer":""},{"vat":"22"},{"lines":[]},{"g_percent":101},
+                        {"lines":[{"description":"X","amount":"NaN"}]}):
+            with self.assertRaises(ValueError):
+                with self.c:
+                    self.invoice(**invalid)
+        self.assertEqual(self.c.execute("SELECT COUNT(*) FROM invoices").fetchone()[0],0)
+
+    def test_no_contract_needed(self):
+        with self.c:
+            result=self.invoice(vat="verlegd",g_percent=0)
+        self.assertEqual(result["vat_cents"],0)
+        self.assertEqual(self.c.execute("SELECT COUNT(*) FROM invoices").fetchone()[0],1)
+
+if __name__=="__main__":
+    unittest.main()
