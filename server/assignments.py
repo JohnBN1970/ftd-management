@@ -9,6 +9,8 @@ def assign(c, person, work, day, planned, expected, actor):
     d=date.fromisoformat(day)
     if d.isocalendar().year!=2027 or d.isoformat()!=day: raise ValueError('Buiten planjaar')
     if not c.in_transaction: c.execute('BEGIN IMMEDIATE')
+    from week_lock import assert_open
+    assert_open(c,day)
     old=c.execute('SELECT revision FROM assignments WHERE person=? AND work=? AND day=?',(person,work,day)).fetchone()
     if (old[0] if old else 0)!=expected: raise RuntimeError('Verouderde planning')
     total=c.execute('SELECT COALESCE(SUM(planned),0) FROM assignments WHERE person=? AND day=? AND work<>?',(person,day,work)).fetchone()[0]
