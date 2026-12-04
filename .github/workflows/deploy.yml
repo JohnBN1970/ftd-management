@@ -74,7 +74,7 @@ jobs:
             sudo -n /bin/systemctl restart ftd-management || true
           }
           trap rollback ERR
-          git fetch --ff-only origin main
+          git fetch origin main
           git merge-base --is-ancestor "$old_sha" "$TARGET_SHA"
           git checkout --detach "$TARGET_SHA"
           sudo -n /bin/systemctl restart ftd-management
