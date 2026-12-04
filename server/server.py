@@ -154,6 +154,18 @@ def approve(id):
   if r.rowcount!=1: abort(409)
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'approved {id}'))
  return jsonify(ok=True)
+@app.post('/week-locks/permissions')
+def week_lock_permission_write():
+  u=auth('directie')
+  d=payload()
+  if not isinstance(d.get('name'),str) or type(d.get('can_release')) is not bool: abort(400)
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   if not c.execute('SELECT 1 FROM users WHERE name=?',(d['name'],)).fetchone(): abort(404)
+   c.execute('INSERT INTO week_lock_permissions(name,can_release) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET can_release=excluded.can_release',(d['name'],int(d['can_release'])))
+   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f"week release permission {d['name']}={d['can_release']}"))
+  return jsonify(ok=True)
+
 @app.get('/week-locks/<int:year>/<int:week>')
 def week_lock_read(year,week):
   u=auth('directie','administratie','planner')
