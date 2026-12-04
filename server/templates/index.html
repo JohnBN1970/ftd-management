@@ -49,7 +49,7 @@ if(path==='/invoices/new'){
   lines.replaceChildren();for(const line of d.lines||[]){addLine();const row=lines.lastElementChild;row.children[0].value=line.description;row.children[1].value=line.amount}
   if(!lines.children.length)addLine();sync();
  };
- const resetDraft=()=>{activeDraft=null;f.reset();type.value='overig';lines.replaceChildren();addLine();sync()};
+ const resetDraft=()=>{activeDraft=null;f.reset();year.value=new Date().getFullYear();type.value='overig';lines.replaceChildren();addLine();sync()};
  button(toolbar,'Nieuw',resetDraft);
  button(toolbar,'Bewerken',()=>{if(activeDraft===null)throw Error('Selecteer eerst een concept uit de lijst hieronder');node('p','Concept '+activeDraft+' staat klaar om te bewerken.',a)});
  button(toolbar,'Kopiëren',()=>{activeDraft=null;node('p','Kopie gemaakt als nieuw concept. Klik op Concept opslaan.',a)});
@@ -85,7 +85,7 @@ if(path==='/invoices/new'){
   const entries=[...lines.children].map(row=>({description:row.children[0].value,amount:row.children[1].value}));
   result=await api('/invoices/manual',{type:type.value,customer:customer.value,work:+project.value,vat:vat.value,g_percent:+g.value,term:+term.value,lines:entries});
  }
- if(activeDraft!==null)await apiDelete('/invoices/drafts/'+activeDraft);await show('/invoices/new','Facturatie');node('p','Factuur '+result.number+' aangemaakt.',el('actions'));
+ let cleanupFailed=false;if(activeDraft!==null){try{await apiDelete('/invoices/drafts/'+activeDraft)}catch(_){cleanupFailed=true}}await show('/invoices/new','Facturatie');node('p','Factuur '+result.number+' aangemaakt.'+(cleanupFailed?' Let op: het concept kon niet worden verwijderd. Maak de factuur niet opnieuw aan.':''),el('actions'));
  }finally{save.disabled=false}});
  if(role==='directie'){
   const rates=await api('/finance/rates');if(ticket!==epoch)return;
