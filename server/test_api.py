@@ -65,6 +65,24 @@ class ApiTest(unittest.TestCase):
             self.assertEqual('inkoop' in row,allowed)
             self.assertNotIn('verkoop',row)
         self.assertEqual(self.client.get('/finance/rates',headers=planner).status_code,403)
+    def test_independent_rate_write_permissions(self):
+        with server.db() as c:
+            ident=c.execute("INSERT INTO people(name,inkoop,verkoop) VALUES('Rate test',25,50)").lastrowid
+        director=self.login('director')
+        for operation in ('edit','inkoop_view','inkoop_edit'):
+            self.assertEqual(self.client.post('/roles/functions',headers=director,json={'role':'planner','screen':'people','function':operation,'allowed':True}).status_code,200)
+        planner=self.login('planner')
+        data={'id':ident,'name':'Rate test','inkoop':30,'expected':{'name':'Rate test','inkoop':25}}
+        self.assertEqual(self.client.post('/people/manage',headers=planner,json=data).status_code,200)
+        data={'id':ident,'name':'Rate test','verkoop':60,'expected':{'name':'Rate test','verkoop':50}}
+        self.assertEqual(self.client.post('/people/manage',headers=planner,json=data).status_code,403)
+        with server.db() as c:
+            row=c.execute('SELECT inkoop,verkoop FROM people WHERE id=?',(ident,)).fetchone()
+            self.assertEqual(tuple(row),(30,50))
+        self.assertEqual(self.client.post('/roles/functions',headers=director,json={'role':'planner','screen':'people','function':'inkoop_view','allowed':False}).status_code,200)
+        planner=self.login('planner')
+        self.assertEqual(self.client.post('/people/manage',headers=planner,json={'id':ident,'name':'Rate test','inkoop':35,'expected':{'name':'Rate test','inkoop':30}}).status_code,403)
+
     def test_logout(self):
         h=self.login('director')
         self.assertEqual(self.client.post('/logout',headers=h).status_code,200)

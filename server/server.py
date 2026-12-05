@@ -76,6 +76,9 @@ FUNCTION_ENDPOINTS={endpoint:(screen,operation) for screen,operations in FUNCTIO
 FUNCTIONS['people']['inkoop_view']=('Inkooptarief bekijken',())
 FUNCTIONS['people']['verkoop_view']=('Verkooptarief bekijken',())
 FIELD_DEFAULTS={'inkoop_view':{'directie'},'verkoop_view':{'directie','administratie'}}
+FUNCTIONS['people']['inkoop_edit']=('Inkooptarief wijzigen',())
+FUNCTIONS['people']['verkoop_edit']=('Verkooptarief wijzigen',())
+FIELD_DEFAULTS.update({'inkoop_edit':{'directie'},'verkoop_edit':{'directie'}})
 DELEGABLE_FUNCTIONS={
  ('administratie','planning','edit'),
  ('planner','works','edit'),
@@ -544,22 +547,27 @@ def manage_work():
 @app.post('/people/manage')
 def manage_person():
  u=auth('directie'); d=payload()
- # Personnel editing currently writes both rates atomically; keep it director-only.
- if u['role']!='directie': abort(403)
  name=d.get('name')
  if not isinstance(name,str) or not name.strip() or len(name)>200: abort(400)
  import math
- for k in ('inkoop','verkoop'):
-  v=d.get(k)
-  if type(v) not in (int,float) or not math.isfinite(v) or v<0: abort(400)
  try:
   with db() as c:
    c.execute('BEGIN IMMEDIATE')
-   if d.get('id') is None: ident=c.execute('INSERT INTO people(name,inkoop,verkoop) VALUES(?,?,?)',(name.strip(),d['inkoop'],d['verkoop'])).lastrowid
+   rights=function_permissions(c,u['role'])['people']
+   fields=[k for k in ('inkoop','verkoop') if k in d]
+   for k in fields:
+    if not (rights[k+'_view'] and rights[k+'_edit']): abort(403)
+    v=d[k]
+    if type(v) not in (int,float) or not math.isfinite(v) or v<0: abort(400)
+   if d.get('id') is None:
+    if u['role']=='directie' and len(fields)!=2: abort(400)
+    ident=c.execute('INSERT INTO people(name,inkoop,verkoop) VALUES(?,?,?)',(name.strip(),d.get('inkoop'),d.get('verkoop'))).lastrowid
    else:
     ident=d['id']; old=d.get('expected')
     if not isinstance(old,dict): abort(400)
-    if c.execute('UPDATE people SET name=?,inkoop=?,verkoop=? WHERE id=? AND name=? AND inkoop IS ? AND verkoop IS ?',(name.strip(),d['inkoop'],d['verkoop'],ident,old.get('name'),old.get('inkoop'),old.get('verkoop'))).rowcount!=1: abort(409)
+    current=c.execute('SELECT name,inkoop,verkoop FROM people WHERE id=?',(ident,)).fetchone()
+    if current is None or current['name']!=old.get('name') or any(k not in old or current[k]!=old[k] for k in fields): abort(409)
+    c.execute('UPDATE people SET name=?'+''.join(','+k+'=?' for k in fields)+' WHERE id=?',[name.strip()]+[d[k] for k in fields]+[ident])
    c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'person manage {ident}'))
  except sqlite3.IntegrityError: abort(409)
  return jsonify(id=ident)
