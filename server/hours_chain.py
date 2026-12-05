@@ -14,7 +14,31 @@ def record(c, person, work, day, hours, actor, expected=None):
     if not old and expected is not None: raise RuntimeError('Uren ontbreken')
     total=c.execute('SELECT COALESCE(SUM(hours),0) FROM hours WHERE person=? AND day=? AND work<>?',(person,day,work)).fetchone()[0]
     if total+hours>24: raise ValueError('Daglimiet')
-    c.execute('INSERT INTO hours(person,work,day,hours,owner) VALUES(?,?,?,?,?) ON CONFLICT(person,work,day) DO UPDATE SET hours=excluded.hours',(person,work,day,hours,actor))
+    if old:
+        c.execute(
+            'UPDATE hours SET hours=? '
+            'WHERE person=? AND work=? AND day=?',
+            (hours,person,work,day)
+        )
+    else:
+        ident=c.execute('''
+            SELECT MAX(
+                COALESCE((SELECT MAX(id) FROM hours),0),
+                COALESCE((
+                    SELECT MAX(
+                        CAST(json_extract(snapshot,'$.id') AS INTEGER)
+                    )
+                    FROM lifecycle_archive
+                    WHERE module='hours'
+                ),0)
+            )+1
+        ''').fetchone()[0]
+
+        c.execute(
+            'INSERT INTO hours(id,person,work,day,hours,owner) '
+            'VALUES(?,?,?,?,?,?)',
+            (ident,person,work,day,hours,actor)
+        )
     c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(actor,f'uren {person}/{work}/{day}: {hours}'))
 
 def week_rows(c,week,actor=None):
