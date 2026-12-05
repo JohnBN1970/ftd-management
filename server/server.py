@@ -544,6 +544,8 @@ def manage_work():
 @app.post('/people/manage')
 def manage_person():
  u=auth('directie'); d=payload()
+ # Personnel editing currently writes both rates atomically; keep it director-only.
+ if u['role']!='directie': abort(403)
  name=d.get('name')
  if not isinstance(name,str) or not name.strip() or len(name)>200: abort(400)
  import math
