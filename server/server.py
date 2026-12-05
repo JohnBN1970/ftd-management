@@ -167,7 +167,7 @@ def auth(*roles):
  with db() as c: u=c.execute('SELECT u.name,u.role FROM sessions s JOIN users u ON u.name=s.name WHERE s.token=? AND s.expires>? AND u.active=1',(tokenhash(),time.time())).fetchone()
  if not u: abort(401)
  rule=FUNCTION_ENDPOINTS.get(request.endpoint)
- if request.endpoint in ('manage_work','manage_person') and payload().get('id') is None:
+ if request.endpoint in ('manage_work','manage_person') and request.method=='POST' and payload().get('id') is None:
   rule=(rule[0],'add')
  if roles and u['role'] not in roles:
   if not rule or (u['role'],*rule) not in DELEGABLE_FUNCTIONS: abort(403)
