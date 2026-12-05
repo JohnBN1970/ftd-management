@@ -31,6 +31,7 @@ def init():
   c.execute("CREATE TABLE IF NOT EXISTS user_restrictions(name TEXT PRIMARY KEY REFERENCES users(name), denied TEXT NOT NULL DEFAULT '[]', person INTEGER REFERENCES people(id))")
   c.execute("CREATE TABLE IF NOT EXISTS role_screen_rights(role TEXT NOT NULL,screen TEXT NOT NULL,allowed INTEGER NOT NULL CHECK(allowed IN (0,1)),PRIMARY KEY(role,screen))")
   c.execute("CREATE TABLE IF NOT EXISTS role_function_rights(role TEXT NOT NULL,function TEXT NOT NULL,allowed INTEGER NOT NULL CHECK(allowed IN (0,1)),PRIMARY KEY(role,function))")
+  c.execute("CREATE TABLE IF NOT EXISTS role_explicit_grants(role TEXT NOT NULL,function TEXT NOT NULL,PRIMARY KEY(role,function))")
 SCREENS=('works','people','planning','hours','invoices','ledger','dashboard','import','manage')
 ROLE_SCREEN_DEFAULTS={
  'directie':set(SCREENS),
@@ -61,6 +62,7 @@ FUNCTIONS={
  'manage':{'view':('Gebruikers beheren',('users_list','users_manage','user_rights_read','user_rights_write'))}
 }
 FUNCTION_ENDPOINTS={endpoint:(screen,operation) for screen,operations in FUNCTIONS.items() for operation,(_,endpoints) in operations.items() for endpoint in endpoints}
+DELEGABLE_FUNCTIONS={('administratie','planning','edit')}
 def function_permissions(c,role):
  result={}
  for screen,operations in FUNCTIONS.items():
@@ -69,6 +71,9 @@ def function_permissions(c,role):
   for row in c.execute('SELECT function,allowed FROM role_function_rights WHERE role=?',(role,)):
    screen,sep,operation=row['function'].partition('.')
    if sep and screen in result and operation in result[screen]: result[screen][operation]=bool(row['allowed'])
+ for grant_role,screen,operation in DELEGABLE_FUNCTIONS:
+  if role==grant_role:
+   result[screen][operation]=bool(c.execute('SELECT 1 FROM role_explicit_grants WHERE role=? AND function=?',(role,screen+'.'+operation)).fetchone())
  return result
 @app.get('/roles/functions')
 def role_functions_read():
@@ -84,6 +89,9 @@ def role_functions_write():
   c.execute('BEGIN IMMEDIATE')
   if allowed and not screen_permissions(c,role)[screen]: abort(409)
   c.execute('INSERT INTO role_function_rights(role,function,allowed) VALUES(?,?,?) ON CONFLICT(role,function) DO UPDATE SET allowed=excluded.allowed',(role,screen+'.'+operation,int(allowed)))
+  if (role,screen,operation) in DELEGABLE_FUNCTIONS:
+   if allowed: c.execute('INSERT OR IGNORE INTO role_explicit_grants VALUES(?,?)',(role,screen+'.'+operation))
+   else: c.execute('DELETE FROM role_explicit_grants WHERE role=? AND function=?',(role,screen+'.'+operation))
   c.execute('DELETE FROM sessions WHERE name IN (SELECT name FROM users WHERE role=?)',(role,))
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'role function {role}/{screen}.{operation}={int(allowed)}'))
  return jsonify(ok=True)
@@ -114,7 +122,9 @@ def tokenhash():
 def auth(*roles):
  with db() as c: u=c.execute('SELECT u.name,u.role FROM sessions s JOIN users u ON u.name=s.name WHERE s.token=? AND s.expires>? AND u.active=1',(tokenhash(),time.time())).fetchone()
  if not u: abort(401)
- if roles and u['role'] not in roles: abort(403)
+ if roles and u['role'] not in roles:
+  rule=FUNCTION_ENDPOINTS.get(request.endpoint)
+  if not rule or (u['role'],*rule) not in DELEGABLE_FUNCTIONS: abort(403)
  if u['role']!='directie':
   with db() as c:
    permitted=screen_permissions(c,u['role'])
