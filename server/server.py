@@ -56,7 +56,7 @@ def login():
   c.execute('DELETE FROM login_attempts WHERE name=?',(name.lower(),))
   t=secrets.token_urlsafe(32); c.execute('INSERT INTO sessions VALUES(?,?,?)',(hashlib.sha256(t.encode()).hexdigest(),name,now+3600))
   restriction=c.execute('SELECT denied FROM user_restrictions WHERE name=?',(name,)).fetchone()
- return jsonify(token=t,role=u['role'],denied=json.loads(restriction['denied']) if restriction and u['role']!='directie' else [])
+ return jsonify(token=t,role=u['role'],display_name=u['display_name'] or u['name'],account_name=u['name'],denied=json.loads(restriction['denied']) if restriction and u['role']!='directie' else [])
 @app.post('/logout')
 def logout():
  auth()
@@ -544,17 +544,27 @@ def import_upload():
  except (ValueError,KeyError,IndexError,TypeError,sqlite3.IntegrityError,zipfile.BadZipFile):
   return jsonify(error='Excel-indeling of gegevens ongeldig; niets opgeslagen'),400
  return jsonify(counts=result,applied=apply,confirmation=None if apply else signer.dumps(digest))
+@app.post('/account/display-name')
+def account_display_name():
+ u=auth(); d=payload(); value=d.get('display_name')
+ if not isinstance(value,str) or not value.strip() or len(value.strip())>128: abort(400)
+ with db() as c:
+  c.execute('UPDATE users SET display_name=? WHERE name=?',(value.strip(),u['name']))
+  c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'account display name changed'))
+ return jsonify(ok=True,display_name=value.strip())
+
 @app.get('/users/manage')
 def users_list():
  auth('directie')
- with db() as c: return jsonify([dict(r) for r in c.execute('SELECT name,role,active FROM users ORDER BY name')])
+ with db() as c: return jsonify([dict(r) for r in c.execute('SELECT name,COALESCE(display_name,name) display_name,role,active FROM users ORDER BY name')])
 @app.post('/users/manage')
 def users_manage():
  u=auth('directie'); d=payload()
- name=d.get('name'); role=d.get('role'); pw=d.get('password',''); active=d.get('active',True)
+ name=d.get('name'); role=d.get('role'); pw=d.get('password',''); active=d.get('active',True); display_name=d.get('display_name',name)
  if isinstance(name,str): name=name.strip()
+ if isinstance(display_name,str): display_name=display_name.strip()
  rights=d.get('rights')
- if not isinstance(name,str) or not name.strip() or len(name)>128 or role not in ('planner','administratie','uitvoerder') or type(active) is not bool or not isinstance(pw,str) or (pw and not 14<=len(pw)<=1024): abort(400)
+ if not isinstance(display_name,str) or not display_name or len(display_name)>128 or not isinstance(name,str) or not name.strip() or len(name)>128 or role not in ('planner','administratie','uitvoerder') or type(active) is not bool or not isinstance(pw,str) or (pw and not 14<=len(pw)<=1024): abort(400)
  with db() as c:
   c.execute('BEGIN IMMEDIATE')
   old=c.execute('SELECT role FROM users WHERE name=?',(name,)).fetchone()
@@ -562,9 +572,9 @@ def users_manage():
   if d.get('create') and old: return jsonify(error='Gebruikersnaam bestaat al'),409
   if not old:
    if not pw: return jsonify(error='Wachtwoord verplicht voor nieuw account'),400
-   c.execute('INSERT INTO users VALUES(?,?,?,?)',(name,generate_password_hash(pw),role,int(active)))
+   c.execute('INSERT INTO users(name,password,role,active,display_name) VALUES(?,?,?,?,?)',(name,generate_password_hash(pw),role,int(active),display_name))
   else:
-   c.execute('UPDATE users SET role=?,active=? WHERE name=?',(role,int(active),name))
+   c.execute('UPDATE users SET role=?,active=?,display_name=? WHERE name=?',(role,int(active),display_name,name))
    if pw: c.execute('UPDATE users SET password=? WHERE name=?',(generate_password_hash(pw),name))
   if rights is not None:
    if not isinstance(rights,dict): abort(400)
