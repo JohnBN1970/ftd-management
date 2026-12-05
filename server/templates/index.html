@@ -316,7 +316,7 @@ if(path==='/hours'){
   });
  }
  let roster=await api('/hours/roster');const assignments=planner()?await api('/assignments'):[];const yearPlan=role!=='uitvoerder'?await api('/planning'):[];if(ticket!==epoch)return;
- const a=el('actions'),out=el('data'),ws=node('select',undefined,a),week=node('select',undefined,a),employee=node('select',undefined,a);ws.setAttribute('aria-label','Project');week.setAttribute('aria-label','Week');employee.setAttribute('aria-label','Medewerker');
+ const a=el('actions'),out=el('data'),year=node('select',undefined,a),week=node('select',undefined,a),ws=node('select',undefined,a),employee=node('select',undefined,a);year.setAttribute('aria-label','Jaar');week.setAttribute('aria-label','Weeknummer');ws.setAttribute('aria-label','Werk');employee.setAttribute('aria-label','Medewerker');const currentYear=node('option','2027',year);currentYear.value='2027';year.title='Alleen 2027 wordt momenteel ondersteund door de uren-API';
  node('option','Alle projecten',ws).value='';for(const w of works){const o=node('option',w.name,ws);o.value=w.id}
  for(let i=1;i<=52;i++){const o=node('option','Week '+i,week);o.value=i}
  let dirty=false,planDirty=false,rateMode=false,entryMode='actual',saving=false,lockState={status:'open',can_release:false};
@@ -372,7 +372,7 @@ if(path==='/hours'){
  if(planner()&&lockState.status!=='closed'){
   const editor=node('div',undefined,out);editor.style.display='flex';editor.style.gap='6px';editor.style.flexWrap='wrap';
   const personSelect=node('select',undefined,editor);node('option','Medewerker kiezen',personSelect).value='';for(const p of people){const o=node('option',p.name,personSelect);o.value=p.id}
-  const workSelect=node('select',undefined,editor);node('option','Werk kiezen',workSelect).value='';for(const w of works){const o=node('option',w.name,workSelect);o.value=w.id}if(ws.value)workSelect.value=ws.value;workSelect.onchange=()=>{ws.value=workSelect.value;draw()};
+  const workSelect=node('select',undefined,editor);node('option','Werk kiezen',workSelect).value='';for(const w of works){const o=node('option',w.name,workSelect);o.value=w.id}if(ws.value)workSelect.value=ws.value;workSelect.onchange=()=>{};
   button(editor,'+ Toevoegen',()=>{if(dirty||planDirty)throw Error('Sla eerst de gewijzigde uren en planning op');const person=+personSelect.value,work=+workSelect.value;if(!person||!work)throw Error('Selecteer medewerker en werk');const key=person+'/'+work;if(pairs.has(key))throw Error('Deze medewerker en dit werk staan al in de matrix');extraPairs.set(key,{person,work,day:days[0]});draw()});
 
  }
