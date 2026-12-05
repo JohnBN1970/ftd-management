@@ -186,7 +186,10 @@ def login():
   t=secrets.token_urlsafe(32); c.execute('INSERT INTO sessions VALUES(?,?,?)',(hashlib.sha256(t.encode()).hexdigest(),name,now+3600))
   restriction=c.execute('SELECT denied FROM user_restrictions WHERE name=?',(name,)).fetchone()
   screens=screen_permissions(c,u['role'])
- return jsonify(token=t,role=u['role'],screens=screens,display_name=(u['display_name'] if 'display_name' in u.keys() else None) or u['name'],account_name=u['name'],denied=json.loads(restriction['denied']) if restriction and u['role']!='directie' else [])
+  rights=function_permissions(c,u['role'])
+  if u['role']=='uitvoerder': rights['people']['edit']=False
+  if restriction and u['role']!='directie' and 'manage_person' in json.loads(restriction['denied']): rights['people']['edit']=False
+ return jsonify(functions=rights,token=t,role=u['role'],screens=screens,display_name=(u['display_name'] if 'display_name' in u.keys() else None) or u['name'],account_name=u['name'],denied=json.loads(restriction['denied']) if restriction and u['role']!='directie' else [])
 @app.post('/logout')
 def logout():
  auth()
