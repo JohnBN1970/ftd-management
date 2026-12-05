@@ -827,6 +827,32 @@ def account_display_name():
 def users_list():
  auth('directie')
  with db() as c: return jsonify([dict(r) for r in c.execute('SELECT name,COALESCE(display_name,name) display_name,role,active FROM users ORDER BY name')])
+@app.route('/users/<name>/lifecycle/<action>',methods=['GET','POST'])
+def user_lifecycle(name,action):
+ u=auth('directie')
+ if action not in ('archive','activate','history'): abort(404)
+ if (action=='history')!=(request.method=='GET'): abort(405)
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  target=c.execute('SELECT role,active FROM users WHERE name=?',(name,)).fetchone()
+  if not target: abort(404)
+  if target['role']=='directie': abort(403)
+  if action=='history':
+   return jsonify([dict(r) for r in c.execute(
+    'SELECT actor,action,stamp FROM audit WHERE action IN (?,?,?,?) ORDER BY id DESC',
+    ('account beheer '+name,'rechten gewijzigd '+name,
+     'account archive '+name,'account activate '+name))])
+  expected=payload().get('expected_active')
+  if type(expected) is not bool: abort(400)
+  if bool(target['active'])!=expected: abort(409)
+  active=int(action=='activate')
+  if active==target['active']: abort(409)
+  c.execute('UPDATE users SET active=? WHERE name=?',(active,name))
+  c.execute('DELETE FROM sessions WHERE name=?',(name,))
+  c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',
+   (u['name'],'account '+action+' '+name))
+ return jsonify(ok=True,active=bool(active))
+
 @app.post('/users/manage')
 def users_manage():
  u=auth('directie'); d=payload()

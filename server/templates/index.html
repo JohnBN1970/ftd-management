@@ -284,8 +284,70 @@ if(path==='/users/manage'){
  const panel=node('section',undefined,f);const groups=[['Jaarplanning bekijken',['planning']],['Jaarplanning wijzigen',['plan_write','plan_batch']],['Weekinzet bekijken',['assignments_read']],['Weekinzet wijzigen',['assignments_write','assignments_batch']],['Manuren bekijken',['hours_read','week_read','hours_roster']],['Manuren invoeren',['hours_write','hours_batch']],['Manuren goedkeuren',['approve']],['Facturen bekijken',['invoice_list','invoice_document']],['Facturen aanmaken',['invoice_issue']],['Debiteuren bekijken',['finance_ledger']],['Betalingen registreren',['finance_payment']],['Factuurinstellingen bekijken',['billing_settings_read']],['Factuurinstellingen wijzigen',['billing_settings_write']],['Werken wijzigen',['manage_work']]];let checks=[],workChecks=[],p;
  const permissions=()=>{panel.replaceChildren();const saved=restrictions.find(r=>r.name===user.value)||{denied:[],person:null};node('h3','Bevoegdheden per rol',panel);node('p','De rol bepaalt wat iemand mag. Een uitvoerder registreert en dient alleen eigen uren in; goedkeuren en vrijgeven zijn niet toegestaan.',panel);checks=[];for(const [title,keys] of groups){const l=node('label',title+' ',panel);l.style.display=rr.value==='uitvoerder'&&!['Weekinzet bekijken','Manuren bekijken','Manuren invoeren'].includes(title)?'none':'block';const i=node('input',undefined,l);i.type='checkbox';i.checked=!keys.some(k=>saved.denied.includes(k));checks.push([i,keys])}node('p','De rol bepaalt de maximale bevoegdheden.',panel);workChecks=[];p=node('select',undefined,panel);node('option','Kies de eigen medewerker (verplicht)',p).value='';if(rr.value==='uitvoerder'){for(const item of staff)node('option',item.name,p).value=item.id;p.value=saved.person??'';node('h3','Eigen werken',panel);for(const w of projects){const l=node('label',w.name+' ',panel);l.style.display='block';const i=node('input',undefined,l);i.type='checkbox';i.checked=access.some(r=>r.name===user.value&&r.work===w.id);workChecks.push([i,w.id])}}else p.hidden=true};
  const draw=()=>{const old=rows.find(r=>r.name===user.value);name.value=old?.name??'';name.disabled=!!old;displayName.value=old?.display_name??'';rr.value=old?.role??'uitvoerder';active.checked=old?!!old.active:true;pw.value='';pw.required=!old;permissions()};user.onchange=draw;rr.onchange=permissions;
- const save=node('button','Gebruiker en rechten opslaan',f);save.type='submit';f.onsubmit=run(async()=>{if(!name.value.trim())throw Error('Vul een gebruikersnaam in');if(rr.value==='uitvoerder'&&!p.value)throw Error('Koppel de uitvoerder eerst aan de eigen medewerker.');if((!user.value||pw.value)&&pw.value.length<14)throw Error('Gebruik minimaal 14 tekens voor het wachtwoord');save.disabled=true;try{await api('/users/manage',{name:name.value.trim(),display_name:displayName.value.trim(),role:rr.value,password:pw.value,active:active.checked,create:!user.value,rights:{denied:checks.flatMap(([i,k])=>i.checked?[]:k),person:p.value?+p.value:null,works:workChecks.filter(([i])=>i.checked).map(([,id])=>id)}});await show(path,label);node('p','Gebruiker en rechten opgeslagen.',el('data'))}finally{save.disabled=false}});draw();return}
+ const save=node('button','Gebruiker en rechten opslaan',f);save.type='submit';f.onsubmit=run(async()=>{if(!name.value.trim())throw Error('Vul een gebruikersnaam in');if(rr.value==='uitvoerder'&&!p.value)throw Error('Koppel de uitvoerder eerst aan de eigen medewerker.');if((!user.value||pw.value)&&pw.value.length<14)throw Error('Gebruik minimaal 14 tekens voor het wachtwoord');save.disabled=true;try{await api('/users/manage',{name:name.value.trim(),display_name:displayName.value.trim(),role:rr.value,password:pw.value,active:active.checked,create:!user.value,rights:{denied:checks.flatMap(([i,k])=>i.checked?[]:k),person:p.value?+p.value:null,works:workChecks.filter(([i])=>i.checked).map(([,id])=>id)}});await show(path,label);node('p','Gebruiker en rechten opgeslagen.',el('data'))}finally{save.disabled=false}});
+ const search=node('input',undefined,node('label','Gebruiker zoeken ',out));
+ search.type='search';
+ const filter=node('select',undefined,node('label','Status ',out));
+ for(const [value,title] of [['active','Actief'],['archived','Gearchiveerd'],['all','Alle']])
+  node('option',title,filter).value=value;
+
+ const listing=node('section',undefined,out);
+ const history=node('section',undefined,out);
+
+ function drawUsers(){
+  listing.replaceChildren();
+  const t=node('table',undefined,listing);
+  const h=node('tr',undefined,t);
+  for(const title of ['Naam','Gebruikersnaam','Rol','Status','Acties'])
+   node('th',title,h);
+
+  for(const r of rows){
+   if(filter.value==='active'&&!r.active)continue;
+   if(filter.value==='archived'&&r.active)continue;
+   if(!((r.display_name||'')+' '+r.name).toLowerCase().includes(search.value.toLowerCase()))continue;
+
+   const tr=node('tr',undefined,t);
+   for(const value of [r.display_name,r.name,r.role,r.active?'Actief':'Gearchiveerd'])
+    node('td',value,tr);
+
+   const cell=node('td',undefined,tr);
+   if(r.role==='directie')continue;
+
+   const edit=()=>{
+    user.value=r.name;
+    draw();
+    f.scrollIntoView({block:'start'});
+   };
+
+   button(cell,'Bewerken',edit);
+   tr.ondblclick=e=>{if(!e.target.closest('button'))edit()};
+
+   const base='/users/'+encodeURIComponent(r.name)+'/lifecycle/';
+   button(cell,r.active?'Archiveren':'Activeren',async()=>{
+    if(!confirm((r.active?'Archiveren: ':'Activeren: ')+r.name+'?'))return;
+    await api(base+(r.active?'archive':'activate'),{expected_active:!!r.active});
+    await show(path,label);
+   });
+
+   button(cell,'Historie',async()=>{
+    const events=await api(base+'history');
+    if(ticket!==epoch)return;
+    history.replaceChildren();
+    node('h3','Historie '+r.name,history);
+    for(const event of events)
+     node('p',event.stamp+' | '+event.actor+' | '+event.action,history);
+    if(!events.length)node('p','Geen geregistreerde wijzigingen',history);
+   });
+  }
+ }
+
+ search.oninput=drawUsers;
+ filter.onchange=drawUsers;
+ button(f,'Annuleren',()=>{user.value='';draw()});
+ drawUsers();
+ draw();return}
 if(path==='/import'){
+
  const f=node('form',undefined,el('actions'));
  for(const [key,label] of [['personnel','Manuren en facturatie 2027'],['planning','Jaarplanning 2026-2027']]){const l=node('label',label+' ',f);const i=node('input',undefined,l);i.type='file';i.accept='.xlsx';i.name=key;i.required=true}
  const b=node('button','Proefimport uitvoeren',f);b.type='submit';
