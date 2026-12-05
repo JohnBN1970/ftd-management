@@ -487,7 +487,8 @@ if(path==='/billing/contracts'){
   const expected={
    mode:c.mode,
    fixed_price_cents:c.fixed_price_cents,
-   archived:Number(c.archived||0)
+   archived:Number(c.archived||0),
+   terms:c.terms||[]
   };
   const permitted=action=>
    rights['contract_'+action]

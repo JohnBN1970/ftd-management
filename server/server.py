@@ -990,6 +990,26 @@ def billing_contracts_write():
  except (ValueError,KeyError,TypeError,OverflowError,sqlite3.IntegrityError): abort(400)
  return jsonify(ok=True),201
 
+def contract_snapshot(c,contract_id):
+ row=c.execute(
+  'SELECT * FROM billing_contracts WHERE id=?',
+  (contract_id,)
+ ).fetchone()
+
+ if not row:
+  return None
+
+ result=dict(row)
+ result['terms']=[
+  dict(r) for r in c.execute(
+   'SELECT id,sequence,label,basis_points,status '
+   'FROM billing_milestones WHERE contract_id=? '
+   'ORDER BY sequence',
+   (contract_id,)
+  )
+ ]
+ return result
+
 def contract_mutation(contract_id,action):
  from billing_contracts import money_cents,validate_schedule,MODES
  from decimal import InvalidOperation
@@ -1006,11 +1026,16 @@ def contract_mutation(contract_id,action):
 
    if not old: abort(404)
 
+   before=contract_snapshot(c,contract_id)
    expected=d['expected']
    if not isinstance(expected,dict): abort(400)
 
    for field in ('mode','fixed_price_cents','archived'):
     if old[field]!=expected.get(field): abort(409)
+
+   if before['terms']!=expected.get('terms'):
+    abort(409)
+
 
    if action=='restore':
     if not old['archived']: abort(409)
@@ -1092,7 +1117,8 @@ def contract_mutation(contract_id,action):
     (u['name'],json.dumps({
      'action':'contract '+action,
      'id':contract_id,
-     'before':dict(old)
+     'before':before,
+     'after':contract_snapshot(c,contract_id)
     },sort_keys=True))
    )
 
