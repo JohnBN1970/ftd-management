@@ -29,12 +29,57 @@ def init():
    id INTEGER PRIMARY KEY, actor TEXT NOT NULL REFERENCES users(name),
    payload TEXT NOT NULL, updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
   c.execute("CREATE TABLE IF NOT EXISTS user_restrictions(name TEXT PRIMARY KEY REFERENCES users(name), denied TEXT NOT NULL DEFAULT '[]', person INTEGER REFERENCES people(id))")
+  c.execute("CREATE TABLE IF NOT EXISTS role_screen_rights(role TEXT NOT NULL,screen TEXT NOT NULL,allowed INTEGER NOT NULL CHECK(allowed IN (0,1)),PRIMARY KEY(role,screen))")
+SCREENS=('works','people','planning','hours','invoices','ledger','dashboard','import','manage')
+ROLE_SCREEN_DEFAULTS={
+ 'directie':set(SCREENS),
+ 'administratie':{'works','people','planning','hours','invoices','ledger'},
+ 'planner':{'works','people','planning','hours'},
+ 'uitvoerder':{'works','hours'}
+}
+SCREEN_ENDPOINTS={
+ 'works':{'works','work_access_read'},
+ 'people':{'people'},
+ 'planning':{'planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch'},
+ 'hours':{'hours_read','hours_write','hours_batch','hours_roster','hours_submit','hours_release','approve','week_read'},
+ 'invoices':{'invoice_list','invoice_issue','manual_invoice_issue','invoice_document'},
+ 'ledger':{'finance_ledger','finance_payment'},
+ 'dashboard':{'finance_dashboard'},
+ 'import':{'import_preview','import_apply'},
+ 'manage':{'users_list','users_manage','user_rights_read','user_rights_write'}
+}
+def screen_permissions(c,role):
+ result={k:k in ROLE_SCREEN_DEFAULTS[role] for k in SCREENS}
+ if role!='directie':
+  for row in c.execute('SELECT screen,allowed FROM role_screen_rights WHERE role=?',(role,)):
+   if row['screen'] in result: result[row['screen']]=bool(row['allowed'])
+ return result
+@app.get('/roles/screens')
+def role_screens_read():
+ auth('directie')
+ with db() as c: return jsonify({role:screen_permissions(c,role) for role in ROLE_SCREEN_DEFAULTS})
+@app.post('/roles/screens')
+def role_screens_write():
+ u=auth('directie');d=payload(); role=d.get('role');screen=d.get('screen');allowed=d.get('allowed')
+ if role not in ('administratie','planner','uitvoerder') or screen not in SCREENS or type(allowed) is not bool: abort(400)
+ # A matrix may only narrow the existing role boundary, not expand server authority.
+ if allowed and screen not in ROLE_SCREEN_DEFAULTS[role]: abort(403)
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  c.execute('INSERT INTO role_screen_rights(role,screen,allowed) VALUES(?,?,?) ON CONFLICT(role,screen) DO UPDATE SET allowed=excluded.allowed',(role,screen,int(allowed)))
+  c.execute('DELETE FROM sessions WHERE name IN (SELECT name FROM users WHERE role=?)',(role,))
+  c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'role screen {role}/{screen}={int(allowed)}'))
+ return jsonify(ok=True)
 def tokenhash():
  return hashlib.sha256(request.headers.get('Authorization','').removeprefix('Bearer ').encode()).hexdigest()
 def auth(*roles):
  with db() as c: u=c.execute('SELECT u.name,u.role FROM sessions s JOIN users u ON u.name=s.name WHERE s.token=? AND s.expires>? AND u.active=1',(tokenhash(),time.time())).fetchone()
  if not u: abort(401)
  if roles and u['role'] not in roles: abort(403)
+ if u['role']!='directie':
+  with db() as c:
+   permitted=screen_permissions(c,u['role'])
+  if any(request.endpoint in endpoints and not permitted[screen] for screen,endpoints in SCREEN_ENDPOINTS.items()): abort(403)
  if u['role']!='directie':
   with db() as c: restriction=c.execute('SELECT denied FROM user_restrictions WHERE name=?',(u['name'],)).fetchone()
   if restriction and request.endpoint in json.loads(restriction['denied']): abort(403)
@@ -62,7 +107,7 @@ def login():
   c.execute('DELETE FROM login_attempts WHERE name=?',(name.lower(),))
   t=secrets.token_urlsafe(32); c.execute('INSERT INTO sessions VALUES(?,?,?)',(hashlib.sha256(t.encode()).hexdigest(),name,now+3600))
   restriction=c.execute('SELECT denied FROM user_restrictions WHERE name=?',(name,)).fetchone()
- return jsonify(token=t,role=u['role'],display_name=(u['display_name'] if 'display_name' in u.keys() else None) or u['name'],account_name=u['name'],denied=json.loads(restriction['denied']) if restriction and u['role']!='directie' else [])
+ return jsonify(token=t,role=u['role'],screens=screen_permissions(c,u['role']),display_name=(u['display_name'] if 'display_name' in u.keys() else None) or u['name'],account_name=u['name'],denied=json.loads(restriction['denied']) if restriction and u['role']!='directie' else [])
 @app.post('/logout')
 def logout():
  auth()
