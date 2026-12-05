@@ -116,6 +116,16 @@ FIELD_DEFAULTS.update({'inkoop_edit':{'directie'},'verkoop_edit':{'directie'}})
 for key,label in financial_rights.LABELS.items():
  FUNCTIONS['people'][key]=(label,())
  FIELD_DEFAULTS[key]={'directie','administratie'} if key in ('revenue_view','totals_view') else {'directie'}
+OPERATIONAL_ARCHIVE_RIGHTS={
+ (screen,prefix+action)
+ for screen,prefix in (
+  ('planning',''),
+  ('planning','assignment_'),
+  ('hours',''),
+ )
+ for action in ('archive','restore','archive_view')
+}
+
 DELEGABLE_FUNCTIONS={
  ('planner','planning','delete'),
  ('planner','planning','assignment_delete'),
@@ -134,6 +144,12 @@ DELEGABLE_FUNCTIONS={
  ('planner','hours','edit'),
  ('planner','hours','submit'),
 }
+DELEGABLE_FUNCTIONS.update(
+ (role,screen,operation)
+ for role in ('planner','administratie')
+ for screen,operation in OPERATIONAL_ARCHIVE_RIGHTS
+)
+
 def function_permissions(c,role):
  result={}
  for screen,operations in FUNCTIONS.items():
@@ -160,6 +176,10 @@ def function_permissions(c,role):
  for grant_role,screen,operation in DELEGABLE_FUNCTIONS:
   if role==grant_role:
    result[screen][operation]=bool(c.execute('SELECT 1 FROM role_explicit_grants WHERE role=? AND function=?',(role,screen+'.'+operation)).fetchone())
+ if role!='directie':
+  for screen,operation in OPERATIONAL_ARCHIVE_RIGHTS:
+   if (role,screen,operation) not in DELEGABLE_FUNCTIONS:
+    result[screen][operation]=False
  return result
 @app.get('/roles/functions')
 def role_functions_read():
@@ -170,11 +190,9 @@ def role_functions_read():
 def role_functions_write():
  u=auth('directie');d=payload();role=d.get('role');screen=d.get('screen');operation=d.get('function');allowed=d.get('allowed')
  if role not in ('administratie','planner','uitvoerder') or screen not in FUNCTIONS or operation not in FUNCTIONS[screen] or type(allowed) is not bool: abort(400)
- if allowed and operation in (
-  'archive','restore','archive_view',
-  'assignment_archive','assignment_restore',
-  'assignment_archive_view'
- ) and screen in ('planning','hours'): abort(403)
+ if allowed and (screen,operation) in OPERATIONAL_ARCHIVE_RIGHTS:
+  if (role,screen,operation) not in DELEGABLE_FUNCTIONS: abort(403)
+
 
  # Matrix configuration is editable; existing endpoint role guards remain authoritative.
  with db() as c:
@@ -1034,6 +1052,12 @@ def users_manage():
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'account beheer '+name))
  return jsonify(ok=True)
 RESTRICTABLE={'delete_planning_record','delete_assignment_record','delete_hour_record','planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch','hours_read','hours_write','hours_batch','week_read','hours_roster','approve','invoice_issue','manual_invoice_issue','invoice_list','invoice_document','finance_ledger','finance_payment','billing_settings_read','billing_settings_write','billing_contracts_read','billing_contracts_write','billing_change_create','billing_change_approve','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','manage_work'}
+RESTRICTABLE.update(
+ module+'_lifecycle_'+action
+ for module in ('planning','assignments','hours')
+ for action in ('archive','restore','archive_view')
+)
+
 @app.get('/users/rights')
 def user_rights_read():
  auth('directie')
