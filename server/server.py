@@ -72,7 +72,14 @@ for screen,operation,extra in (
  label,endpoints=FUNCTIONS[screen][operation]
  FUNCTIONS[screen][operation]=(label,endpoints+extra)
 FUNCTION_ENDPOINTS={endpoint:(screen,operation) for screen,operations in FUNCTIONS.items() for operation,(_,endpoints) in operations.items() for endpoint in endpoints}
-DELEGABLE_FUNCTIONS={('administratie','planning','edit')}
+DELEGABLE_FUNCTIONS={
+ ('administratie','planning','edit'),
+ ('planner','works','edit'),
+ ('administratie','people','edit'),
+ ('planner','people','edit'),
+ ('planner','hours','edit'),
+ ('planner','hours','submit'),
+}
 def function_permissions(c,role):
  result={}
  for screen,operations in FUNCTIONS.items():
