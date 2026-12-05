@@ -135,9 +135,9 @@ async function operationalArchivePanel(path,label,records,ticket){
  const screen=module==='assignments'?'planning':module;
  const prefix=module==='assignments'?'assignment_':'';
  const rights=moduleRights[screen]||{};
- const canArchive=rights[prefix+'archive'];
- const canRestore=rights[prefix+'restore'];
- const canView=rights[prefix+'archive_view'];
+ const canArchive=rights[prefix+'archive']&&!denied.includes(module+'_lifecycle_archive');
+ const canRestore=rights[prefix+'restore']&&!denied.includes(module+'_lifecycle_restore');
+ const canView=rights[prefix+'archive_view']&&!denied.includes(module+'_lifecycle_archive_view');
 
  if(!canArchive&&!canRestore&&!canView)return;
 
@@ -406,7 +406,22 @@ if(path==='/users/manage'){
  node('hr',undefined,a);
  const f=node('form',undefined,a),user=node('select',undefined,f);node('option','Nieuw account',user).value='';for(const r of rows.filter(r=>r.role!=='directie'))node('option',(r.display_name||r.name)+' ('+r.name+')',user).value=r.name;
  const name=node('input',undefined,node('label','Gebruikersnaam ',f));name.required=true;const displayName=node('input',undefined,node('label','Naam medewerker ',f));displayName.required=true;const rr=node('select',undefined,node('label','Rol ',f));for(const r of ['uitvoerder','planner','administratie'])node('option',r,rr).value=r;const pw=node('input',undefined,node('label','Wachtwoord ',f));pw.type='password';pw.autocomplete='new-password';pw.minLength=14;pw.placeholder='Minimaal 14 tekens';const active=node('input',undefined,node('label','Actief ',f));active.type='checkbox';
- const panel=node('section',undefined,f);const groups=[['Jaarplanning bekijken',['planning']],['Jaarplanning wijzigen',['plan_write','plan_batch']],['Weekinzet bekijken',['assignments_read']],['Weekinzet wijzigen',['assignments_write','assignments_batch']],['Manuren bekijken',['hours_read','week_read','hours_roster']],['Manuren invoeren',['hours_write','hours_batch']],['Manuren goedkeuren',['approve']],['Facturen bekijken',['invoice_list','invoice_document']],['Facturen aanmaken',['invoice_issue']],['Debiteuren bekijken',['finance_ledger']],['Betalingen registreren',['finance_payment']],['Factuurinstellingen bekijken',['billing_settings_read']],['Factuurinstellingen wijzigen',['billing_settings_write']],['Werken wijzigen',['manage_work']]];let checks=[],workChecks=[],p;
+ const panel=node('section',undefined,f);const groups=[['Jaarplanning bekijken',['planning']],['Jaarplanning wijzigen',['plan_write','plan_batch']],
+ ['Jaarplanning verwijderen',['delete_planning_record']],
+ ['Jaarplanning archiveren',['planning_lifecycle_archive']],
+ ['Jaarplanning activeren',['planning_lifecycle_restore']],
+ ['Jaarplanning archief bekijken',['planning_lifecycle_archive_view']],
+['Weekinzet bekijken',['assignments_read']],['Weekinzet wijzigen',['assignments_write','assignments_batch']],
+ ['Weekinzet verwijderen',['delete_assignment_record']],
+ ['Weekinzet archiveren',['assignments_lifecycle_archive']],
+ ['Weekinzet activeren',['assignments_lifecycle_restore']],
+ ['Weekinzet archief bekijken',['assignments_lifecycle_archive_view']],
+['Manuren bekijken',['hours_read','week_read','hours_roster']],['Manuren invoeren',['hours_write','hours_batch']],
+ ['Manuren verwijderen',['delete_hour_record']],
+ ['Manuren archiveren',['hours_lifecycle_archive']],
+ ['Manuren activeren',['hours_lifecycle_restore']],
+ ['Manuren archief bekijken',['hours_lifecycle_archive_view']],
+['Manuren goedkeuren',['approve']],['Facturen bekijken',['invoice_list','invoice_document']],['Facturen aanmaken',['invoice_issue']],['Debiteuren bekijken',['finance_ledger']],['Betalingen registreren',['finance_payment']],['Factuurinstellingen bekijken',['billing_settings_read']],['Factuurinstellingen wijzigen',['billing_settings_write']],['Werken wijzigen',['manage_work']]];let checks=[],workChecks=[],p;
  const permissions=()=>{panel.replaceChildren();const saved=restrictions.find(r=>r.name===user.value)||{denied:[],person:null};node('h3','Bevoegdheden per rol',panel);node('p','De rol bepaalt wat iemand mag. Een uitvoerder registreert en dient alleen eigen uren in; goedkeuren en vrijgeven zijn niet toegestaan.',panel);checks=[];for(const [title,keys] of groups){const l=node('label',title+' ',panel);l.style.display=rr.value==='uitvoerder'&&!['Weekinzet bekijken','Manuren bekijken','Manuren invoeren'].includes(title)?'none':'block';const i=node('input',undefined,l);i.type='checkbox';i.checked=!keys.some(k=>saved.denied.includes(k));checks.push([i,keys])}node('p','De rol bepaalt de maximale bevoegdheden.',panel);workChecks=[];p=node('select',undefined,panel);node('option','Kies de eigen medewerker (verplicht)',p).value='';if(rr.value==='uitvoerder'){for(const item of staff)node('option',item.name,p).value=item.id;p.value=saved.person??'';node('h3','Eigen werken',panel);for(const w of projects){const l=node('label',w.name+' ',panel);l.style.display='block';const i=node('input',undefined,l);i.type='checkbox';i.checked=access.some(r=>r.name===user.value&&r.work===w.id);workChecks.push([i,w.id])}}else p.hidden=true};
  const draw=()=>{const old=rows.find(r=>r.name===user.value);name.value=old?.name??'';name.disabled=!!old;displayName.value=old?.display_name??'';rr.value=old?.role??'uitvoerder';active.checked=old?!!old.active:true;pw.value='';pw.required=!old;permissions()};user.onchange=draw;rr.onchange=permissions;
  const save=node('button','Gebruiker en rechten opslaan',f);save.type='submit';f.onsubmit=run(async()=>{if(!name.value.trim())throw Error('Vul een gebruikersnaam in');if(rr.value==='uitvoerder'&&!p.value)throw Error('Koppel de uitvoerder eerst aan de eigen medewerker.');if((!user.value||pw.value)&&pw.value.length<14)throw Error('Gebruik minimaal 14 tekens voor het wachtwoord');save.disabled=true;try{await api('/users/manage',{name:name.value.trim(),display_name:displayName.value.trim(),role:rr.value,password:pw.value,active:active.checked,create:!user.value,rights:{denied:checks.flatMap(([i,k])=>i.checked?[]:k),person:p.value?+p.value:null,works:workChecks.filter(([i])=>i.checked).map(([,id])=>id)}});await show(path,label);node('p','Gebruiker en rechten opgeslagen.',el('data'))}finally{save.disabled=false}});
@@ -485,7 +500,7 @@ if(path==='/import'){
  const confirmButton=button(output,'Definitief importeren',async()=>{if(!confirm('Deze bestanden definitief importeren?'))return;confirmButton.disabled=true;try{body.set('apply','1');body.set('confirmation',preview.confirmation);const result=await upload();output.replaceChildren();node('h3','Import voltooid',output);for(const [k,v] of Object.entries(result.counts))node('p',(labels[k]||k)+': '+v,output)}finally{confirmButton.disabled=false}});
  }finally{b.disabled=false}});return}
 if(false&&path==='/planning'&&planner())form([workField,['week','Week','number'],['count','Monteurs','number']],async d=>{const work=+d.work,week=+d.week;await api(path,{work,week,count:+d.count,expected:rows.find(r=>r.work===work&&r.week===week)?.count??null})},'Planning opslaan');
-if(path==='/assignments'&&moduleRights.planning?.assignment_delete){
+if(path==='/assignments'&&moduleRights.planning?.assignment_delete&&!denied.includes('delete_assignment_record')){
  lifecycleDeletePanel(el('actions'),'Inzetregels beheren',rows,
   r=>r.day+' | '+(people.find(p=>p.id===r.person)?.name??r.person)+' | '+(works.find(w=>w.id===r.work)?.name??r.work)+' | '+r.planned+' uur',
   async r=>{
@@ -502,7 +517,7 @@ if(path==='/assignments'){
  const add=(person,work)=>{const tr=node('tr');t.insertBefore(tr,foot);const select=(items,label,id)=>{const x=node('select',undefined,node('td',undefined,tr));x.setAttribute('aria-label',label);const blank=node('option','Selecteer '+label,x);blank.value='';for(const item of items.filter(x=>!x.archived||x.id===id)){const o=node('option',item.name,x);o.value=item.id}x.value=id??'';x.disabled=!planner()||id!=null;x.onchange=()=>{dirty=true};return x};const p=select(people,'medewerker',person),w=select(works,'project',work);const inputs=days.map(day=>{const i=node('input',undefined,node('td',undefined,tr));i.type='number';i.min=0;i.max=24;i.step='.25';i.value=rows.find(r=>r.person===person&&r.work===work&&r.day===day)?.planned??'';i.disabled=!planner();i.oninput=()=>{dirty=true;recalc()};return i});lines.push({p,w,inputs,total:node('td','0',tr)});recalc()};
  const pairs=new Map();for(const r of rows.filter(r=>days.includes(r.day)))pairs.set(r.person+'/'+r.work,[r.person,r.work]);for(const [p,w] of pairs.values())add(p,w);if(planner()){add();button(out,'+ Invoerregel',()=>add());button(out,'Weekinzet opslaan',async()=>{const changes=[],seen=new Set();for(const l of lines){if(!l.p.value&&!l.w.value&&l.inputs.every(i=>!i.value))continue;if(!l.p.value||!l.w.value)throw Error('Selecteer medewerker en project');const person=+l.p.value,work=+l.w.value,key=person+'/'+work;if(seen.has(key))throw Error('Dubbele medewerker/project combinatie');seen.add(key);days.forEach((day,j)=>{const planned=+l.inputs[j].value;if(!Number.isFinite(planned)||planned<0||planned>24)throw Error('Ongeldige uren');const old=rows.find(r=>r.person===person&&r.work===work&&r.day===day);if(planned!==(old?.planned??0))changes.push({person,work,day,planned,expected:old?.revision??0})})}if(changes.length)await api('/assignments/batch',changes);rows=await api('/assignments');draw()})}recalc()};week.onchange=()=>{if((!dirty&&!planDirty)||confirm('Niet opgeslagen wijzigingen vervallen. Doorgaan?'))draw();else week.value=last};draw();return}
 if(false&&path==='/assignments'&&planner())form([workField,personField,dayField,['planned','Geplande uren','number']],async d=>{const work=+d.work,person=+d.person;await api(path,{work,person,day:d.day,planned:+d.planned,expected:rows.find(r=>r.work===work&&r.person===person&&r.day===d.day)?.revision??0})},'Inzet opslaan');
-if(path==='/hours'&&moduleRights.hours?.delete){
+if(path==='/hours'&&moduleRights.hours?.delete&&!denied.includes('delete_hour_record')){
  lifecycleDeletePanel(el('actions'),'Open uren beheren',
   rows.filter(r=>r.status==='open'&&r.owner===accountName),
   r=>r.day+' | '+(people.find(p=>p.id===r.person)?.name??r.person)+' | '+(works.find(w=>w.id===r.work)?.name??r.work)+' | '+r.hours+' uur',
@@ -655,7 +670,7 @@ if(path==='/invoices'&&admin())form([workField,['week','Week','number']],async d
 if(path==='/billing/settings'&&admin())form([workField,['customer','Klant','text'],['g_percent','G-rekening %','number'],['vat','BTW','',[{id:'verlegd',name:'Verlegd'},{id:'21',name:'21%'},{id:'9',name:'9%'},{id:'0',name:'0%'}]],['term','Betaaltermijn dagen','number']],async d=>{const work=+d.work;await api(path,{work,customer:d.customer,g_percent:+d.g_percent,vat:d.vat,term:+d.term,expected:rows.find(r=>r.work===work)??null})},'Instellingen opslaan');
 if(path==='/finance/dashboard'){const grid=node('div',undefined,el('data'));grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px';for(const [k,v] of Object.entries(data)){const card=node('section',undefined,grid);card.style.cssText='background:white;border-radius:10px;padding:20px;border-top:4px solid #a62688';node('small',k.replace(/_cents$/,'').replaceAll('_',' '),card);node('h2',k.endsWith('_cents')&&typeof v==='number'?new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(v/100):String(v),card)}return}
 if(path==='/works'||path==='/people')return renderRecordList(path.slice(1),label,moduleRights[path.slice(1)],ticket);
-if(path==='/planning'&&moduleRights.planning?.delete){
+if(path==='/planning'&&moduleRights.planning?.delete&&!denied.includes('delete_planning_record')){
  lifecycleDeletePanel(el('actions'),'Jaarplanning beheren',rows,
   r=>(works.find(w=>w.id===r.work)?.name??r.work)+' | Week '+r.week+' | '+r.count+' monteurs',
   async r=>{
