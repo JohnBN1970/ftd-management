@@ -33,6 +33,7 @@ def init():
   c.execute("""CREATE TABLE IF NOT EXISTS invoice_drafts(
    id INTEGER PRIMARY KEY, actor TEXT NOT NULL REFERENCES users(name),
    payload TEXT NOT NULL, updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+  install_invoice_draft_archive(c)
   c.execute("CREATE TABLE IF NOT EXISTS user_restrictions(name TEXT PRIMARY KEY REFERENCES users(name), denied TEXT NOT NULL DEFAULT '[]', person INTEGER REFERENCES people(id))")
   c.execute("CREATE TABLE IF NOT EXISTS role_screen_rights(role TEXT NOT NULL,screen TEXT NOT NULL,allowed INTEGER NOT NULL CHECK(allowed IN (0,1)),PRIMARY KEY(role,screen))")
   c.execute("CREATE TABLE IF NOT EXISTS role_function_rights(role TEXT NOT NULL,function TEXT NOT NULL,allowed INTEGER NOT NULL CHECK(allowed IN (0,1)),PRIMARY KEY(role,function))")
@@ -129,6 +130,13 @@ for action,label in (
   label,('billing_contract_'+action,)
  )
 
+FUNCTIONS['invoices']['draft_archive']=(
+ 'Factuurconcept archiveren',('invoice_draft_archive',)
+)
+FUNCTIONS['invoices']['draft_restore']=(
+ 'Factuurconcept activeren',('invoice_draft_restore',)
+)
+
 FUNCTION_ENDPOINTS={endpoint:(screen,operation) for screen,operations in FUNCTIONS.items() for operation,(_,endpoints) in operations.items() for endpoint in endpoints}
 # Field permissions use the existing expandable role matrix.
 FUNCTIONS['people']['inkoop_view']=('Inkooptarief bekijken',())
@@ -186,6 +194,11 @@ DELEGABLE_FUNCTIONS.update(
  for action in ('edit','delete','archive','restore')
 )
 
+DELEGABLE_FUNCTIONS.update({
+ ('administratie','invoices','draft_archive'),
+ ('administratie','invoices','draft_restore'),
+})
+
 def function_permissions(c,role):
  result={}
  for screen,operations in FUNCTIONS.items():
@@ -202,6 +215,8 @@ def function_permissions(c,role):
   result['invoices'][operation]=(role=='directie')
  for action in ('edit','delete','archive','restore'):
   result['invoices']['contract_'+action]=(role=='directie')
+ for action in ('draft_archive','draft_restore'):
+  result['invoices'][action]=(role=='directie')
  # Lifecycle permissions default to deny.
  for screen,operation in (
   ('planning','delete'),
@@ -705,11 +720,52 @@ def manual_invoice_issue():
  except RuntimeError: abort(409)
  return jsonify(result),201
 
+def install_invoice_draft_archive(c):
+ columns={
+  r[1] for r in c.execute('PRAGMA table_info(invoice_drafts)')
+ }
+ if 'archived' not in columns:
+  c.execute(
+   'ALTER TABLE invoice_drafts ADD COLUMN archived '
+   'INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1))'
+  )
+
+ c.execute('''
+  CREATE TRIGGER IF NOT EXISTS invoice_draft_archive_update
+  BEFORE UPDATE ON invoice_drafts
+  WHEN OLD.archived=1 AND (
+   NEW.payload<>OLD.payload
+   OR NEW.actor<>OLD.actor
+   OR NEW.id<>OLD.id
+  )
+  BEGIN
+   SELECT RAISE(ABORT,'Factuurconcept gearchiveerd');
+  END
+ ''')
+
+ c.execute('''
+  CREATE TRIGGER IF NOT EXISTS invoice_draft_archive_delete
+  BEFORE DELETE ON invoice_drafts
+  WHEN OLD.archived=1
+  BEGIN
+   SELECT RAISE(ABORT,'Activeer eerst het factuurconcept');
+  END
+ ''')
+
 @app.get('/invoices/drafts')
 def invoice_drafts_list():
  u=auth('directie','administratie')
  with db() as c:
-  return jsonify([dict(id=r['id'],**json.loads(r['payload'])) for r in c.execute('SELECT id,payload FROM invoice_drafts WHERE actor=? ORDER BY id DESC',(u['name'],))])
+  status=request.args.get('status','active')
+  if status not in ('active','archived','all'): abort(400)
+  sql='SELECT id,payload,archived FROM invoice_drafts WHERE actor=?'
+  if status!='all':
+   sql+=' AND archived='+('1' if status=='archived' else '0')
+  sql+=' ORDER BY id DESC'
+  return jsonify([
+   dict(id=r['id'],archived=r['archived'],**json.loads(r['payload']))
+   for r in c.execute(sql,(u['name'],))
+  ])
 
 @app.post('/invoices/drafts')
 def invoice_drafts_save():
@@ -742,7 +798,7 @@ def invoice_drafts_save():
   else:
    if type(d['id']) is not int: abort(400)
    ident=d['id']
-   if c.execute("UPDATE invoice_drafts SET payload=?,updated=CURRENT_TIMESTAMP WHERE id=? AND actor=?",(json.dumps(clean),ident,u['name'])).rowcount!=1: abort(404)
+   if c.execute("UPDATE invoice_drafts SET payload=?,updated=CURRENT_TIMESTAMP WHERE id=? AND actor=? AND archived=0",(json.dumps(clean),ident,u['name'])).rowcount!=1: abort(404)
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'invoice draft saved '+str(ident)))
  return jsonify(id=ident)
 
@@ -750,9 +806,51 @@ def invoice_drafts_save():
 def invoice_drafts_delete(ident):
  u=auth('directie','administratie')
  with db() as c:
-  if c.execute('DELETE FROM invoice_drafts WHERE id=? AND actor=?',(ident,u['name'])).rowcount!=1: abort(404)
+  if c.execute('DELETE FROM invoice_drafts WHERE id=? AND actor=? AND archived=0',(ident,u['name'])).rowcount!=1: abort(404)
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'invoice draft deleted '+str(ident)))
  return jsonify(ok=True)
+
+def invoice_draft_lifecycle(ident,archived):
+ u=auth('directie')
+ d=payload()
+
+ if type(d.get('expected_archived')) is not int:
+  abort(400)
+
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  old=c.execute(
+   'SELECT * FROM invoice_drafts WHERE id=? AND actor=?',
+   (ident,u['name'])
+  ).fetchone()
+
+  if not old: abort(404)
+  if old['archived']!=d['expected_archived']: abort(409)
+  if old['archived']==archived: abort(409)
+
+  c.execute(
+   'UPDATE invoice_drafts SET archived=?,updated=CURRENT_TIMESTAMP WHERE id=?',
+   (archived,ident)
+  )
+  c.execute(
+   'INSERT INTO audit(actor,action) VALUES(?,?)',
+   (u['name'],json.dumps({
+    'action':'factuurconcept archiveren' if archived else 'factuurconcept activeren',
+    'id':ident,
+    'before':dict(old),
+    'archived':archived
+   },sort_keys=True))
+  )
+
+ return jsonify(ok=True)
+
+@app.post('/invoices/drafts/<int:ident>/archive')
+def invoice_draft_archive(ident):
+ return invoice_draft_lifecycle(ident,1)
+
+@app.post('/invoices/drafts/<int:ident>/restore')
+def invoice_draft_restore(ident):
+ return invoice_draft_lifecycle(ident,0)
 
 @app.get('/invoices')
 def invoice_list():
@@ -1353,6 +1451,10 @@ RESTRICTABLE.update(
  'billing_contract_'+action
  for action in ('edit','delete','archive','restore')
 )
+
+RESTRICTABLE.update({
+ 'invoice_draft_archive','invoice_draft_restore'
+})
 
 @app.get('/users/rights')
 def user_rights_read():
