@@ -32,6 +32,25 @@ class ApiTest(unittest.TestCase):
             self.assertEqual(self.client.get(path,headers=h).status_code,403,path)
         h=self.login('director')
         self.assertEqual(self.client.get('/work-access',headers=h).status_code,200)
+    def test_explicit_planning_grant_and_revocation(self):
+        with server.db() as c:
+            c.execute('INSERT INTO users(name,password,role) VALUES(?,?,?)',('admin',generate_password_hash('test-only-password'),'administratie'))
+            c.execute("INSERT INTO role_function_rights VALUES('administratie','planning.edit',1)")
+        director=self.login('director')
+        admin=self.login('admin')
+        self.assertEqual(self.client.post('/planning/batch',json=[],headers=admin).status_code,403)
+        for allowed,expected in [(True,200),(False,403)]:
+            self.assertEqual(self.client.post('/roles/functions',json={'role':'administratie','screen':'planning','function':'edit','allowed':allowed},headers=director).status_code,200)
+            admin=self.login('admin')
+            self.assertEqual(self.client.post('/planning/batch',json=[],headers=admin).status_code,expected)
+    def test_invoice_screen_denies_related_routes(self):
+        with server.db() as c:
+            c.execute('INSERT INTO users(name,password,role) VALUES(?,?,?)',('admin',generate_password_hash('test-only-password'),'administratie'))
+        director=self.login('director')
+        self.assertEqual(self.client.post('/roles/screens',json={'role':'administratie','screen':'invoices','allowed':False},headers=director).status_code,200)
+        admin=self.login('admin')
+        self.assertEqual(self.client.get('/invoices/drafts',headers=admin).status_code,403)
+        self.assertEqual(self.client.get('/billing/contracts',headers=admin).status_code,403)
     def test_logout(self):
         h=self.login('director')
         self.assertEqual(self.client.post('/logout',headers=h).status_code,200)
