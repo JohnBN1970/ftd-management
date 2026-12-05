@@ -124,3 +124,47 @@ class AtomicDraftIssueTests(test_api.ApiTest):
                 ).fetchone()[0],
                 0
             )
+
+    def test_manual_issue_without_draft_blocked(self):
+        self.prepare()
+
+        r=self.client.post(
+            '/invoices/manual',
+            headers=self.headers,
+            json=self.draft
+        )
+
+        self.assertEqual(r.status_code,409)
+
+        with server.db() as c:
+            self.assertEqual(
+                c.execute(
+                    'SELECT count(*) FROM invoices'
+                ).fetchone()[0],0
+            )
+
+    def test_document_failure_rolls_back_invoice(self):
+        self.prepare()
+
+        with patch(
+            'documents.archive',
+            side_effect=RuntimeError('Test document failure')
+        ):
+            self.assertEqual(self.issue().status_code,409)
+
+        with server.db() as c:
+            self.assertEqual(
+                c.execute(
+                    'SELECT count(*) FROM invoices'
+                ).fetchone()[0],0
+            )
+
+            row=c.execute(
+                'SELECT archived,issued_number FROM invoice_drafts WHERE id=?',
+                (self.ident,)
+            ).fetchone()
+
+            self.assertEqual(row['archived'],0)
+            self.assertIsNone(row['issued_number'])
+
+        self.assertEqual(self.issue().status_code,201)

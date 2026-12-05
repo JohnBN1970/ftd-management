@@ -773,6 +773,8 @@ def manual_invoice_issue():
   with db() as c:
    c.execute('BEGIN IMMEDIATE')
    ident=check_invoice_draft(c,d,u['name'])
+   if ident is None:
+    abort(409,description='Een opgeslagen factuurconcept is verplicht')
    result=issue_manual(c,d,u['name'])
    archive(c,result['number'])
    complete_invoice_draft(c,ident,result['number'],u['name'])
