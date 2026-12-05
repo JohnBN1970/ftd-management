@@ -6,6 +6,12 @@ class ArchiveTests(unittest.TestCase):
     def setUp(self):
         self.c = sqlite3.connect(':memory:')
         self.c.row_factory = sqlite3.Row
+        self.c.execute(
+            'CREATE TABLE works(id INTEGER PRIMARY KEY)'
+        )
+        self.c.execute(
+            'CREATE TABLE people(id INTEGER PRIMARY KEY)'
+        )
         archive.install(self.c)
         self.row = {'work':1,'week':1,'count':5}
 

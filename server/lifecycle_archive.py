@@ -29,6 +29,22 @@ def install(c):
         WHERE restored_at IS NULL
     """)
 
+
+    # Preserve references from operational archive history.
+    for table,key in (('works','work'),('people','person')):
+        c.execute(f'''
+            CREATE TRIGGER IF NOT EXISTS archive_guard_{table}
+            BEFORE DELETE ON {table}
+            WHEN EXISTS (
+                SELECT 1 FROM lifecycle_archive
+                WHERE json_extract(snapshot,'$.{key}')=OLD.id
+            )
+            BEGIN
+                SELECT RAISE(ABORT,'Archiefkoppeling bestaat');
+            END
+        ''')
+
+
 def record_key(module, row):
     return json.dumps(
         [row[k] for k in MODULES[module]],
