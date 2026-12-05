@@ -327,7 +327,7 @@ if(path==='/hours'){
  for(const [label,color] of [['Overschrijding','#b42318'],['Onder planning','#8a6d00'],['Op schema','#16703a']]){const item=node('span',undefined,legend);item.style.color=color;item.style.fontWeight='bold';node('span','● '+label,item)}
  if(role!=='planner'){
   button(a,'Dag indienen',async()=>{if(dirty||planDirty)throw Error('Sla eerst alle wijzigingen op');const d=prompt('Datum indienen (JJJJ-MM-DD)');if(!d)return;await api('/hours/submit',{day:d});await show('/hours','Uren')});
-  button(a,'Week indienen',async()=>{if(dirty||planDirty)throw Error('Sla eerst alle wijzigingen op');if(!confirm('Alle eigen open uren van week '+week.value+' indienen en vergrendelen?'))return;await api('/hours/submit',{week:Number(week.value)});await show('/hours','Uren')});
+  button(a,'Week indienen',async()=>{if(dirty||planDirty)throw Error('Sla eerst alle wijzigingen op');const start=new Date(Date.UTC(2027,0,4+(Number(week.value)-1)*7));const end=new Date(start);end.setUTCDate(end.getUTCDate()+6);const from=start.toISOString().slice(0,10),to=end.toISOString().slice(0,10);const open=rows.filter(r=>r.day>=from&&r.day<=to&&r.status==='open'&&r.owner===current);if(!open.length)throw Error('Er zijn geen geregistreerde uren om in te dienen voor week '+week.value+'. Vul eerst de werkelijk gewerkte uren in.');if(!confirm(open.length+' eigen open urenregistratie(s) van week '+week.value+' indienen en vergrendelen?'))return;await api('/hours/submit',{week:Number(week.value)});await show('/hours','Uren')});
  }
  const approvalActions=node('div',undefined,a);approvalActions.style.display='flex';approvalActions.style.flexWrap='wrap';approvalActions.style.gap='6px';
  const refreshApprovals=async()=>{
