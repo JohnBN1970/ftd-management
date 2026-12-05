@@ -83,6 +83,12 @@ for module in records.TABLES:
  for action,label in records.LABELS.items():
   FUNCTIONS[module][action]=(label,())
 FUNCTIONS['invoices']['delete']=('Factuurconcept verwijderen',('invoice_drafts_delete',))
+FUNCTIONS['planning']['delete']=(
+ 'Jaarplanning verwijderen',('delete_planning_record',))
+FUNCTIONS['planning']['assignment_delete']=(
+ 'Inzetplanning verwijderen',('delete_assignment_record',))
+FUNCTIONS['hours']['delete']=(
+ 'Open uren verwijderen',('delete_hour_record',))
 FUNCTION_ENDPOINTS={endpoint:(screen,operation) for screen,operations in FUNCTIONS.items() for operation,(_,endpoints) in operations.items() for endpoint in endpoints}
 # Field permissions use the existing expandable role matrix.
 FUNCTIONS['people']['inkoop_view']=('Inkooptarief bekijken',())
@@ -95,6 +101,14 @@ for key,label in financial_rights.LABELS.items():
  FUNCTIONS['people'][key]=(label,())
  FIELD_DEFAULTS[key]={'directie','administratie'} if key in ('revenue_view','totals_view') else {'directie'}
 DELEGABLE_FUNCTIONS={
+ ('planner','planning','delete'),
+ ('planner','planning','assignment_delete'),
+ ('administratie','planning','delete'),
+ ('administratie','planning','assignment_delete'),
+ ('administratie','hours','delete'),
+ ('planner','hours','delete'),
+ ('uitvoerder','hours','delete'),
+
  ('administratie','planning','edit'),
  ('administratie','people','rates'), ('planner','people','rates'),
  ('planner','works','edit'),
@@ -111,6 +125,13 @@ def function_permissions(c,role):
  for module in records.TABLES:
   for action in records.LABELS:
    result[module][action]=role=='directie' or (module=='works' and action=='add' and role=='administratie')
+ # Lifecycle permissions default to deny.
+ for screen,operation in (
+  ('planning','delete'),
+  ('planning','assignment_delete'),
+  ('hours','delete'),
+ ):
+  result[screen][operation]=(role=='directie')
  if role!='directie':
   for row in c.execute('SELECT function,allowed FROM role_function_rights WHERE role=?',(role,)):
    screen,sep,operation=row['function'].partition('.')
@@ -292,6 +313,72 @@ def finance_rates_write():
 def works():
  u=auth()
  with db() as c: return list_records(c,u,'works',['id','name'])
+@app.post('/planning/records/delete')
+def delete_planning_record():
+ u=auth('directie')
+ d=payload()
+ work,week,expected=d.get('work'),d.get('week'),d.get('expected')
+ if type(work) is not int or type(week) is not int or not 1<=week<=52: abort(400)
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  old=c.execute('SELECT count FROM planning WHERE work=? AND week=?',(work,week)).fetchone()
+  if not old: abort(404)
+  if old['count']!=expected: abort(409)
+  if c.execute("SELECT 1 FROM week_locks WHERE year=2027 AND week=? AND status='closed'",(week,)).fetchone(): abort(409)
+  c.execute('DELETE FROM planning WHERE work=? AND week=?',(work,week))
+  c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',
+   (u['name'],f'planning verwijderd {work}/{week}: {expected}'))
+ return jsonify(ok=True)
+
+@app.post('/assignments/records/delete')
+def delete_assignment_record():
+ from week_lock import assert_open
+ from datetime import date
+ u=auth('directie')
+ d=payload()
+ person,work,day,expected=d.get('person'),d.get('work'),d.get('day'),d.get('expected')
+ if type(person) is not int or type(work) is not int or type(expected) is not int: abort(400)
+ try:
+  if date.fromisoformat(day).isocalendar().year!=2027: abort(400)
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   assert_open(c,day)
+   old=c.execute('SELECT revision,planned FROM assignments WHERE person=? AND work=? AND day=?',(person,work,day)).fetchone()
+   if not old: abort(404)
+   if old['revision']!=expected: abort(409)
+   if c.execute('SELECT 1 FROM hours WHERE person=? AND work=? AND day=?',(person,work,day)).fetchone(): abort(409)
+   c.execute('DELETE FROM assignments WHERE person=? AND work=? AND day=?',(person,work,day))
+   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',
+    (u['name'],f'inzet verwijderd {person}/{work}/{day}: {old["planned"]}'))
+ except (ValueError,TypeError): abort(400)
+ except RuntimeError: abort(409)
+ return jsonify(ok=True)
+
+@app.post('/hours/records/<int:ident>/delete')
+def delete_hour_record(ident):
+ from week_lock import assert_open
+ u=auth('directie')
+ d=payload()
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   old=c.execute('SELECT * FROM hours WHERE id=?',(ident,)).fetchone()
+   if not old: abort(404)
+   assert_open(c,old['day'])
+   if u['role']=='uitvoerder':
+    from access import allowed
+    person=own_person(c,u)
+    if person is None or old['person']!=person: abort(403)
+    if not allowed(c,u['name'],old['work'],person): abort(403)
+   if old['status']!='open' or old['owner']!=u['name']: abort(409)
+   if old['hours']!=d.get('expected'): abort(409)
+   if c.execute('SELECT 1 FROM invoice_hours WHERE hour_id=?',(ident,)).fetchone(): abort(409)
+   c.execute('DELETE FROM hours WHERE id=?',(ident,))
+   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',
+    (u['name'],f'uren verwijderd {ident}: {old["person"]}/{old["work"]}/{old["day"]}: {old["hours"]}'))
+ except RuntimeError: abort(409)
+ return jsonify(ok=True)
+
 @app.get('/planning')
 def planning():
  auth('directie','planner','administratie')
@@ -886,7 +973,7 @@ def users_manage():
   c.execute('DELETE FROM sessions WHERE name=?',(name,))
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'account beheer '+name))
  return jsonify(ok=True)
-RESTRICTABLE={'planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch','hours_read','hours_write','hours_batch','week_read','hours_roster','approve','invoice_issue','manual_invoice_issue','invoice_list','invoice_document','finance_ledger','finance_payment','billing_settings_read','billing_settings_write','billing_contracts_read','billing_contracts_write','billing_change_create','billing_change_approve','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','manage_work'}
+RESTRICTABLE={'delete_planning_record','delete_assignment_record','delete_hour_record','planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch','hours_read','hours_write','hours_batch','week_read','hours_roster','approve','invoice_issue','manual_invoice_issue','invoice_list','invoice_document','finance_ledger','finance_payment','billing_settings_read','billing_settings_write','billing_contracts_read','billing_contracts_write','billing_change_create','billing_change_approve','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','manage_work'}
 @app.get('/users/rights')
 def user_rights_read():
  auth('directie')
