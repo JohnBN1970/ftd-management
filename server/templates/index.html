@@ -329,10 +329,36 @@ if(path==='/hours'){
   button(a,'Dag indienen',async()=>{if(dirty||planDirty)throw Error('Sla eerst alle wijzigingen op');const d=prompt('Datum indienen (JJJJ-MM-DD)');if(!d)return;await api('/hours/submit',{day:d});await show('/hours','Uren')});
   button(a,'Week indienen',async()=>{if(dirty||planDirty)throw Error('Sla eerst alle wijzigingen op');if(!confirm('Alle eigen open uren van week '+week.value+' indienen en vergrendelen?'))return;await api('/hours/submit',{week:Number(week.value)});await show('/hours','Uren')});
  }
+ const approvalActions=node('div',undefined,a);approvalActions.style.display='flex';approvalActions.style.flexWrap='wrap';approvalActions.style.gap='6px';
+ const refreshApprovals=async()=>{
+  approvalActions.replaceChildren();
+  if(role!=='directie'&&role!=='administratie')return;
+  const all=await api('/hours');
+  const start=new Date(Date.UTC(2027,0,4+(Number(week.value)-1)*7));
+  const end=new Date(start);end.setUTCDate(end.getUTCDate()+6);
+  const from=start.toISOString().slice(0,10),to=end.toISOString().slice(0,10);
+  const relevant=all.filter(r=>r.day>=from&&r.day<=to&&(!ws.value||String(r.work)===ws.value)&&(!employee.value||String(r.person)===employee.value));
+  const submitted=relevant.filter(r=>r.status==='submitted');
+  if(submitted.length)button(approvalActions,'Ingediend uur goedkeuren ('+submitted.length+' beschikbaar)',async()=>{
+   const id=prompt('Uur-ID goedkeuren ('+submitted.map(r=>r.id).join(', ')+')');if(!id)return;
+   if(!submitted.some(r=>String(r.id)===id.trim()))throw Error('Kies een ingediend uur-ID uit de selectie');
+   await api('/approve/'+id.trim(),{});
+   await show('/hours','Uren');
+  });
+  if(role==='directie'){
+   const locked=relevant.filter(r=>r.status==='submitted'||r.status==='approved');
+   if(locked.length)button(approvalActions,'Uur vrijgeven',async()=>{
+    const id=prompt('Uur-ID vrijgeven ('+locked.map(r=>r.id).join(', ')+')');if(!id)return;
+    if(!locked.some(r=>String(r.id)===id.trim()))throw Error('Kies een uur-ID uit de selectie');
+    const reason=prompt('Verplichte reden voor vrijgave');if(!reason||!reason.trim())return;
+    await api('/hours/'+id.trim()+'/release',{reason});await show('/hours','Uren');
+   });
+  }
+ };
  const lockInfo=node('strong','',a);
  const closeButton=admin()?button(a,'Controleren en afsluiten',async()=>{if(dirty||planDirty)throw Error('Sla eerst de uren en inzet op');if(!confirm('Week '+week.value+' afsluiten? Alle uren moeten goedgekeurd zijn.'))return;await api('/week-locks/2027/'+week.value+'/close',{});await refreshLock()}):null;
  const releaseButton=button(a,'Week vrijgeven',async()=>{const reason=prompt('Reden van vrijgave');if(!reason||!reason.trim())return;await api('/week-locks/2027/'+week.value+'/release',{reason});await refreshLock()});
- const refreshLock=async()=>{lockState=await api('/week-locks/2027/'+week.value);lockInfo.textContent=lockState.status==='closed'?'Week afgesloten':'Week open';if(closeButton)closeButton.hidden=lockState.status==='closed';releaseButton.hidden=lockState.status!=='closed'||!lockState.can_release;draw()};
+ const refreshLock=async()=>{lockState=await api('/week-locks/2027/'+week.value);lockInfo.textContent=lockState.status==='closed'?'Week afgesloten':'Week open';if(closeButton)closeButton.hidden=lockState.status==='closed';releaseButton.hidden=lockState.status!=='closed'||!lockState.can_release;draw();await refreshApprovals()};
  const draw=()=>{dirty=false;planDirty=false;out.replaceChildren();const start=new Date(Date.UTC(2027,0,4+(+week.value-1)*7));const days=Array.from({length:7},(_,i)=>{const d=new Date(start);d.setUTCDate(d.getUTCDate()+i);return d.toISOString().slice(0,10)});const t=node('table',undefined,out);t.className='hoursmatrix';const h=node('tr',undefined,t);node('th','Medewerker',h);node('th','Project',h);days.forEach((d,i)=>node('th',['Ma','Di','Wo','Do','Vr','Za','Zo'][i]+' '+d.slice(8)+'/'+d.slice(5,7),h));node('th','Gepland',h);node('th','Werkelijk',h);node('th','Afwijking',h);if(rateMode&&role==='directie')for(const title of ['Inkoop','FTD-inkoop','Verkoop','Marge leverancier','Marge FTD','Totale marge',''])node('th',title,h);const demand=node('div',undefined,out);demand.style.margin='8px 0';demand.style.fontWeight='bold';
  const relevantPlan=yearPlan.filter(r=>Number(r.week)===Number(week.value)&&(!ws.value||String(r.work)===ws.value));
  const normByWork=new Map();for(const r of relevantPlan)normByWork.set(Number(r.work),(normByWork.get(Number(r.work))||0)+(Number(r.count)||0)*40);const demandHours=[...normByWork.values()].reduce((sum,n)=>sum+n,0);
