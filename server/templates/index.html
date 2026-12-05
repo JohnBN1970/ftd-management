@@ -325,6 +325,10 @@ if(path==='/hours'){
  const modeSelect=node('select',undefined,a);modeSelect.setAttribute('aria-label','Invoermodus');for(const [v,label] of [['actual','Werkelijke uren invoeren'],['plan','Inzet plannen']]){const o=node('option',label,modeSelect);o.value=v}modeSelect.onchange=()=>{entryMode=modeSelect.value;draw()};
  const legend=node('span',undefined,a);legend.setAttribute('aria-label','Legenda urenafwijking');legend.style.display='inline-flex';legend.style.gap='10px';legend.style.alignItems='center';legend.style.flexWrap='wrap';
  for(const [label,color] of [['Overschrijding','#b42318'],['Onder planning','#8a6d00'],['Op schema','#16703a']]){const item=node('span',undefined,legend);item.style.color=color;item.style.fontWeight='bold';node('span','● '+label,item)}
+ if(role!=='planner'){
+  button(a,'Dag indienen',async()=>{if(dirty||planDirty)throw Error('Sla eerst alle wijzigingen op');const d=prompt('Datum indienen (JJJJ-MM-DD)');if(!d)return;await api('/hours/submit',{day:d});await show('/hours','Uren')});
+  button(a,'Week indienen',async()=>{if(dirty||planDirty)throw Error('Sla eerst alle wijzigingen op');if(!confirm('Alle eigen open uren van week '+week.value+' indienen en vergrendelen?'))return;await api('/hours/submit',{week:Number(week.value)});await show('/hours','Uren')});
+ }
  const lockInfo=node('strong','',a);
  const closeButton=admin()?button(a,'Controleren en afsluiten',async()=>{if(dirty||planDirty)throw Error('Sla eerst de uren en inzet op');if(!confirm('Week '+week.value+' afsluiten? Alle uren moeten goedgekeurd zijn.'))return;await api('/week-locks/2027/'+week.value+'/close',{});await refreshLock()}):null;
  const releaseButton=button(a,'Week vrijgeven',async()=>{const reason=prompt('Reden van vrijgave');if(!reason||!reason.trim())return;await api('/week-locks/2027/'+week.value+'/release',{reason});await refreshLock()});
