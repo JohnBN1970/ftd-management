@@ -152,11 +152,61 @@ def week_read(week):
  from hours_chain import week_rows
  if not 1<=week<=52: abort(400)
  with db() as c: return jsonify(week_rows(c,week))
+@app.post('/hours/submit')
+def hours_submit():
+ u=auth('directie','administratie','uitvoerder')
+ d=payload()
+ day=d.get('day'); week=d.get('week')
+ if (day is None)==(week is None): abort(400)
+ from datetime import date
+ try:
+  if day is not None:
+   date.fromisoformat(day)
+   if date.fromisoformat(day).isocalendar().year!=2027: abort(400)
+   start=end=day
+  else:
+   if type(week) is not int or not 1<=week<=52: abort(400)
+   start=date.fromisocalendar(2027,week,1).isoformat()
+   end=date.fromisocalendar(2027,week,7).isoformat()
+ except ValueError: abort(400)
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  from week_lock import assert_open
+  assert_open(c,start)
+  if u['role']=='uitvoerder':
+   query="SELECT id FROM hours WHERE owner=? AND day BETWEEN ? AND ? AND status='open'"
+   ids=[r[0] for r in c.execute(query,(u['name'],start,end))]
+  else:
+   owner=d.get('owner',u['name'])
+   if owner!=u['name'] and u['role']!='directie': abort(403)
+   ids=[r[0] for r in c.execute("SELECT id FROM hours WHERE owner=? AND day BETWEEN ? AND ? AND status='open'",(owner,start,end))]
+  if not ids: abort(409)
+  c.executemany("UPDATE hours SET status='submitted' WHERE id=? AND status='open'",[(i,) for i in ids])
+  c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f"hours submitted {start}..{end}: {len(ids)}"))
+ return jsonify(ok=True,count=len(ids))
+
+@app.post('/hours/<int:id>/release')
+def hours_release(id):
+ u=auth('directie')
+ d=payload()
+ reason=d.get('reason')
+ if not isinstance(reason,str) or not reason.strip(): abort(400)
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  row=c.execute('SELECT day,status FROM hours WHERE id=?',(id,)).fetchone()
+  if not row or row['status'] not in ('submitted','approved'): abort(409)
+  from week_lock import assert_open
+  assert_open(c,row['day'])
+  if c.execute('SELECT 1 FROM invoice_hours WHERE hour_id=?',(id,)).fetchone(): abort(409)
+  c.execute("UPDATE hours SET status='open' WHERE id=?",(id,))
+  c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f"hours released {id}: {reason.strip()}"))
+ return jsonify(ok=True)
+
 @app.post('/approve/<int:id>')
 def approve(id):
  u=auth('directie','administratie')
  with db() as c:
-  r=c.execute("UPDATE hours SET status='approved' WHERE id=? AND status='open' AND owner<>?",(id,u['name']))
+  r=c.execute("UPDATE hours SET status='approved' WHERE id=? AND status='submitted' AND owner<>?",(id,u['name']))
   if r.rowcount!=1: abort(409)
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'approved {id}'))
  return jsonify(ok=True)
@@ -193,7 +243,7 @@ def week_lock_close(year,week):
 
 @app.post('/week-locks/<int:year>/<int:week>/release')
 def week_lock_release(year,week):
-  u=auth()
+  u=auth('directie')
   from week_lock import release_week
   try:
    with db() as c: release_week(c,year,week,u['name'],payload().get('reason'))
