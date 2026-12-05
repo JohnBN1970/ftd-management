@@ -19,6 +19,12 @@ def init():
   init_assignments(c); init_billing(c); init_contract_billing(c); init_invoice_links(c); init_finance(c)
   from rate_levels import init_rates
   init_rates(c)
+  if 'display_name' not in {r['name'] for r in c.execute('PRAGMA table_info(users)')}:
+   c.execute('ALTER TABLE users ADD COLUMN display_name TEXT')
+  c.execute("UPDATE users SET display_name='Edwin' WHERE name='directie' AND (display_name IS NULL OR TRIM(display_name)='')")
+  c.execute("UPDATE users SET display_name='Tomasz' WHERE name='tomasz' AND (display_name IS NULL OR TRIM(display_name)='')")
+  from week_lock import init_week_locks
+  init_week_locks(c)
   c.execute("""CREATE TABLE IF NOT EXISTS invoice_drafts(
    id INTEGER PRIMARY KEY, actor TEXT NOT NULL REFERENCES users(name),
    payload TEXT NOT NULL, updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
