@@ -339,9 +339,10 @@ if(path==='/hours'){
   const from=start.toISOString().slice(0,10),to=end.toISOString().slice(0,10);
   const relevant=all.filter(r=>r.day>=from&&r.day<=to&&(!ws.value||String(r.work)===ws.value)&&(!employee.value||String(r.person)===employee.value));
   const submitted=relevant.filter(r=>r.status==='submitted');
-  if(submitted.length)button(approvalActions,'Ingediende uren goedkeuren ('+submitted.length+')',async()=>{
-   if(!confirm(submitted.length+' ingediende uren goedkeuren?'))return;
-   for(const r of submitted)await api('/approve/'+r.id,{});
+  if(submitted.length)button(approvalActions,'Ingediend uur goedkeuren ('+submitted.length+' beschikbaar)',async()=>{
+   const id=prompt('Uur-ID goedkeuren ('+submitted.map(r=>r.id).join(', ')+')');if(!id)return;
+   if(!submitted.some(r=>String(r.id)===id.trim()))throw Error('Kies een ingediend uur-ID uit de selectie');
+   await api('/approve/'+id.trim(),{});
    await show('/hours','Uren');
   });
   if(role==='directie'){
