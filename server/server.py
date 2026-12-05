@@ -22,6 +22,8 @@ def init():
   from rate_levels import init_rates
   init_rates(c)
   records.install(c)
+  from lifecycle_archive import install as install_archive
+  install_archive(c)
   if 'display_name' not in {r['name'] for r in c.execute('PRAGMA table_info(users)')}:
    c.execute('ALTER TABLE users ADD COLUMN display_name TEXT')
   c.execute("UPDATE users SET display_name='Edwin' WHERE name='directie' AND (display_name IS NULL OR TRIM(display_name)='')")
@@ -89,6 +91,20 @@ FUNCTIONS['planning']['assignment_delete']=(
  'Inzetplanning verwijderen',('delete_assignment_record',))
 FUNCTIONS['hours']['delete']=(
  'Open uren verwijderen',('delete_hour_record',))
+for module,screen,prefix in (
+ ('planning','planning',''),
+ ('assignments','planning','assignment_'),
+ ('hours','hours',''),
+):
+ for action,label in (
+  ('archive','Archiveren'),
+  ('restore','Activeren'),
+  ('archive_view','Archief bekijken'),
+ ):
+  FUNCTIONS[screen][prefix+action]=(
+   module+' '+label,(module+'_lifecycle_'+action,)
+  )
+
 FUNCTION_ENDPOINTS={endpoint:(screen,operation) for screen,operations in FUNCTIONS.items() for operation,(_,endpoints) in operations.items() for endpoint in endpoints}
 # Field permissions use the existing expandable role matrix.
 FUNCTIONS['people']['inkoop_view']=('Inkooptarief bekijken',())
@@ -125,6 +141,11 @@ def function_permissions(c,role):
  for module in records.TABLES:
   for action in records.LABELS:
    result[module][action]=role=='directie' or (module=='works' and action=='add' and role=='administratie')
+ for screen,prefix in (
+  ('planning',''),('planning','assignment_'),('hours','')
+ ):
+  for action in ('archive','restore','archive_view'):
+   result[screen][prefix+action]=(role=='directie')
  # Lifecycle permissions default to deny.
  for screen,operation in (
   ('planning','delete'),
@@ -149,6 +170,12 @@ def role_functions_read():
 def role_functions_write():
  u=auth('directie');d=payload();role=d.get('role');screen=d.get('screen');operation=d.get('function');allowed=d.get('allowed')
  if role not in ('administratie','planner','uitvoerder') or screen not in FUNCTIONS or operation not in FUNCTIONS[screen] or type(allowed) is not bool: abort(400)
+ if allowed and operation in (
+  'archive','restore','archive_view',
+  'assignment_archive','assignment_restore',
+  'assignment_archive_view'
+ ) and screen in ('planning','hours'): abort(403)
+
  # Matrix configuration is editable; existing endpoint role guards remain authoritative.
  with db() as c:
   c.execute('BEGIN IMMEDIATE')
@@ -378,6 +405,39 @@ def delete_hour_record(ident):
     (u['name'],f'uren verwijderd {ident}: {old["person"]}/{old["work"]}/{old["day"]}: {old["hours"]}'))
  except RuntimeError: abort(409)
  return jsonify(ok=True)
+
+def operational_lifecycle(module,action):
+ import lifecycle_archive as archive
+ u=auth('directie')
+ try:
+  with db() as c:
+   if action=='archive_view':
+    return jsonify(archive.read(
+     c,module,request.args.get('status','archived')
+    ))
+   d=payload()
+   c.execute('BEGIN IMMEDIATE')
+   if action=='archive':
+    ident=archive.archive_record(
+     c,module,d['key'],d['expected'],u['name']
+    )
+    return jsonify(ok=True,id=ident)
+   if type(d['id']) is not int: abort(400)
+   archive.restore_record(c,module,d['id'],u['name'])
+   return jsonify(ok=True)
+ except LookupError: abort(404)
+ except (ValueError,TypeError,KeyError): abort(400)
+ except (RuntimeError,sqlite3.IntegrityError): abort(409)
+
+for lifecycle_module in ('planning','assignments','hours'):
+ for lifecycle_action in ('archive','restore','archive_view'):
+  app.add_url_rule(
+   '/'+lifecycle_module+'/records/'+lifecycle_action,
+   endpoint=lifecycle_module+'_lifecycle_'+lifecycle_action,
+   view_func=lambda m=lifecycle_module,a=lifecycle_action:
+    operational_lifecycle(m,a),
+   methods=['GET' if lifecycle_action=='archive_view' else 'POST']
+  )
 
 @app.get('/planning')
 def planning():
