@@ -355,6 +355,26 @@ if(path==='/hours'){
    });
   }
  };
+ if(planner())button(a,'Weekplanning dupliceren',async()=>{
+  if(dirty||planDirty)throw Error('Sla eerst wijzigingen op');
+  const source=Number(week.value),raw=prompt('Kopieer geplande inzet van week '+source+' naar weeknummer (1-52):');
+  if(raw===null)return;
+  if(!/^(?:[1-9]|[1-4][0-9]|5[0-2])$/.test(raw.trim()))throw Error('Ongeldig weeknummer');
+  const target=Number(raw.trim());
+  if(target===source)throw Error('Bron- en doelweek zijn gelijk');
+  const monday=w=>new Date(Date.UTC(2027,0,4+(w-1)*7));
+  const iso=d=>d.toISOString().slice(0,10);
+  const from=iso(monday(source)),to=iso(new Date(monday(source).getTime()+6*86400000));
+  const targetFrom=iso(monday(target)),targetTo=iso(new Date(monday(target).getTime()+6*86400000));
+  const sourceRows=assignments.filter(r=>r.day>=from&&r.day<=to&&Number(r.planned)>0&&(!ws.value||String(r.work)===ws.value));
+  if(!sourceRows.length)throw Error('Geen geplande inzet om te dupliceren');
+  const existing=assignments.filter(r=>r.day>=targetFrom&&r.day<=targetTo&&sourceRows.some(x=>x.person===r.person&&x.work===r.work));
+  if(existing.length)throw Error('Doelweek bevat al inzet voor deze medewerkers en werken; niets overschreven');
+  if(!confirm(sourceRows.length+' geplande dagregels kopiëren naar week '+target+'? Werkelijke uren worden niet gekopieerd.'))return;
+  const changes=sourceRows.map(r=>({person:r.person,work:r.work,day:iso(new Date(monday(target).getTime()+(new Date(r.day+'T00:00:00Z').getTime()-monday(source).getTime()))),planned:Number(r.planned),expected:0}));
+  await api('/assignments/batch',changes);
+  await show('/hours','Uren');
+ });
  const lockInfo=node('strong','',a);
  const closeButton=admin()?button(a,'Controleren en afsluiten',async()=>{if(dirty||planDirty)throw Error('Sla eerst de uren en inzet op');if(!confirm('Week '+week.value+' afsluiten? Alle uren moeten goedgekeurd zijn.'))return;await api('/week-locks/2027/'+week.value+'/close',{});await refreshLock()}):null;
  const releaseButton=button(a,'Week vrijgeven',async()=>{const reason=prompt('Reden van vrijgave');if(!reason||!reason.trim())return;await api('/week-locks/2027/'+week.value+'/release',{reason});await refreshLock()});
