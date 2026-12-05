@@ -30,6 +30,7 @@ def init():
    payload TEXT NOT NULL, updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
   c.execute("CREATE TABLE IF NOT EXISTS user_restrictions(name TEXT PRIMARY KEY REFERENCES users(name), denied TEXT NOT NULL DEFAULT '[]', person INTEGER REFERENCES people(id))")
   c.execute("CREATE TABLE IF NOT EXISTS role_screen_rights(role TEXT NOT NULL,screen TEXT NOT NULL,allowed INTEGER NOT NULL CHECK(allowed IN (0,1)),PRIMARY KEY(role,screen))")
+  c.execute("CREATE TABLE IF NOT EXISTS role_function_rights(role TEXT NOT NULL,function TEXT NOT NULL,allowed INTEGER NOT NULL CHECK(allowed IN (0,1)),PRIMARY KEY(role,function))")
 SCREENS=('works','people','planning','hours','invoices','ledger','dashboard','import','manage')
 ROLE_SCREEN_DEFAULTS={
  'directie':set(SCREENS),
@@ -48,6 +49,43 @@ SCREEN_ENDPOINTS={
  'import':{'import_info','import_upload'},
  'manage':{'users_list','users_manage','user_rights_read','user_rights_write'}
 }
+FUNCTIONS={
+ 'works':{'view':('Werken bekijken',('works',)),'edit':('Werken wijzigen',('manage_work',))},
+ 'people':{'view':('Medewerkers bekijken',('people',)),'edit':('Medewerkers wijzigen',('manage_person',)),'rates':('Tarieven bekijken',('finance_rates',)),'rates_edit':('Tarieven wijzigen',('finance_rates_write',))},
+ 'planning':{'view':('Planning bekijken',('planning','assignments_read')),'edit':('Planning wijzigen',('plan_write','plan_batch','assignments_write','assignments_batch'))},
+ 'hours':{'view':('Uren bekijken',('hours_read','hours_roster','week_read')),'edit':('Uren invoeren',('hours_write','hours_batch')),'submit':('Uren indienen',('hours_submit',)),'approve':('Uren goedkeuren',('approve',)),'release':('Uren vrijgeven',('hours_release',))},
+ 'invoices':{'view':('Facturen bekijken',('invoice_list','invoice_document')),'edit':('Facturen maken',('invoice_issue','manual_invoice_issue'))},
+ 'ledger':{'view':('Debiteuren bekijken',('finance_ledger',)),'payment':('Betalingen registreren',('finance_payment',))},
+ 'dashboard':{'view':('Dashboard bekijken',('finance_dashboard',))},
+ 'import':{'view':('Gegevens importeren',('import_info','import_upload'))},
+ 'manage':{'view':('Gebruikers beheren',('users_list','users_manage','user_rights_read','user_rights_write'))}
+}
+FUNCTION_ENDPOINTS={endpoint:(screen,operation) for screen,operations in FUNCTIONS.items() for operation,(_,endpoints) in operations.items() for endpoint in endpoints}
+def function_permissions(c,role):
+ result={}
+ for screen,operations in FUNCTIONS.items():
+  result[screen]={operation:True for operation in operations}
+ if role!='directie':
+  for row in c.execute('SELECT function,allowed FROM role_function_rights WHERE role=?',(role,)):
+   screen,sep,operation=row['function'].partition('.')
+   if sep and screen in result and operation in result[screen]: result[screen][operation]=bool(row['allowed'])
+ return result
+@app.get('/roles/functions')
+def role_functions_read():
+ auth('directie')
+ with db() as c:
+  return jsonify({'labels':{screen:{op:label for op,(label,_) in operations.items()} for screen,operations in FUNCTIONS.items()},'rights':{role:function_permissions(c,role) for role in ROLE_SCREEN_DEFAULTS}})
+@app.post('/roles/functions')
+def role_functions_write():
+ u=auth('directie');d=payload();role=d.get('role');screen=d.get('screen');operation=d.get('function');allowed=d.get('allowed')
+ if role not in ('administratie','planner','uitvoerder') or screen not in FUNCTIONS or operation not in FUNCTIONS[screen] or type(allowed) is not bool: abort(400)
+ if allowed and screen not in ROLE_SCREEN_DEFAULTS[role]: abort(403)
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  c.execute('INSERT INTO role_function_rights(role,function,allowed) VALUES(?,?,?) ON CONFLICT(role,function) DO UPDATE SET allowed=excluded.allowed',(role,screen+'.'+operation,int(allowed)))
+  c.execute('DELETE FROM sessions WHERE name IN (SELECT name FROM users WHERE role=?)',(role,))
+  c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'role function {role}/{screen}.{operation}={int(allowed)}'))
+ return jsonify(ok=True)
 def screen_permissions(c,role):
  result={k:k in ROLE_SCREEN_DEFAULTS[role] for k in SCREENS}
  if role!='directie':
@@ -80,6 +118,11 @@ def auth(*roles):
   with db() as c:
    permitted=screen_permissions(c,u['role'])
   if any(request.endpoint in endpoints and not permitted[screen] for screen,endpoints in SCREEN_ENDPOINTS.items()): abort(403)
+  function_rule=FUNCTION_ENDPOINTS.get(request.endpoint)
+  if function_rule:
+   screen,operation=function_rule
+   with db() as c: enabled=function_permissions(c,u['role'])[screen][operation]
+   if not enabled: abort(403)
  if u['role']!='directie':
   with db() as c: restriction=c.execute('SELECT denied FROM user_restrictions WHERE name=?',(u['name'],)).fetchone()
   if restriction and request.endpoint in json.loads(restriction['denied']): abort(403)
