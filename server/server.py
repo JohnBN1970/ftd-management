@@ -131,7 +131,7 @@ def hour(c,d,u):
  from access import allowed
  from hours_chain import record
  person=own_person(c,u)
- if person is not None and d['person']!=person: abort(403)
+ if u['role']=='uitvoerder' and (person is None or d['person']!=person): abort(403)
  if u['role']=='uitvoerder' and not allowed(c,u['name'],d['work'],d['person']): abort(403)
  record(c,d['person'],d['work'],d['day'],d['hours'],u['name'],d.get('expected'))
 @app.post('/hours')
@@ -144,6 +144,7 @@ def hours_read():
  if u['role']=='uitvoerder': q+=' WHERE owner=? AND work IN (SELECT work FROM work_access WHERE name=?)'; args=(u['name'],u['name'])
  with db() as c:
   person=own_person(c,u)
+  if u['role']=='uitvoerder' and person is None: return jsonify([])
   if person is not None: q+=' AND person=?'; args+= (person,)
   return jsonify([dict(r) for r in c.execute(q,args)])
 @app.get('/week/<int:week>')
@@ -174,8 +175,10 @@ def hours_submit():
   from week_lock import assert_open
   assert_open(c,start)
   if u['role']=='uitvoerder':
-   query="SELECT id FROM hours WHERE owner=? AND day BETWEEN ? AND ? AND status='open'"
-   ids=[r[0] for r in c.execute(query,(u['name'],start,end))]
+   person=own_person(c,u)
+   if person is None: abort(403)
+   query="SELECT id FROM hours WHERE owner=? AND person=? AND day BETWEEN ? AND ? AND status='open'"
+   ids=[r[0] for r in c.execute(query,(u['name'],person,start,end))]
   else:
    owner=d.get('owner',u['name'])
    if owner!=u['name'] and u['role']!='directie': abort(403)
