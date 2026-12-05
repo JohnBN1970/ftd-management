@@ -11,7 +11,7 @@ class LifecycleOperationsTests(unittest.TestCase):
         with server.db() as c:
             c.execute("INSERT INTO works(id,name) VALUES(1,'Testwerk')")
             c.execute("INSERT INTO people(id,name) VALUES(1,'Testmedewerker')")
-            c.execute("INSERT INTO planning VALUES(1,1,5)")
+            c.execute("INSERT INTO planning(work,week,count,year) VALUES(1,1,5,2027)")
             c.execute("INSERT INTO assignments VALUES(1,1,'2027-01-04',8,1)")
 
     def close_week(self):
