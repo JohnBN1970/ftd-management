@@ -83,3 +83,29 @@ class AtomicDraftIssueTests(test_api.ApiTest):
             json={'expected_archived':1}
         )
         self.assertEqual(r.status_code,409)
+
+    def test_changed_issue_amount_blocked(self):
+        self.prepare()
+
+        data=dict(
+            self.draft,
+            draft_id=self.ident,
+            expected_draft=self.draft,
+            lines=[{'description':'Montage','amount':999}]
+        )
+
+        r=self.client.post(
+            '/invoices/manual',
+            headers=self.headers,
+            json=data
+        )
+
+        self.assertEqual(r.status_code,409)
+
+        with server.db() as c:
+            self.assertEqual(
+                c.execute(
+                    'SELECT count(*) FROM invoices'
+                ).fetchone()[0],
+                0
+            )

@@ -442,7 +442,17 @@ f.onsubmit=run(async e=>{e.preventDefault();if(!confirm(invoiceConfirmation()))r
   Object.keys(expectedDraft).map(key=>[key,saved[key]])
  );
 
- if(JSON.stringify(savedPayload)!==JSON.stringify(expectedDraft))
+ const canonical=value=>{
+  if(Array.isArray(value))return value.map(canonical);
+  if(value!==null&&typeof value==='object')
+   return Object.fromEntries(
+    Object.keys(value).sort().map(key=>[key,canonical(value[key])])
+   );
+  return value;
+ };
+
+ if(JSON.stringify(canonical(savedPayload))!==
+    JSON.stringify(canonical(expectedDraft)))
   throw Error('Het concept is gewijzigd. Sla het eerst opnieuw op.');
 
  const draftLink={

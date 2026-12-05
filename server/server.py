@@ -713,6 +713,20 @@ def check_invoice_draft(c,d,actor):
   abort(409)
  if saved['work']!=d.get('work'):
   abort(409)
+
+ if request.path.endswith('/manual'):
+  if saved['type']=='uren':
+   abort(409)
+  for key in ('type','customer','work','vat','g_percent','term','lines'):
+   if saved[key]!=d.get(key):
+    abort(409)
+ else:
+  if saved['type']!='uren':
+   abort(409)
+  for key in ('year','week','work'):
+   if saved[key]!=d.get(key):
+    abort(409)
+
  return ident
 
 def complete_invoice_draft(c,ident,number,actor):
