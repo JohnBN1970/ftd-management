@@ -639,6 +639,7 @@ def users_manage():
    if not isinstance(rights,dict): abort(400)
    denied=rights.get('denied'); person=rights.get('person'); works=rights.get('works')
    if not isinstance(denied,list) or any(not isinstance(x,str) or x not in RESTRICTABLE for x in denied) or not isinstance(works,list) or any(type(x) is not int for x in works): abort(400)
+   if role=='uitvoerder' and person is None: return jsonify(error='Koppel de uitvoerder aan een medewerker'),400
    if person is not None and (role!='uitvoerder' or type(person) is not int or not c.execute('SELECT id FROM people WHERE id=?',(person,)).fetchone()): abort(400)
    if role!='uitvoerder' and works: abort(400)
    if any(not c.execute('SELECT id FROM works WHERE id=?',(w,)).fetchone() for w in works): abort(400)
