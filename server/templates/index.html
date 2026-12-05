@@ -356,7 +356,7 @@ if(path==='/hours'){
    delta.style.color=color;status.style.color=color;status.style.fontWeight='bold';
    if(difference!==0){const bg=difference>0?'#fff1f0':'#fff4df';delta.style.backgroundColor=bg;status.style.backgroundColor=bg}
   };
-  for(const [id,value] of [...byWork].sort((a,b)=>(works.find(w=>w.id===a[0])?.name||'').localeCompare(works.find(w=>w.id===b[0])?.name||''))){
+  for(const [id,value] of byWork.entries()){
    line(works.find(w=>w.id===id)?.name||String(id),value.planned,value.actual);
    allPlanned+=value.planned;allActual+=value.actual;
   }
