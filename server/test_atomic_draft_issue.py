@@ -1,11 +1,26 @@
 import json
 import unittest
+import os
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
 import server
 import test_api
 
 class AtomicDraftIssueTests(test_api.ApiTest):
 
     def prepare(self):
+        directory=tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        config=Path(directory.name)/'company.json'
+        config.write_text(json.dumps({
+            'name':'Test BV','address':'Teststraat 1','kvk':'123',
+            'vat':'NL123','email':'test@example.invalid',
+            'iban':'NL00TEST','g_iban':'NL00GTEST'
+        }),encoding='utf-8')
+        env=patch.dict(os.environ,{'FTD_COMPANY_CONFIG':str(config)})
+        env.start()
+        self.addCleanup(env.stop)
         with server.db() as c:
             c.execute("INSERT INTO works(id,name) VALUES(1,'Testwerk')")
 
