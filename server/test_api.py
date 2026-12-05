@@ -51,6 +51,20 @@ class ApiTest(unittest.TestCase):
         admin=self.login('admin')
         self.assertEqual(self.client.get('/invoices/drafts',headers=admin).status_code,403)
         self.assertEqual(self.client.get('/billing/contracts',headers=admin).status_code,403)
+    def test_separate_rate_read_permissions(self):
+        with server.db() as c:
+            c.execute("INSERT INTO people(name,inkoop,verkoop) VALUES('Test person',25,50)")
+        director=self.login('director')
+        planner=self.login('planner')
+        self.assertNotIn('inkoop',self.client.get('/people',headers=planner).json[0])
+        self.assertNotIn('verkoop',self.client.get('/people',headers=planner).json[0])
+        for allowed in (True,False):
+            self.assertEqual(self.client.post('/roles/functions',headers=director,json={'role':'planner','screen':'people','function':'inkoop_view','allowed':allowed}).status_code,200)
+            planner=self.login('planner')
+            row=self.client.get('/people',headers=planner).json[0]
+            self.assertEqual('inkoop' in row,allowed)
+            self.assertNotIn('verkoop',row)
+        self.assertEqual(self.client.get('/finance/rates',headers=planner).status_code,403)
     def test_logout(self):
         h=self.login('director')
         self.assertEqual(self.client.post('/logout',headers=h).status_code,200)
