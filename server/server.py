@@ -112,6 +112,13 @@ FUNCTIONS['invoices']['change_delete']=(
  'Meerwerkconcept verwijderen',('billing_change_delete',)
 )
 
+FUNCTIONS['invoices']['change_archive']=(
+ 'Meerwerk archiveren',('billing_change_archive',)
+)
+FUNCTIONS['invoices']['change_restore']=(
+ 'Meerwerk activeren',('billing_change_restore',)
+)
+
 FUNCTION_ENDPOINTS={endpoint:(screen,operation) for screen,operations in FUNCTIONS.items() for operation,(_,endpoints) in operations.items() for endpoint in endpoints}
 # Field permissions use the existing expandable role matrix.
 FUNCTIONS['people']['inkoop_view']=('Inkooptarief bekijken',())
@@ -160,6 +167,8 @@ DELEGABLE_FUNCTIONS.update(
 DELEGABLE_FUNCTIONS.update({
  ('administratie','invoices','change_edit'),
  ('administratie','invoices','change_delete'),
+ ('administratie','invoices','change_archive'),
+ ('administratie','invoices','change_restore'),
 })
 
 def function_permissions(c,role):
@@ -174,7 +183,7 @@ def function_permissions(c,role):
  ):
   for action in ('archive','restore','archive_view'):
    result[screen][prefix+action]=(role=='directie')
- for operation in ('change_edit','change_delete'):
+ for operation in ('change_edit','change_delete','change_archive','change_restore'):
   result['invoices'][operation]=(role=='directie')
  # Lifecycle permissions default to deny.
  for screen,operation in (
@@ -836,7 +845,7 @@ def billing_contracts_read():
   result=[dict(r) for r in c.execute('SELECT * FROM billing_contracts ORDER BY work')]
   for contract in result:
    contract['terms']=[dict(r) for r in c.execute('SELECT id,sequence,label,basis_points,status FROM billing_milestones WHERE contract_id=? ORDER BY sequence',(contract['id'],))]
-   contract['changes']=[dict(r) for r in c.execute('SELECT id,description,amount_cents,status,approved_by,approved_at FROM billing_change_orders WHERE contract_id=? ORDER BY id',(contract['id'],))]
+   contract['changes']=[dict(r) for r in c.execute('SELECT id,description,amount_cents,status,approved_by,approved_at,archived FROM billing_change_orders WHERE contract_id=? ORDER BY id',(contract['id'],))]
  return jsonify(result)
 
 @app.post('/billing/contracts')
@@ -900,7 +909,7 @@ def change_draft_mutation(change_id,action):
    ).fetchone()
 
    if not old: abort(404)
-   if old['status']!='draft': abort(409)
+   if old['status']!='draft' or old['archived']: abort(409)
 
    if c.execute(
     "SELECT 1 FROM billing_issued_items WHERE kind='meerwerk' AND source_id=?",
@@ -956,12 +965,63 @@ def billing_change_edit(change_id):
 def billing_change_delete(change_id):
  return change_draft_mutation(change_id,'delete')
 
+def change_archive_mutation(change_id,archived):
+ u=auth('directie')
+ d=payload()
+
+ if type(d.get('expected_archived')) is not int:
+  abort(400)
+
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   old=c.execute(
+    'SELECT * FROM billing_change_orders WHERE id=?',
+    (change_id,)
+   ).fetchone()
+
+   if not old: abort(404)
+   if old['status']!='draft': abort(409)
+   if old['archived']!=d['expected_archived']: abort(409)
+   if old['archived']==archived: abort(409)
+
+   if c.execute(
+    "SELECT 1 FROM billing_issued_items WHERE kind='meerwerk' AND source_id=?",
+    (change_id,)
+   ).fetchone(): abort(409)
+
+   c.execute(
+    'UPDATE billing_change_orders SET archived=? WHERE id=?',
+    (archived,change_id)
+   )
+
+   c.execute(
+    'INSERT INTO audit(actor,action) VALUES(?,?)',
+    (u['name'],json.dumps({
+     'action':'meerwerk archiveren' if archived else 'meerwerk activeren',
+     'id':change_id,
+     'before':dict(old),
+     'archived':archived
+    },sort_keys=True))
+   )
+ except sqlite3.IntegrityError: abort(409)
+
+ return jsonify(ok=True)
+
+@app.post('/billing/changes/<int:change_id>/archive')
+def billing_change_archive(change_id):
+ return change_archive_mutation(change_id,1)
+
+@app.post('/billing/changes/<int:change_id>/restore')
+def billing_change_restore(change_id):
+ return change_archive_mutation(change_id,0)
+
 @app.post('/billing/changes/<int:change_id>/approve')
 def billing_change_approve(change_id):
  u=auth('directie')
  with db() as c:
   c.execute('BEGIN IMMEDIATE')
-  cur=c.execute("UPDATE billing_change_orders SET status='approved',approved_by=?,approved_at=CURRENT_TIMESTAMP WHERE id=? AND status='draft'",(u['name'],change_id))
+  cur=c.execute("UPDATE billing_change_orders SET status='approved',approved_by=?,approved_at=CURRENT_TIMESTAMP WHERE id=? AND status='draft' AND archived=0",(u['name'],change_id))
   if cur.rowcount!=1: abort(409)
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'meerwerk goedgekeurd '+str(change_id)))
  return jsonify(ok=True)
@@ -1145,7 +1205,8 @@ RESTRICTABLE.update(
 )
 
 RESTRICTABLE.update({
- 'billing_change_edit','billing_change_delete'
+ 'billing_change_edit','billing_change_delete',
+ 'billing_change_archive','billing_change_restore'
 })
 
 @app.get('/users/rights')

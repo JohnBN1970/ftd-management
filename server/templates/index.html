@@ -385,8 +385,41 @@ if(path==='/billing/contracts'){
   node('p','Aanneemsom: € '+(c.fixed_price_cents/100).toFixed(2),section);
   for(const t of c.terms||[]){const line=node('p','Termijn '+t.sequence+': '+(t.basis_points/100)+'% — '+t.status+' ',section);if(t.status==='planned')button(line,'Vrijgeven',async()=>{await api('/billing/milestones/'+t.id+'/ready',{});await show(path,label)});if(t.status==='ready')button(line,'Reserveren',async()=>{await api('/billing/milestones/'+t.id+'/reserve',{});await show(path,label)});if(t.status==='invoiced')button(line,'Factuur aanmaken',async()=>{const result=await api('/billing/invoices/termijn/'+t.id,{});await show('/invoices','Facturen');node('p','Factuur '+result.number+' aangemaakt.',el('actions'))})}
   const change=node('form',undefined,section);const desc=node('input',undefined,node('label','Meerwerk ',change));desc.required=true;const price=node('input',undefined,node('label','Bedrag excl. btw ',change));price.type='number';price.step='0.01';price.min='0.01';price.required=true;const add=node('button','Meerwerk toevoegen',change);add.type='submit';change.onsubmit=run(async e=>{e.preventDefault();await api('/billing/contracts/'+c.id+'/changes',{description:desc.value,amount:price.value});await show(path,label)});
-  for(const x of c.changes||[]){const line=node('p',x.description+' — € '+(x.amount_cents/100).toFixed(2)+' — '+x.status+' ',section);
+  const changeFilter=node('select',undefined,section);
+ changeFilter.setAttribute('aria-label','Meerwerkstatus');
+ for(const [value,title] of [
+  ['active','Actief meerwerk'],
+  ['archived','Gearchiveerd meerwerk'],
+  ['all','Alle meerwerkregels']
+ ]){
+  node('option',title,changeFilter).value=value;
+ }
+ const changeRows=[];
+ for(const x of c.changes||[]){const line=node('p',x.description+' — € '+(x.amount_cents/100).toFixed(2)+' — '+x.status+' ',section);
+  changeRows.push([line,x]);
+  if(x.archived){
+   node('strong',' Gearchiveerd ',line);
+  }
+
   if(x.status==='draft'){
+   const rights=moduleRights.invoices||{};
+   const blocked=typeof denied!=='undefined'?denied:[];
+   const action=x.archived?'restore':'archive';
+   if(rights['change_'+action]
+      &&!blocked.includes('billing_change_'+action)){
+    button(line,x.archived?'Activeren':'Archiveren',async()=>{
+     if(!confirm(
+      (x.archived?'Activeren: ':'Archiveren: ')+x.description
+     ))return;
+     await api('/billing/changes/'+x.id+'/'+action,{
+      expected_archived:Number(x.archived||0)
+     });
+     await show(path,label);
+    });
+   }
+  }
+
+  if(x.status==='draft'&&!x.archived){
    const rights=moduleRights.invoices||{};
    const blocked=typeof denied!=='undefined'?denied:[];
    const expected={
@@ -477,7 +510,17 @@ if(path==='/billing/contracts'){
    }
   }
 
-if(x.status==='draft'&&role==='directie')button(line,'Goedkeuren',async()=>{await api('/billing/changes/'+x.id+'/approve',{});await show(path,label)});if(x.status==='approved')button(line,'Reserveren',async()=>{await api('/billing/changes/'+x.id+'/reserve',{});await show(path,label)});if(x.status==='invoiced')button(line,'Factuur aanmaken',async()=>{const result=await api('/billing/invoices/meerwerk/'+x.id,{});await show('/invoices','Facturen');node('p','Factuur '+result.number+' aangemaakt.',el('actions'))})}
+if(x.status==='draft'&&!x.archived&&role==='directie')button(line,'Goedkeuren',async()=>{await api('/billing/changes/'+x.id+'/approve',{});await show(path,label)});if(x.status==='approved')button(line,'Reserveren',async()=>{await api('/billing/changes/'+x.id+'/reserve',{});await show(path,label)});if(x.status==='invoiced')button(line,'Factuur aanmaken',async()=>{const result=await api('/billing/invoices/meerwerk/'+x.id,{});await show('/invoices','Facturen');node('p','Factuur '+result.number+' aangemaakt.',el('actions'))})}
+  const filterChanges=()=>{
+   for(const [line,x] of changeRows){
+    line.hidden=changeFilter.value==='active'
+     ?Boolean(x.archived)
+     :changeFilter.value==='archived'
+      ?!x.archived:false;
+   }
+  };
+  changeFilter.onchange=filterChanges;
+  filterChanges();
  }
  return
 }
@@ -516,6 +559,8 @@ if(path==='/users/manage'){
 ['Manuren goedkeuren',['approve']],['Facturen bekijken',['invoice_list','invoice_document']],['Facturen aanmaken',['invoice_issue']],
  ['Meerwerkconcept wijzigen',['billing_change_edit']],
  ['Meerwerkconcept verwijderen',['billing_change_delete']],
+ ['Meerwerk archiveren',['billing_change_archive']],
+ ['Meerwerk activeren',['billing_change_restore']],
 ['Debiteuren bekijken',['finance_ledger']],['Betalingen registreren',['finance_payment']],['Factuurinstellingen bekijken',['billing_settings_read']],['Factuurinstellingen wijzigen',['billing_settings_write']],['Werken wijzigen',['manage_work']]];let checks=[],workChecks=[],p;
  const permissions=()=>{panel.replaceChildren();const saved=restrictions.find(r=>r.name===user.value)||{denied:[],person:null};node('h3','Bevoegdheden per rol',panel);node('p','De rol bepaalt wat iemand mag. Een uitvoerder registreert en dient alleen eigen uren in; goedkeuren en vrijgeven zijn niet toegestaan.',panel);checks=[];for(const [title,keys] of groups){const l=node('label',title+' ',panel);l.style.display=rr.value==='uitvoerder'&&!['Weekinzet bekijken','Manuren bekijken','Manuren invoeren'].includes(title)?'none':'block';const i=node('input',undefined,l);i.type='checkbox';i.checked=!keys.some(k=>saved.denied.includes(k));checks.push([i,keys])}node('p','De rol bepaalt de maximale bevoegdheden.',panel);workChecks=[];p=node('select',undefined,panel);node('option','Kies de eigen medewerker (verplicht)',p).value='';if(rr.value==='uitvoerder'){for(const item of staff)node('option',item.name,p).value=item.id;p.value=saved.person??'';node('h3','Eigen werken',panel);for(const w of projects){const l=node('label',w.name+' ',panel);l.style.display='block';const i=node('input',undefined,l);i.type='checkbox';i.checked=access.some(r=>r.name===user.value&&r.work===w.id);workChecks.push([i,w.id])}}else p.hidden=true};
  const draw=()=>{const old=rows.find(r=>r.name===user.value);name.value=old?.name??'';name.disabled=!!old;displayName.value=old?.display_name??'';rr.value=old?.role??'uitvoerder';active.checked=old?!!old.active:true;pw.value='';pw.required=!old;permissions()};user.onchange=draw;rr.onchange=permissions;
