@@ -351,10 +351,10 @@ if(path==='/hours'){
    if(isTotal)tr.style.fontWeight='bold';
    node('th',name,tr);node('td',String(planned),tr);node('td',String(actual),tr);
    const delta=node('td',String(difference),tr);
-   const status=node('td',difference===0?'✓ Akkoord':'● Afwijking',tr);
-   const color=difference===0?'#16703a':'#b42318';
+   const status=node('td',difference===0?'✓ Op schema':difference>0?'● Overschrijding':'● Onder planning',tr);
+   const color=difference===0?'#16703a':difference>0?'#b42318':'#a65c00';
    delta.style.color=color;status.style.color=color;status.style.fontWeight='bold';
-   if(difference!==0){delta.style.backgroundColor='#fff1f0';status.style.backgroundColor='#fff1f0'}
+   if(difference!==0){const bg=difference>0?'#fff1f0':'#fff4df';delta.style.backgroundColor=bg;status.style.backgroundColor=bg}
   };
   for(const [id,value] of [...byWork].sort((a,b)=>(works.find(w=>w.id===a[0])?.name||'').localeCompare(works.find(w=>w.id===b[0])?.name||''))){
    line(works.find(w=>w.id===id)?.name||String(id),value.planned,value.actual);
