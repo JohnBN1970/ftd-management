@@ -78,6 +78,18 @@ def init_contract_billing(c):
     """)
 
 
+    contract_columns={
+        r[1] for r in c.execute(
+            'PRAGMA table_info(billing_contracts)'
+        )
+    }
+    if 'archived' not in contract_columns:
+        c.execute(
+            'ALTER TABLE billing_contracts '
+            'ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 '
+            'CHECK(archived IN (0,1))'
+        )
+
     columns={
         r[1] for r in c.execute(
             'PRAGMA table_info(billing_change_orders)'

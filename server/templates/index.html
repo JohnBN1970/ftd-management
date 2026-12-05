@@ -379,10 +379,121 @@ if(path==='/billing/contracts'){
  const refresh=()=>{const fixed=mode.value!=='regie';amount.disabled=!fixed;terms.disabled=!fixed};mode.onchange=refresh;refresh();
  const save=node('button','Contract opslaan',f);save.type='submit';
  f.onsubmit=run(async e=>{e.preventDefault();const fixed=mode.value!=='regie';const values=fixed?terms.value.split(',').map(x=>x.trim()):[];if(fixed&&(!values.length||values.some(x=>!/^[0-9]+(\\.[0-9]{1,2})?$/.test(x))))throw Error('Voer geldige percentages in, bijvoorbeeld 20, 12.5, 67.5');const basis=values.map(x=>Math.round(Number(x)*100));if(fixed&&basis.reduce((x,y)=>x+y,0)!==10000)throw Error('Termijnen moeten samen 100% zijn');save.disabled=true;try{await api('/billing/contracts',{work:+project.value,mode:mode.value,fixed_price:fixed?amount.value:0,terms:basis.map((basis_points,i)=>({label:'Termijn '+(i+1),basis_points}))});await show(path,label)}finally{save.disabled=false}});
+ const contractFilter=node('select',undefined,out);
+ contractFilter.setAttribute('aria-label','Contractstatus');
+ for(const [value,title] of [
+  ['active','Actieve contracten'],
+  ['archived','Gearchiveerde contracten'],
+  ['all','Alle contracten']
+ ]){
+  node('option',title,contractFilter).value=value;
+ }
+ const contractRows=[];
  for(const c of contracts){
   const section=node('section',undefined,out);section.style.cssText='background:white;padding:12px;margin:12px 0;border-radius:8px';
   node('h3',(projects.find(w=>w.id===c.work)?.name||'Werk '+c.work)+' — '+c.mode,section);
   node('p','Aanneemsom: € '+(c.fixed_price_cents/100).toFixed(2),section);
+  contractRows.push([section,c]);
+  const rights=moduleRights.invoices||{};
+  const blocked=typeof denied!=='undefined'?denied:[];
+  const expected={
+   mode:c.mode,
+   fixed_price_cents:c.fixed_price_cents,
+   archived:Number(c.archived||0)
+  };
+  const permitted=action=>
+   rights['contract_'+action]
+   &&!blocked.includes('billing_contract_'+action);
+
+  const act=async(action,extra={})=>{
+   await api('/billing/contracts/'+c.id+'/'+action,{
+    expected,...extra
+   });
+   await show(path,label);
+  };
+
+  if(c.archived){
+   node('strong','Gearchiveerd contract',section);
+   if(permitted('restore'))
+    button(section,'Activeren',async()=>{
+     if(confirm('Contract activeren?'))await act('restore');
+    });
+   continue;
+  }
+
+  const unlocked=!(c.changes||[]).length
+   &&(c.terms||[]).every(t=>t.status==='planned');
+
+  if(unlocked){
+   if(permitted('archive'))
+    button(section,'Archiveren',async()=>{
+     if(confirm('Contract archiveren?'))await act('archive');
+    });
+
+   if(permitted('delete'))
+    button(section,'Verwijderen',async()=>{
+     if(confirm('Contract en geplande termijnen verwijderen?'))
+      await act('delete');
+    });
+
+   if(permitted('edit')){
+    const edit=()=>{
+     if(section.querySelector('.contract-edit'))return;
+     const f=node('form',undefined,section);
+     f.className='contract-edit';
+
+     const mode=node('select',undefined,node('label','Contractvorm ',f));
+     for(const m of ['regie','aanneemsom','gemengd'])
+      node('option',m,mode).value=m;
+     mode.value=c.mode;
+
+     const amount=node('input',undefined,node('label','Aanneemsom ',f));
+     amount.type='number';
+     amount.min='0';
+     amount.step='0.01';
+     amount.value=(c.fixed_price_cents/100).toFixed(2);
+
+     const terms=node('input',undefined,node('label','Termijnen in procenten ',f));
+     terms.value=(c.terms||[]).map(t=>t.basis_points/100).join(';');
+     terms.placeholder='20;30;50';
+
+     const save=node('button','Opslaan',f);
+     save.type='submit';
+     const cancel=node('button','Annuleren',f);
+     cancel.type='button';
+     cancel.onclick=()=>f.remove();
+
+     f.addEventListener('keydown',e=>{
+      if(e.key==='Escape'){
+       e.preventDefault();
+       f.remove();
+      }
+     });
+
+     f.onsubmit=run(async e=>{
+      e.preventDefault();
+      const schedule=mode.value==='regie'?[]:
+       terms.value.split(';').map((v,i)=>({
+        basis_points:Math.round(Number(v.trim())*100),
+        label:c.terms?.[i]?.label||'Termijn '+(i+1)
+       }));
+
+      save.disabled=true;
+      try{
+       await act('edit',{
+        mode:mode.value,
+        fixed_price:mode.value==='regie'?0:amount.value,
+        terms:schedule
+       });
+      }finally{save.disabled=false}
+     });
+     mode.focus();
+    };
+    button(section,'Bewerken',edit);
+    section.querySelector('h3').ondblclick=edit;
+   }
+  }
+
   for(const t of c.terms||[]){const line=node('p','Termijn '+t.sequence+': '+(t.basis_points/100)+'% — '+t.status+' ',section);if(t.status==='planned')button(line,'Vrijgeven',async()=>{await api('/billing/milestones/'+t.id+'/ready',{});await show(path,label)});if(t.status==='ready')button(line,'Reserveren',async()=>{await api('/billing/milestones/'+t.id+'/reserve',{});await show(path,label)});if(t.status==='invoiced')button(line,'Factuur aanmaken',async()=>{const result=await api('/billing/invoices/termijn/'+t.id,{});await show('/invoices','Facturen');node('p','Factuur '+result.number+' aangemaakt.',el('actions'))})}
   const change=node('form',undefined,section);const desc=node('input',undefined,node('label','Meerwerk ',change));desc.required=true;const price=node('input',undefined,node('label','Bedrag excl. btw ',change));price.type='number';price.step='0.01';price.min='0.01';price.required=true;const add=node('button','Meerwerk toevoegen',change);add.type='submit';change.onsubmit=run(async e=>{e.preventDefault();await api('/billing/contracts/'+c.id+'/changes',{description:desc.value,amount:price.value});await show(path,label)});
   const changeFilter=node('select',undefined,section);
@@ -522,6 +633,16 @@ if(x.status==='draft'&&!x.archived&&role==='directie')button(line,'Goedkeuren',a
   changeFilter.onchange=filterChanges;
   filterChanges();
  }
+ const filterContracts=()=>{
+  for(const [section,c] of contractRows){
+   section.hidden=contractFilter.value==='active'
+    ?Boolean(c.archived)
+    :contractFilter.value==='archived'
+     ?!c.archived:false;
+  }
+ };
+ contractFilter.onchange=filterContracts;
+ filterContracts();
  return
 }
 if(path==='/users/manage'){
@@ -561,6 +682,10 @@ if(path==='/users/manage'){
  ['Meerwerkconcept verwijderen',['billing_change_delete']],
  ['Meerwerk archiveren',['billing_change_archive']],
  ['Meerwerk activeren',['billing_change_restore']],
+ ['Contract wijzigen',['billing_contract_edit']],
+ ['Contract verwijderen',['billing_contract_delete']],
+ ['Contract archiveren',['billing_contract_archive']],
+ ['Contract activeren',['billing_contract_restore']],
 ['Debiteuren bekijken',['finance_ledger']],['Betalingen registreren',['finance_payment']],['Factuurinstellingen bekijken',['billing_settings_read']],['Factuurinstellingen wijzigen',['billing_settings_write']],['Werken wijzigen',['manage_work']]];let checks=[],workChecks=[],p;
  const permissions=()=>{panel.replaceChildren();const saved=restrictions.find(r=>r.name===user.value)||{denied:[],person:null};node('h3','Bevoegdheden per rol',panel);node('p','De rol bepaalt wat iemand mag. Een uitvoerder registreert en dient alleen eigen uren in; goedkeuren en vrijgeven zijn niet toegestaan.',panel);checks=[];for(const [title,keys] of groups){const l=node('label',title+' ',panel);l.style.display=rr.value==='uitvoerder'&&!['Weekinzet bekijken','Manuren bekijken','Manuren invoeren'].includes(title)?'none':'block';const i=node('input',undefined,l);i.type='checkbox';i.checked=!keys.some(k=>saved.denied.includes(k));checks.push([i,keys])}node('p','De rol bepaalt de maximale bevoegdheden.',panel);workChecks=[];p=node('select',undefined,panel);node('option','Kies de eigen medewerker (verplicht)',p).value='';if(rr.value==='uitvoerder'){for(const item of staff)node('option',item.name,p).value=item.id;p.value=saved.person??'';node('h3','Eigen werken',panel);for(const w of projects){const l=node('label',w.name+' ',panel);l.style.display='block';const i=node('input',undefined,l);i.type='checkbox';i.checked=access.some(r=>r.name===user.value&&r.work===w.id);workChecks.push([i,w.id])}}else p.hidden=true};
  const draw=()=>{const old=rows.find(r=>r.name===user.value);name.value=old?.name??'';name.disabled=!!old;displayName.value=old?.display_name??'';rr.value=old?.role??'uitvoerder';active.checked=old?!!old.active:true;pw.value='';pw.required=!old;permissions()};user.onchange=draw;rr.onchange=permissions;

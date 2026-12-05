@@ -119,6 +119,16 @@ FUNCTIONS['invoices']['change_restore']=(
  'Meerwerk activeren',('billing_change_restore',)
 )
 
+for action,label in (
+ ('edit','Contract wijzigen'),
+ ('delete','Contract verwijderen'),
+ ('archive','Contract archiveren'),
+ ('restore','Contract activeren'),
+):
+ FUNCTIONS['invoices']['contract_'+action]=(
+  label,('billing_contract_'+action,)
+ )
+
 FUNCTION_ENDPOINTS={endpoint:(screen,operation) for screen,operations in FUNCTIONS.items() for operation,(_,endpoints) in operations.items() for endpoint in endpoints}
 # Field permissions use the existing expandable role matrix.
 FUNCTIONS['people']['inkoop_view']=('Inkooptarief bekijken',())
@@ -171,6 +181,11 @@ DELEGABLE_FUNCTIONS.update({
  ('administratie','invoices','change_restore'),
 })
 
+DELEGABLE_FUNCTIONS.update(
+ ('administratie','invoices','contract_'+action)
+ for action in ('edit','delete','archive','restore')
+)
+
 def function_permissions(c,role):
  result={}
  for screen,operations in FUNCTIONS.items():
@@ -185,6 +200,8 @@ def function_permissions(c,role):
    result[screen][prefix+action]=(role=='directie')
  for operation in ('change_edit','change_delete','change_archive','change_restore'):
   result['invoices'][operation]=(role=='directie')
+ for action in ('edit','delete','archive','restore'):
+  result['invoices']['contract_'+action]=(role=='directie')
  # Lifecycle permissions default to deny.
  for screen,operation in (
   ('planning','delete'),
@@ -875,6 +892,124 @@ def billing_contracts_write():
  except (ValueError,KeyError,TypeError,OverflowError,sqlite3.IntegrityError): abort(400)
  return jsonify(ok=True),201
 
+def contract_mutation(contract_id,action):
+ from billing_contracts import money_cents,validate_schedule,MODES
+ from decimal import InvalidOperation
+ u=auth('directie')
+ d=payload()
+
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   old=c.execute(
+    'SELECT * FROM billing_contracts WHERE id=?',
+    (contract_id,)
+   ).fetchone()
+
+   if not old: abort(404)
+
+   expected=d['expected']
+   if not isinstance(expected,dict): abort(400)
+
+   for field in ('mode','fixed_price_cents','archived'):
+    if old[field]!=expected.get(field): abort(409)
+
+   if action=='restore':
+    if not old['archived']: abort(409)
+    c.execute(
+     'UPDATE billing_contracts SET archived=0 WHERE id=?',
+     (contract_id,)
+    )
+   else:
+    if old['archived']: abort(409)
+
+    for sql,args in (
+     (
+      'SELECT 1 FROM billing_change_orders WHERE contract_id=?',
+      (contract_id,)
+     ),
+     (
+      "SELECT 1 FROM billing_milestones WHERE contract_id=? AND status<>'planned'",
+      (contract_id,)
+     ),
+     (
+      'SELECT 1 FROM billing_issued_items WHERE work=?',
+      (old['work'],)
+     ),
+     (
+      'SELECT 1 FROM invoices WHERE work=?',
+      (old['work'],)
+     ),
+    ):
+     if c.execute(sql,args).fetchone(): abort(409)
+
+    if action=='archive':
+     c.execute(
+      'UPDATE billing_contracts SET archived=1 WHERE id=?',
+      (contract_id,)
+     )
+
+    elif action=='delete':
+     c.execute(
+      'DELETE FROM billing_milestones WHERE contract_id=?',
+      (contract_id,)
+     )
+     c.execute(
+      'DELETE FROM billing_contracts WHERE id=?',
+      (contract_id,)
+     )
+
+    elif action=='edit':
+     mode=d['mode']
+     amount=money_cents(d['fixed_price'])
+     terms=d['terms']
+
+     if mode not in MODES: abort(400)
+     if mode=='regie':
+      if amount or terms: abort(400)
+     else:
+      if amount<=0: abort(400)
+      validate_schedule(terms)
+
+     c.execute(
+      'UPDATE billing_contracts SET mode=?,fixed_price_cents=? WHERE id=?',
+      (mode,amount,contract_id)
+     )
+     c.execute(
+      'DELETE FROM billing_milestones WHERE contract_id=?',
+      (contract_id,)
+     )
+
+     for n,t in enumerate(terms,1):
+      label=t.get('label','Termijn '+str(n))
+      if not isinstance(label,str) or not label.strip() or len(label)>160:
+       abort(400)
+      c.execute(
+       'INSERT INTO billing_milestones(contract_id,sequence,label,basis_points) VALUES(?,?,?,?)',
+       (contract_id,n,label.strip(),t['basis_points'])
+      )
+
+   c.execute(
+    'INSERT INTO audit(actor,action) VALUES(?,?)',
+    (u['name'],json.dumps({
+     'action':'contract '+action,
+     'id':contract_id,
+     'before':dict(old)
+    },sort_keys=True))
+   )
+
+ except (ValueError,TypeError,KeyError,OverflowError,InvalidOperation): abort(400)
+ except sqlite3.IntegrityError: abort(409)
+ return jsonify(ok=True)
+
+for contract_action in ('edit','delete','archive','restore'):
+ app.add_url_rule(
+  '/billing/contracts/<int:contract_id>/'+contract_action,
+  endpoint='billing_contract_'+contract_action,
+  view_func=lambda contract_id,a=contract_action:contract_mutation(contract_id,a),
+  methods=['POST']
+ )
+
 @app.post('/billing/contracts/<int:contract_id>/changes')
 def billing_change_create(contract_id):
  u=auth('directie','administratie')
@@ -887,7 +1022,12 @@ def billing_change_create(contract_id):
   if amount<=0: abort(400)
   with db() as c:
    c.execute('BEGIN IMMEDIATE')
-   if not c.execute('SELECT 1 FROM billing_contracts WHERE id=?',(contract_id,)).fetchone(): abort(404)
+   contract=c.execute(
+    'SELECT archived FROM billing_contracts WHERE id=?',
+    (contract_id,)
+   ).fetchone()
+   if not contract: abort(404)
+   if contract['archived']: abort(409)
    c.execute('INSERT INTO billing_change_orders(contract_id,description,amount_cents) VALUES(?,?,?)',(contract_id,description.strip(),amount))
    c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'meerwerk concept '+str(contract_id)))
  except (ValueError,TypeError,KeyError,OverflowError,sqlite3.IntegrityError): abort(400)
@@ -1031,7 +1171,7 @@ def billing_milestone_ready(milestone_id):
  u=auth('directie','administratie')
  with db() as c:
   c.execute('BEGIN IMMEDIATE')
-  changed=c.execute("UPDATE billing_milestones SET status='ready' WHERE id=? AND status='planned'",(milestone_id,))
+  changed=c.execute("UPDATE billing_milestones SET status='ready' WHERE id=? AND status='planned' AND contract_id IN (SELECT id FROM billing_contracts WHERE archived=0)",(milestone_id,))
   if changed.rowcount!=1: abort(409)
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'termijn vrijgegeven '+str(milestone_id)))
  return jsonify(ok=True)
@@ -1208,6 +1348,11 @@ RESTRICTABLE.update({
  'billing_change_edit','billing_change_delete',
  'billing_change_archive','billing_change_restore'
 })
+
+RESTRICTABLE.update(
+ 'billing_contract_'+action
+ for action in ('edit','delete','archive','restore')
+)
 
 @app.get('/users/rights')
 def user_rights_read():
