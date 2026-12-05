@@ -342,14 +342,13 @@ if(path==='/hours'){
   byWork.get(id).actual+=Number(r.hours)||0;
  }
  if(role!=='uitvoerder'){
-  const summary=node('table',undefined,demand);summary.className='hoursmatrix';
-  const header=node('tr',undefined,summary);
-  for(const name of ['Werk','Jaarplanning (uur)','Toegewezen (uur)','Werkelijk (uur)','Nog toe te wijzen (uur)'])node('th',name,header);
+  const summary=t;
+  const header=node('tr',undefined,summary);const heading=node('th','Bezetting per werk · week '+week.value,header);heading.colSpan=12;
   let requiredTotal=0,assignedTotal=0,actualTotal=0;
   const addSummary=(name,required,assigned,actual)=>{
-   const tr=node('tr',undefined,summary);node('th',name,tr);
-   for(const value of [required,assigned,actual])node('td',String(value),tr);
-   const gap=required-assigned,cell=node('td',String(gap),tr);
+   const tr=node('tr',undefined,summary);const label=node('th',name,tr);label.colSpan=8;
+   node('td','Jaarplan '+required+' u',tr);node('td','Inzet '+assigned+' u',tr);node('td','Werkelijk '+actual+' u',tr);
+   const gap=required-assigned,cell=node('td','Open '+gap+' u',tr);
    cell.style.fontWeight='bold';cell.style.color=gap>0?'#8a6d00':gap<0?'#b42318':'#16703a';
    cell.style.backgroundColor=gap>0?'#fff3a3':gap<0?'#fff1f0':'#eaf7ed';
   };
