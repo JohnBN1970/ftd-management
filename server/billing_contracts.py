@@ -77,6 +77,39 @@ def init_contract_billing(c):
     );
     """)
 
+
+    for table,kind in (
+        ('billing_milestones','termijn'),
+        ('billing_change_orders','meerwerk'),
+    ):
+        for operation in ('UPDATE','DELETE'):
+            trigger=f'protect_{table}_{operation.lower()}'
+            c.execute(f'''
+                CREATE TRIGGER IF NOT EXISTS {trigger}
+                BEFORE {operation} ON {table}
+                WHEN OLD.status='invoiced'
+                BEGIN
+                    SELECT RAISE(
+                        ABORT,'Gefactureerde regel is vergrendeld'
+                    );
+                END
+            ''')
+
+    c.execute('''
+        CREATE TRIGGER IF NOT EXISTS protect_issued_contract_delete
+        BEFORE DELETE ON billing_contracts
+        WHEN EXISTS (
+            SELECT 1 FROM billing_issued_items
+            WHERE work=OLD.work
+        )
+        BEGIN
+            SELECT RAISE(
+                ABORT,'Contract heeft financiële historie'
+            );
+        END
+    ''')
+
+
 def issue_milestone(c, milestone_id, actor):
     """Atomically reserve a ready installment and store an immutable billing record."""
     row=c.execute("""SELECT m.id,m.contract_id,m.sequence,m.label,m.basis_points,
