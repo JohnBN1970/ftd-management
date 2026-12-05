@@ -1,14 +1,14 @@
 import unittest
 import server
-from test_lifecycle_operations import LifecycleOperationsTests
+import test_lifecycle_operations as operations
 
 class ArchiveIntegrationTests(unittest.TestCase):
-    setUp = LifecycleOperationsTests.setUp
-    tearDown = LifecycleOperationsTests.tearDown
-    login = LifecycleOperationsTests.login
-    seed = LifecycleOperationsTests.seed
-    seed_hours = LifecycleOperationsTests.seed_hours
-    close_week = LifecycleOperationsTests.close_week
+    setUp = operations.LifecycleOperationsTests.setUp
+    tearDown = operations.LifecycleOperationsTests.tearDown
+    login = operations.LifecycleOperationsTests.login
+    seed = operations.LifecycleOperationsTests.seed
+    seed_hours = operations.LifecycleOperationsTests.seed_hours
+    close_week = operations.LifecycleOperationsTests.close_week
 
     def post(self,module,action,data,user='director'):
         return self.client.post(

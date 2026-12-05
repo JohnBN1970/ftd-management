@@ -130,7 +130,111 @@ function lifecycleDeletePanel(parent,title,records,describe,remove){
  del.disabled=!records.length;
  return panel;
 }
+async function operationalArchivePanel(path,label,records,ticket){
+ const module=path.slice(1);
+ const screen=module==='assignments'?'planning':module;
+ const prefix=module==='assignments'?'assignment_':'';
+ const rights=moduleRights[screen]||{};
+ const canArchive=rights[prefix+'archive'];
+ const canRestore=rights[prefix+'restore'];
+ const canView=rights[prefix+'archive_view'];
+
+ if(!canArchive&&!canRestore&&!canView)return;
+
+ const archived=canView?
+  await api(path+'/records/archive_view?status=all'):[];
+
+ if(ticket!==epoch)return;
+
+ const panel=node('details',undefined,el('actions'));
+ node('summary','Archiefbeheer',panel);
+
+ const status=node('select',undefined,panel);
+ status.setAttribute('aria-label','Archiefstatus');
+
+ for(const [value,title] of [
+  ['active','Actief'],
+  ['archived','Gearchiveerd'],
+  ['restored','Hersteld'],
+  ['all','Alle statussen']
+ ]){
+  node('option',title,status).value=value;
+ }
+
+ const content=node('div',undefined,panel);
+
+ const describe=r=>{
+  const work=works.find(w=>w.id===r.work)?.name??r.work;
+  if(module==='planning')
+   return work+' | Week '+r.week+' | '+r.count+' monteurs';
+  const person=people.find(p=>p.id===r.person)?.name??r.person;
+  return r.day+' | '+person+' | '+work+' | '+
+   (module==='assignments'?r.planned:r.hours)+' uur';
+ };
+
+ const draw=()=>{
+  content.replaceChildren();
+  const t=node('table',undefined,content);
+  const h=node('tr',undefined,t);
+  for(const name of ['Regel','Status','Gebruiker','Datum','Actie'])
+   node('th',name,h);
+
+  const active=module==='hours'?
+   records.filter(r=>r.status==='open'):records;
+
+  if(['active','all'].includes(status.value)){
+   for(const r of active){
+    const tr=node('tr',undefined,t);
+    node('td',describe(r),tr);
+    node('td','Actief',tr);
+    node('td',r.owner??'',tr);
+    node('td',r.day??'',tr);
+    const cell=node('td',undefined,tr);
+
+    if(canArchive)button(cell,'Archiveren',async()=>{
+     if(!confirm('Archiveren: '+describe(r)+'?\\nNiet-opgeslagen wijzigingen vervallen.'))return;
+
+     const key=module==='planning'?
+      {work:r.work,week:r.week}:
+      {person:r.person,work:r.work,day:r.day};
+
+     const expected=module==='planning'?r.count:
+      module==='assignments'?r.revision:r.hours;
+
+     await api(path+'/records/archive',{key,expected});
+     await show(path,label);
+    });
+   }
+  }
+
+  for(const item of archived){
+   const state=item.restored_at?'restored':'archived';
+   if(status.value!=='all'&&status.value!==state)continue;
+
+   const tr=node('tr',undefined,t);
+   node('td',describe(item.snapshot),tr);
+   node('td',state==='restored'?'Hersteld':'Gearchiveerd',tr);
+   node('td',item.restored_by??item.archived_by,tr);
+   node('td',item.restored_at??item.archived_at,tr);
+   const cell=node('td',undefined,tr);
+
+   if(state==='archived'&&canRestore)
+    button(cell,'Activeren',async()=>{
+     if(!confirm('Regel herstellen?\\nNiet-opgeslagen wijzigingen vervallen.'))return;
+     await api(path+'/records/restore',{id:item.id});
+     await show(path,label);
+    });
+  }
+ };
+ status.onchange=draw;
+ draw();
+}
 async function show(path,label){const ticket=++epoch;const data=['/invoices/new','/works','/people'].includes(path)?[]:await api(path);const lists= ['/planning','/assignments','/hours','/invoices','/billing/settings'].includes(path)?await Promise.all([api('/works?status=all'),api('/people?status=all')]):[[],[]];if(ticket!==epoch)return;current=path;rows=Array.isArray(data)?data:[data];[works,people]=lists;el('heading').textContent=label;el('actions').replaceChildren();el('data').replaceChildren();workField[3]=works;personField[3]=people;
+if(['/planning','/assignments','/hours'].includes(path)){
+ await operationalArchivePanel(path,label,rows,ticket);
+ if(ticket!==epoch)return;
+}
+
 if(path==='/invoices/new'){
  const a=el('actions'),out=el('data');const [projects,issued,drafts]=await Promise.all([api('/works'),api('/invoices'),api('/invoices/drafts')]);
  if(ticket!==epoch)return;
