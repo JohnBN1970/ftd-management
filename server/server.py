@@ -694,6 +694,47 @@ def hours_roster():
 def assignments_batch():
  from assignments import assign
  return mutate(lambda c,d,u:assign(c,d['person'],d['work'],d['day'],d['planned'],d['expected'],u['name']),('directie','planner'),True)
+def check_invoice_draft(c,d,actor):
+ ident=d.get('draft_id')
+ if ident is None:
+  return None
+ if type(ident) is not int:
+  abort(400)
+ row=c.execute(
+  'SELECT * FROM invoice_drafts WHERE id=? AND actor=?',
+  (ident,actor)
+ ).fetchone()
+ if not row:
+  abort(404)
+ if row['archived'] or row['issued_number']:
+  abort(409)
+ saved=json.loads(row['payload'])
+ if saved!=d.get('expected_draft'):
+  abort(409)
+ if saved['work']!=d.get('work'):
+  abort(409)
+ return ident
+
+def complete_invoice_draft(c,ident,number,actor):
+ if ident is None:
+  return
+ changed=c.execute(
+  "UPDATE invoice_drafts SET issued_number=?,archived=1 "
+  "WHERE id=? AND actor=? AND archived=0 "
+  "AND issued_number IS NULL",
+  (number,ident,actor)
+ ).rowcount
+ if changed!=1:
+  abort(409)
+ c.execute(
+  'INSERT INTO audit(actor,action) VALUES(?,?)',
+  (actor,json.dumps({
+   'action':'factuurconcept uitgegeven',
+   'draft_id':ident,
+   'number':number
+  }))
+ )
+
 @app.post('/invoices')
 def invoice_issue():
  u=auth('directie','administratie'); d=payload()
@@ -701,8 +742,11 @@ def invoice_issue():
  from documents import archive
  try:
   with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   ident=check_invoice_draft(c,d,u['name'])
    result=issue(c,d['work'],d['week'],u['name'],d['expected_ids'],d.get('year',2027))
    archive(c,result['number'])
+   complete_invoice_draft(c,ident,result['number'],u['name'])
  except (ValueError,TypeError,KeyError,sqlite3.IntegrityError): abort(400)
  except RuntimeError: abort(409)
  return jsonify(result)
@@ -714,8 +758,10 @@ def manual_invoice_issue():
  try:
   with db() as c:
    c.execute('BEGIN IMMEDIATE')
+   ident=check_invoice_draft(c,d,u['name'])
    result=issue_manual(c,d,u['name'])
    archive(c,result['number'])
+   complete_invoice_draft(c,ident,result['number'],u['name'])
  except (ValueError,TypeError,KeyError,OverflowError,sqlite3.IntegrityError): abort(400)
  except RuntimeError: abort(409)
  return jsonify(result),201
@@ -752,18 +798,49 @@ def install_invoice_draft_archive(c):
   END
  ''')
 
+
+ if 'issued_number' not in columns:
+  c.execute(
+   'ALTER TABLE invoice_drafts ADD COLUMN issued_number '
+   'TEXT REFERENCES invoices(number)'
+  )
+
+ c.execute('''
+  CREATE UNIQUE INDEX IF NOT EXISTS invoice_draft_issued_number
+  ON invoice_drafts(issued_number)
+  WHERE issued_number IS NOT NULL
+ ''')
+
+ c.execute('''
+  CREATE TRIGGER IF NOT EXISTS issued_draft_no_update
+  BEFORE UPDATE ON invoice_drafts
+  WHEN OLD.issued_number IS NOT NULL
+  BEGIN
+   SELECT RAISE(ABORT,'Factuurconcept definitief uitgegeven');
+  END
+ ''')
+
+ c.execute('''
+  CREATE TRIGGER IF NOT EXISTS issued_draft_no_delete
+  BEFORE DELETE ON invoice_drafts
+  WHEN OLD.issued_number IS NOT NULL
+  BEGIN
+   SELECT RAISE(ABORT,'Factuurconcept definitief uitgegeven');
+  END
+ ''')
+
 @app.get('/invoices/drafts')
 def invoice_drafts_list():
  u=auth('directie','administratie')
  with db() as c:
   status=request.args.get('status','active')
   if status not in ('active','archived','all'): abort(400)
-  sql='SELECT id,payload,archived FROM invoice_drafts WHERE actor=?'
+  sql='SELECT id,payload,archived,issued_number FROM invoice_drafts WHERE actor=?'
   if status!='all':
    sql+=' AND archived='+('1' if status=='archived' else '0')
   sql+=' ORDER BY id DESC'
   return jsonify([
-   dict(id=r['id'],archived=r['archived'],**json.loads(r['payload']))
+   dict(id=r['id'],archived=r['archived'],issued_number=r['issued_number'],**json.loads(r['payload']))
    for r in c.execute(sql,(u['name'],))
   ])
 
@@ -825,6 +902,7 @@ def invoice_draft_lifecycle(ident,archived):
   ).fetchone()
 
   if not old: abort(404)
+  if old['issued_number']: abort(409)
   if old['archived']!=d['expected_archived']: abort(409)
   if old['archived']==archived: abort(409)
 
