@@ -38,14 +38,14 @@ ROLE_SCREEN_DEFAULTS={
  'uitvoerder':{'works','hours'}
 }
 SCREEN_ENDPOINTS={
- 'works':{'works','work_access_read'},
+ 'works':{'works','access_read'},
  'people':{'people'},
  'planning':{'planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch'},
  'hours':{'hours_read','hours_write','hours_batch','hours_roster','hours_submit','hours_release','approve','week_read'},
  'invoices':{'invoice_list','invoice_issue','manual_invoice_issue','invoice_document'},
  'ledger':{'finance_ledger','finance_payment'},
  'dashboard':{'finance_dashboard'},
- 'import':{'import_preview','import_apply'},
+ 'import':{'import_info','import_upload'},
  'manage':{'users_list','users_manage','user_rights_read','user_rights_write'}
 }
 def screen_permissions(c,role):
@@ -107,7 +107,8 @@ def login():
   c.execute('DELETE FROM login_attempts WHERE name=?',(name.lower(),))
   t=secrets.token_urlsafe(32); c.execute('INSERT INTO sessions VALUES(?,?,?)',(hashlib.sha256(t.encode()).hexdigest(),name,now+3600))
   restriction=c.execute('SELECT denied FROM user_restrictions WHERE name=?',(name,)).fetchone()
- return jsonify(token=t,role=u['role'],screens=screen_permissions(c,u['role']),display_name=(u['display_name'] if 'display_name' in u.keys() else None) or u['name'],account_name=u['name'],denied=json.loads(restriction['denied']) if restriction and u['role']!='directie' else [])
+  screens=screen_permissions(c,u['role'])
+ return jsonify(token=t,role=u['role'],screens=screens,display_name=(u['display_name'] if 'display_name' in u.keys() else None) or u['name'],account_name=u['name'],denied=json.loads(restriction['denied']) if restriction and u['role']!='directie' else [])
 @app.post('/logout')
 def logout():
  auth()
