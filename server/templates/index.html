@@ -236,7 +236,7 @@ if(['/planning','/assignments','/hours'].includes(path)){
 }
 
 if(path==='/invoices/new'){
- const a=el('actions'),out=el('data');const [projects,issued,drafts]=await Promise.all([api('/works'),api('/invoices'),api('/invoices/drafts')]);
+ const a=el('actions'),out=el('data');const [projects,issued,drafts]=await Promise.all([api('/works'),api('/invoices'),api('/invoices/drafts?status=all')]);
  if(ticket!==epoch)return;
  const layout=node('div',undefined,a);
  layout.className='invoice-workspace';
@@ -284,13 +284,101 @@ if(path==='/invoices/new'){
   const result=await api('/invoices/drafts',d);activeDraft=result.id;await show('/invoices/new','Facturatie');
  });
  const draftsSection=node('section',undefined,a);draftsSection.className='invoice-drafts';node('h3','Conceptfacturen',draftsSection);
- if(!drafts.length)node('p','Geen opgeslagen concepten.',draftsSection);
- for(const d of drafts){const line=node('p','Concept '+d.id+' — '+(projects.find(w=>w.id===d.work)?.name||'Werk '+d.work)+' — '+d.type+' ',draftsSection);
-  button(line,'Bewerken',()=>loadDraft(d));
-  button(line,'Kopiëren',()=>{loadDraft(d);activeDraft=null});
-  button(line,'Verwijderen',async()=>{if(!confirm('Concept verwijderen?'))return;await apiDelete('/invoices/drafts/'+d.id);await show('/invoices/new','Facturatie')});
+ const draftRights=moduleRights.invoices||{};
+ const draftBlocked=typeof denied!=='undefined'
+  ?Array.from(denied||[]):[];
+
+ const draftAllowed=(action,endpoint)=>
+  Boolean(draftRights[action])
+  &&!draftBlocked.includes(endpoint);
+
+ const draftFilter=node('select',undefined,draftsSection);
+ draftFilter.setAttribute('aria-label','Status factuurconcept');
+
+ for(const [value,title] of [
+  ['active','Actieve concepten'],
+  ['archived','Gearchiveerde concepten'],
+  ['all','Alle concepten']
+ ]){
+  node('option',title,draftFilter).value=value;
  }
 
+ const draftList=node('div',undefined,draftsSection);
+
+ const renderDrafts=()=>{
+  draftList.replaceChildren();
+
+  const visible=drafts.filter(d=>
+   draftFilter.value==='all'
+   ||Boolean(d.archived)===(draftFilter.value==='archived')
+  );
+
+  if(!visible.length)
+   node('p','Geen concepten in deze selectie.',draftList);
+
+  for(const d of visible){
+   const line=node('p',
+    'Concept '+d.id+' — '+
+    (projects.find(w=>w.id===d.work)?.name||'Werk '+d.work)+
+    ' — '+d.type+' ',draftList
+   );
+
+   if(d.archived){
+    node('strong',' Gearchiveerd ',line);
+
+    if(draftAllowed('draft_restore','invoice_draft_restore')){
+     button(line,'Activeren',async()=>{
+      if(!confirm('Factuurconcept activeren?'))return;
+      await api('/invoices/drafts/'+d.id+'/restore',{
+       expected_archived:1
+      });
+      await show('/invoices/new','Facturatie');
+     });
+    }
+    continue;
+   }
+
+   if(draftAllowed('edit','invoice_drafts_save')){
+    button(line,'Bewerken',()=>loadDraft(d));
+
+    line.ondblclick=e=>{
+     if(e.target.closest('button'))return;
+     loadDraft(d);
+    };
+
+    line.style.cursor='pointer';
+
+    button(line,'Kopieren',()=>{
+     loadDraft(d);
+     activeDraft=null;
+    });
+   }
+
+   if(draftAllowed('delete','invoice_drafts_delete')){
+    button(line,'Verwijderen',async()=>{
+     if(!confirm('Concept definitief verwijderen?'))return;
+     await apiDelete('/invoices/drafts/'+d.id);
+     await show('/invoices/new','Facturatie');
+    });
+   }
+
+   if(draftAllowed('draft_archive','invoice_draft_archive')){
+    button(line,'Archiveren',async()=>{
+     if(!confirm(
+      'Factuurconcept archiveren? Niet-opgeslagen wijzigingen gaan verloren.'
+     ))return;
+
+     await api('/invoices/drafts/'+d.id+'/archive',{
+      expected_archived:0
+     });
+     await show('/invoices/new','Facturatie');
+    });
+   }
+  }
+ };
+
+ draftFilter.onchange=renderDrafts;
+ renderDrafts();
 
  const invoiceConfirmation=()=>{
   const money=n=>new Intl.NumberFormat(
@@ -686,6 +774,8 @@ if(path==='/users/manage'){
  ['Contract verwijderen',['billing_contract_delete']],
  ['Contract archiveren',['billing_contract_archive']],
  ['Contract activeren',['billing_contract_restore']],
+ ['Factuurconcept archiveren',['invoice_draft_archive']],
+ ['Factuurconcept activeren',['invoice_draft_restore']],
 ['Debiteuren bekijken',['finance_ledger']],['Betalingen registreren',['finance_payment']],['Factuurinstellingen bekijken',['billing_settings_read']],['Factuurinstellingen wijzigen',['billing_settings_write']],['Werken wijzigen',['manage_work']]];let checks=[],workChecks=[],p;
  const permissions=()=>{panel.replaceChildren();const saved=restrictions.find(r=>r.name===user.value)||{denied:[],person:null};node('h3','Bevoegdheden per rol',panel);node('p','De rol bepaalt wat iemand mag. Een uitvoerder registreert en dient alleen eigen uren in; goedkeuren en vrijgeven zijn niet toegestaan.',panel);checks=[];for(const [title,keys] of groups){const l=node('label',title+' ',panel);l.style.display=rr.value==='uitvoerder'&&!['Weekinzet bekijken','Manuren bekijken','Manuren invoeren'].includes(title)?'none':'block';const i=node('input',undefined,l);i.type='checkbox';i.checked=!keys.some(k=>saved.denied.includes(k));checks.push([i,keys])}node('p','De rol bepaalt de maximale bevoegdheden.',panel);workChecks=[];p=node('select',undefined,panel);node('option','Kies de eigen medewerker (verplicht)',p).value='';if(rr.value==='uitvoerder'){for(const item of staff)node('option',item.name,p).value=item.id;p.value=saved.person??'';node('h3','Eigen werken',panel);for(const w of projects){const l=node('label',w.name+' ',panel);l.style.display='block';const i=node('input',undefined,l);i.type='checkbox';i.checked=access.some(r=>r.name===user.value&&r.work===w.id);workChecks.push([i,w.id])}}else p.hidden=true};
  const draw=()=>{const old=rows.find(r=>r.name===user.value);name.value=old?.name??'';name.disabled=!!old;displayName.value=old?.display_name??'';rr.value=old?.role??'uitvoerder';active.checked=old?!!old.active:true;pw.value='';pw.required=!old;permissions()};user.onchange=draw;rr.onchange=permissions;
