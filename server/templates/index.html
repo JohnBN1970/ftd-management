@@ -323,6 +323,11 @@ if(path==='/invoices/new'){
     ' — '+d.type+' ',draftList
    );
 
+   if(d.issued_number){
+    node('strong',' Uitgegeven · Factuur '+d.issued_number,line);
+    continue;
+   }
+
    if(d.archived){
     node('strong',' Gearchiveerd ',line);
 
@@ -422,6 +427,29 @@ if(path==='/invoices/new'){
  };
 f.onsubmit=run(async e=>{e.preventDefault();if(!confirm(invoiceConfirmation()))return;save.disabled=true;try{
  let result;
+
+ const expectedDraft=draftData();
+
+ if(activeDraft===null)
+  throw Error('Sla eerst het factuurconcept op en open het opnieuw.');
+
+ const saved=drafts.find(d=>d.id===activeDraft);
+
+ if(!saved||saved.archived||saved.issued_number)
+  throw Error('Dit concept is niet beschikbaar voor uitgifte.');
+
+ const savedPayload=Object.fromEntries(
+  Object.keys(expectedDraft).map(key=>[key,saved[key]])
+ );
+
+ if(JSON.stringify(savedPayload)!==JSON.stringify(expectedDraft))
+  throw Error('Het concept is gewijzigd. Sla het eerst opnieuw op.');
+
+ const draftLink={
+  draft_id:activeDraft,
+  expected_draft:expectedDraft
+ };
+
  if(type.value==='uren'){
   const w=+week.value;if(!Number.isInteger(w)||w<1||w>53)throw Error('Ongeldige week');
   const y=+year.value;if(!Number.isInteger(y)||y<2020||y>2100)throw Error('Ongeldig jaar');
@@ -430,12 +458,32 @@ f.onsubmit=run(async e=>{e.preventDefault();if(!confirm(invoiceConfirmation()))r
   const billed=new Set(issued.flatMap(r=>(r.lines||[]).filter(l=>l.day&&l.id!=null).map(l=>l.id)));
   const eligible=(await api('/hours')).filter(r=>r.work===+project.value&&r.status==='approved'&&r.hours>0&&r.day>=start&&r.day<=end&&!billed.has(r.id));
   if(!eligible.length)throw Error('Geen factureerbare uren voor deze week');
-  result=await api('/invoices',{work:+project.value,year:y,week:w,expected_ids:eligible.map(r=>r.id)});
+  result=await api('/invoices',{
+   ...draftLink,
+   work:+project.value,
+   year:y,
+   week:w,
+   expected_ids:eligible.map(r=>r.id)
+  });
  }else{
   const entries=[...lines.children].map(row=>({description:row.children[0].value,amount:row.children[1].value}));
-  result=await api('/invoices/manual',{type:type.value,customer:customer.value,work:+project.value,vat:vat.value,g_percent:+g.value,term:+term.value,lines:entries});
+  result=await api('/invoices/manual',{
+   ...draftLink,
+   type:type.value,
+   customer:customer.value,
+   work:+project.value,
+   vat:vat.value,
+   g_percent:+g.value,
+   term:+term.value,
+   lines:entries
+  });
  }
- let cleanupFailed=false;if(activeDraft!==null){try{await apiDelete('/invoices/drafts/'+activeDraft)}catch(_){cleanupFailed=true}}await show('/invoices/new','Facturatie');node('p','Factuur '+result.number+' aangemaakt.'+(cleanupFailed?' Let op: het concept kon niet worden verwijderd. Maak de factuur niet opnieuw aan.':''),el('actions'));
+ await show('/invoices/new','Facturatie');
+ node('p',
+  'Factuur '+result.number+
+  ' definitief aangemaakt. Het concept is bewaard in de historie.',
+  el('actions')
+ );
  }finally{save.disabled=false}});
  node('h3','Bestaande facturen',out);
  if(!issued.length)node('p','Nog geen facturen.',out);
