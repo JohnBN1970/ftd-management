@@ -61,6 +61,16 @@ FUNCTIONS={
  'import':{'view':('Gegevens importeren',('import_info','import_upload'))},
  'manage':{'view':('Gebruikers beheren',('users_list','users_manage','user_rights_read','user_rights_write'))}
 }
+# Apply the same matrix restrictions to related API routes.
+for screen,operation,extra in (
+ ('invoices','view',('invoice_drafts_list','billing_contracts_read','billing_settings_read')),
+ ('invoices','edit',('invoice_drafts_save','invoice_drafts_delete','billing_contracts_write','billing_change_create','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','billing_settings_write')),
+ ('hours','view',('week_lock_read','work_hours_report_pdf')),
+ ('hours','approve',('week_lock_close',)),
+ ('hours','release',('week_lock_release',)),
+):
+ label,endpoints=FUNCTIONS[screen][operation]
+ FUNCTIONS[screen][operation]=(label,endpoints+extra)
 FUNCTION_ENDPOINTS={endpoint:(screen,operation) for screen,operations in FUNCTIONS.items() for operation,(_,endpoints) in operations.items() for endpoint in endpoints}
 DELEGABLE_FUNCTIONS={('administratie','planning','edit')}
 def function_permissions(c,role):
@@ -133,7 +143,7 @@ def auth(*roles):
   if function_rule:
    screen,operation=function_rule
    with db() as c: enabled=function_permissions(c,u['role'])[screen][operation]
-   if not enabled: abort(403)
+   if not permitted[screen] or not enabled: abort(403)
  if u['role']!='directie':
   with db() as c: restriction=c.execute('SELECT denied FROM user_restrictions WHERE name=?',(u['name'],)).fetchone()
   if restriction and request.endpoint in json.loads(restriction['denied']): abort(403)
