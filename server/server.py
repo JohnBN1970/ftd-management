@@ -105,6 +105,13 @@ for module,screen,prefix in (
    module+' '+label,(module+'_lifecycle_'+action,)
   )
 
+FUNCTIONS['invoices']['change_edit']=(
+ 'Meerwerkconcept wijzigen',('billing_change_edit',)
+)
+FUNCTIONS['invoices']['change_delete']=(
+ 'Meerwerkconcept verwijderen',('billing_change_delete',)
+)
+
 FUNCTION_ENDPOINTS={endpoint:(screen,operation) for screen,operations in FUNCTIONS.items() for operation,(_,endpoints) in operations.items() for endpoint in endpoints}
 # Field permissions use the existing expandable role matrix.
 FUNCTIONS['people']['inkoop_view']=('Inkooptarief bekijken',())
@@ -150,6 +157,11 @@ DELEGABLE_FUNCTIONS.update(
  for screen,operation in OPERATIONAL_ARCHIVE_RIGHTS
 )
 
+DELEGABLE_FUNCTIONS.update({
+ ('administratie','invoices','change_edit'),
+ ('administratie','invoices','change_delete'),
+})
+
 def function_permissions(c,role):
  result={}
  for screen,operations in FUNCTIONS.items():
@@ -162,6 +174,8 @@ def function_permissions(c,role):
  ):
   for action in ('archive','restore','archive_view'):
    result[screen][prefix+action]=(role=='directie')
+ for operation in ('change_edit','change_delete'):
+  result['invoices'][operation]=(role=='directie')
  # Lifecycle permissions default to deny.
  for screen,operation in (
   ('planning','delete'),
@@ -870,6 +884,78 @@ def billing_change_create(contract_id):
  except (ValueError,TypeError,KeyError,OverflowError,sqlite3.IntegrityError): abort(400)
  return jsonify(ok=True),201
 
+def change_draft_mutation(change_id,action):
+ from billing_contracts import money_cents
+ from decimal import InvalidOperation
+ u=auth('directie')
+ d=payload()
+
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+
+   old=c.execute(
+    'SELECT * FROM billing_change_orders WHERE id=?',
+    (change_id,)
+   ).fetchone()
+
+   if not old: abort(404)
+   if old['status']!='draft': abort(409)
+
+   if c.execute(
+    "SELECT 1 FROM billing_issued_items WHERE kind='meerwerk' AND source_id=?",
+    (change_id,)
+   ).fetchone(): abort(409)
+
+   expected=d['expected']
+   if not isinstance(expected,dict): abort(400)
+
+   if (
+    old['description']!=expected.get('description')
+    or old['amount_cents']!=expected.get('amount_cents')
+   ): abort(409)
+
+   if action=='edit':
+    description=d['description']
+    if not isinstance(description,str) or not description.strip() or len(description)>1000: abort(400)
+    amount=money_cents(d['amount'])
+    if amount<=0: abort(400)
+
+    c.execute(
+     "UPDATE billing_change_orders SET description=?,amount_cents=? WHERE id=? AND status='draft'",
+     (description.strip(),amount,change_id)
+    )
+   else:
+    c.execute(
+     "DELETE FROM billing_change_orders WHERE id=? AND status='draft'",
+     (change_id,)
+    )
+
+   c.execute(
+    'INSERT INTO audit(actor,action) VALUES(?,?)',
+    (u['name'],json.dumps({
+     'action':'meerwerkconcept '+action,
+     'id':change_id,
+     'before':dict(old),
+     'after':dict(c.execute(
+      'SELECT * FROM billing_change_orders WHERE id=?',
+      (change_id,)
+     ).fetchone()) if action=='edit' else None
+    },sort_keys=True))
+   )
+
+ except (ValueError,TypeError,KeyError,OverflowError,InvalidOperation): abort(400)
+ except sqlite3.IntegrityError: abort(409)
+ return jsonify(ok=True)
+
+@app.post('/billing/changes/<int:change_id>/edit')
+def billing_change_edit(change_id):
+ return change_draft_mutation(change_id,'edit')
+
+@app.post('/billing/changes/<int:change_id>/delete')
+def billing_change_delete(change_id):
+ return change_draft_mutation(change_id,'delete')
+
 @app.post('/billing/changes/<int:change_id>/approve')
 def billing_change_approve(change_id):
  u=auth('directie')
@@ -1057,6 +1143,10 @@ RESTRICTABLE.update(
  for module in ('planning','assignments','hours')
  for action in ('archive','restore','archive_view')
 )
+
+RESTRICTABLE.update({
+ 'billing_change_edit','billing_change_delete'
+})
 
 @app.get('/users/rights')
 def user_rights_read():
