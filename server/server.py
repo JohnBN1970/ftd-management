@@ -79,9 +79,10 @@ def role_functions_read():
 def role_functions_write():
  u=auth('directie');d=payload();role=d.get('role');screen=d.get('screen');operation=d.get('function');allowed=d.get('allowed')
  if role not in ('administratie','planner','uitvoerder') or screen not in FUNCTIONS or operation not in FUNCTIONS[screen] or type(allowed) is not bool: abort(400)
- if allowed and screen not in ROLE_SCREEN_DEFAULTS[role]: abort(403)
+ # Matrix configuration is editable; existing endpoint role guards remain authoritative.
  with db() as c:
   c.execute('BEGIN IMMEDIATE')
+  if allowed and not screen_permissions(c,role)[screen]: abort(409)
   c.execute('INSERT INTO role_function_rights(role,function,allowed) VALUES(?,?,?) ON CONFLICT(role,function) DO UPDATE SET allowed=excluded.allowed',(role,screen+'.'+operation,int(allowed)))
   c.execute('DELETE FROM sessions WHERE name IN (SELECT name FROM users WHERE role=?)',(role,))
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'role function {role}/{screen}.{operation}={int(allowed)}'))
@@ -101,7 +102,7 @@ def role_screens_write():
  u=auth('directie');d=payload(); role=d.get('role');screen=d.get('screen');allowed=d.get('allowed')
  if role not in ('administratie','planner','uitvoerder') or screen not in SCREENS or type(allowed) is not bool: abort(400)
  # A matrix may only narrow the existing role boundary, not expand server authority.
- if allowed and screen not in ROLE_SCREEN_DEFAULTS[role]: abort(403)
+ # Matrix configuration is editable; existing endpoint role guards remain authoritative.
  with db() as c:
   c.execute('BEGIN IMMEDIATE')
   c.execute('INSERT INTO role_screen_rights(role,screen,allowed) VALUES(?,?,?) ON CONFLICT(role,screen) DO UPDATE SET allowed=excluded.allowed',(role,screen,int(allowed)))
