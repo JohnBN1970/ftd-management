@@ -26,6 +26,9 @@ class ChainTest(ApiTest):
         self.assertEqual(len(rows),1)
         ident=rows[0]['id']
         post('/approve/'+str(ident),{},worker,403)
+        post('/approve/'+str(ident),{},director,409)
+        post('/hours/submit',dict(day='2027-01-04'),worker)
+        post('/hours',dict(h,expected=8),worker,409)
         post('/approve/'+str(ident),{},director)
         post('/hours',dict(h,expected=8),worker,409)
         rows=self.client.get('/week/1',headers=director).json
