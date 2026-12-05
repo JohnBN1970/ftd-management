@@ -1,6 +1,8 @@
 import os,sqlite3,secrets,hashlib,time,json
 from flask import Flask,request,jsonify,abort,Response,render_template
 from werkzeug.security import generate_password_hash,check_password_hash
+import financial_rights
+import record_controls as records
 from security_headers import install
 app=Flask(__name__)
 install(app)
@@ -19,6 +21,9 @@ def init():
   init_assignments(c); init_billing(c); init_contract_billing(c); init_invoice_links(c); init_finance(c)
   from rate_levels import init_rates
   init_rates(c)
+  records.install(c)
+  from lifecycle_archive import install as install_archive
+  install_archive(c)
   if 'display_name' not in {r['name'] for r in c.execute('PRAGMA table_info(users)')}:
    c.execute('ALTER TABLE users ADD COLUMN display_name TEXT')
   c.execute("UPDATE users SET display_name='Edwin' WHERE name='directie' AND (display_name IS NULL OR TRIM(display_name)='')")
@@ -28,10 +33,16 @@ def init():
   c.execute("""CREATE TABLE IF NOT EXISTS invoice_drafts(
    id INTEGER PRIMARY KEY, actor TEXT NOT NULL REFERENCES users(name),
    payload TEXT NOT NULL, updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+  install_invoice_draft_archive(c)
   c.execute("CREATE TABLE IF NOT EXISTS user_restrictions(name TEXT PRIMARY KEY REFERENCES users(name), denied TEXT NOT NULL DEFAULT '[]', person INTEGER REFERENCES people(id))")
   c.execute("CREATE TABLE IF NOT EXISTS role_screen_rights(role TEXT NOT NULL,screen TEXT NOT NULL,allowed INTEGER NOT NULL CHECK(allowed IN (0,1)),PRIMARY KEY(role,screen))")
   c.execute("CREATE TABLE IF NOT EXISTS role_function_rights(role TEXT NOT NULL,function TEXT NOT NULL,allowed INTEGER NOT NULL CHECK(allowed IN (0,1)),PRIMARY KEY(role,function))")
   c.execute("CREATE TABLE IF NOT EXISTS role_explicit_grants(role TEXT NOT NULL,function TEXT NOT NULL,PRIMARY KEY(role,function))")
+  # Preserve earlier explicit denials on the split actions after upgrading.
+  c.execute("""INSERT OR IGNORE INTO role_function_rights(role,function,allowed)
+      SELECT role,CASE function WHEN 'works.edit' THEN 'works.add'
+             WHEN 'invoices.edit' THEN 'invoices.delete' END,0
+      FROM role_function_rights WHERE allowed=0 AND function IN ('works.edit','invoices.edit')""")
 SCREENS=('works','people','planning','hours','invoices','ledger','dashboard','import','manage')
 ROLE_SCREEN_DEFAULTS={
  'directie':set(SCREENS),
@@ -71,6 +82,61 @@ for screen,operation,extra in (
 ):
  label,endpoints=FUNCTIONS[screen][operation]
  FUNCTIONS[screen][operation]=(label,endpoints+extra)
+for module in records.TABLES:
+ for action,label in records.LABELS.items():
+  FUNCTIONS[module][action]=(label,())
+FUNCTIONS['invoices']['delete']=('Factuurconcept verwijderen',('invoice_drafts_delete',))
+FUNCTIONS['planning']['delete']=(
+ 'Jaarplanning verwijderen',('delete_planning_record',))
+FUNCTIONS['planning']['assignment_delete']=(
+ 'Inzetplanning verwijderen',('delete_assignment_record',))
+FUNCTIONS['hours']['delete']=(
+ 'Open uren verwijderen',('delete_hour_record',))
+for module,screen,prefix in (
+ ('planning','planning',''),
+ ('assignments','planning','assignment_'),
+ ('hours','hours',''),
+):
+ for action,label in (
+  ('archive','Archiveren'),
+  ('restore','Activeren'),
+  ('archive_view','Archief bekijken'),
+ ):
+  FUNCTIONS[screen][prefix+action]=(
+   module+' '+label,(module+'_lifecycle_'+action,)
+  )
+
+FUNCTIONS['invoices']['change_edit']=(
+ 'Meerwerkconcept wijzigen',('billing_change_edit',)
+)
+FUNCTIONS['invoices']['change_delete']=(
+ 'Meerwerkconcept verwijderen',('billing_change_delete',)
+)
+
+FUNCTIONS['invoices']['change_archive']=(
+ 'Meerwerk archiveren',('billing_change_archive',)
+)
+FUNCTIONS['invoices']['change_restore']=(
+ 'Meerwerk activeren',('billing_change_restore',)
+)
+
+for action,label in (
+ ('edit','Contract wijzigen'),
+ ('delete','Contract verwijderen'),
+ ('archive','Contract archiveren'),
+ ('restore','Contract activeren'),
+):
+ FUNCTIONS['invoices']['contract_'+action]=(
+  label,('billing_contract_'+action,)
+ )
+
+FUNCTIONS['invoices']['draft_archive']=(
+ 'Factuurconcept archiveren',('invoice_draft_archive',)
+)
+FUNCTIONS['invoices']['draft_restore']=(
+ 'Factuurconcept activeren',('invoice_draft_restore',)
+)
+
 FUNCTION_ENDPOINTS={endpoint:(screen,operation) for screen,operations in FUNCTIONS.items() for operation,(_,endpoints) in operations.items() for endpoint in endpoints}
 # Field permissions use the existing expandable role matrix.
 FUNCTIONS['people']['inkoop_view']=('Inkooptarief bekijken',())
@@ -79,18 +145,85 @@ FIELD_DEFAULTS={'inkoop_view':{'directie'},'verkoop_view':{'directie','administr
 FUNCTIONS['people']['inkoop_edit']=('Inkooptarief wijzigen',())
 FUNCTIONS['people']['verkoop_edit']=('Verkooptarief wijzigen',())
 FIELD_DEFAULTS.update({'inkoop_edit':{'directie'},'verkoop_edit':{'directie'}})
+for key,label in financial_rights.LABELS.items():
+ FUNCTIONS['people'][key]=(label,())
+ FIELD_DEFAULTS[key]={'directie','administratie'} if key in ('revenue_view','totals_view') else {'directie'}
+OPERATIONAL_ARCHIVE_RIGHTS={
+ (screen,prefix+action)
+ for screen,prefix in (
+  ('planning',''),
+  ('planning','assignment_'),
+  ('hours',''),
+ )
+ for action in ('archive','restore','archive_view')
+}
+
 DELEGABLE_FUNCTIONS={
+ ('planner','planning','delete'),
+ ('planner','planning','assignment_delete'),
+ ('administratie','planning','delete'),
+ ('administratie','planning','assignment_delete'),
+ ('administratie','hours','delete'),
+ ('planner','hours','delete'),
+ ('uitvoerder','hours','delete'),
+
  ('administratie','planning','edit'),
+ ('administratie','people','rates'), ('planner','people','rates'),
  ('planner','works','edit'),
+ ('planner','works','add'), ('planner','people','add'), ('administratie','people','add'),
  ('administratie','people','edit'),
  ('planner','people','edit'),
  ('planner','hours','edit'),
  ('planner','hours','submit'),
 }
+DELEGABLE_FUNCTIONS.update(
+ (role,screen,operation)
+ for role in ('planner','administratie')
+ for screen,operation in OPERATIONAL_ARCHIVE_RIGHTS
+)
+
+DELEGABLE_FUNCTIONS.update({
+ ('administratie','invoices','change_edit'),
+ ('administratie','invoices','change_delete'),
+ ('administratie','invoices','change_archive'),
+ ('administratie','invoices','change_restore'),
+})
+
+DELEGABLE_FUNCTIONS.update(
+ ('administratie','invoices','contract_'+action)
+ for action in ('edit','delete','archive','restore')
+)
+
+DELEGABLE_FUNCTIONS.update({
+ ('administratie','invoices','draft_archive'),
+ ('administratie','invoices','draft_restore'),
+})
+
 def function_permissions(c,role):
  result={}
  for screen,operations in FUNCTIONS.items():
   result[screen]={operation:(role in FIELD_DEFAULTS[operation] if screen=='people' and operation in FIELD_DEFAULTS else True) for operation in operations}
+ for module in records.TABLES:
+  for action in records.LABELS:
+   result[module][action]=role=='directie' or (module=='works' and action=='add' and role=='administratie')
+ for screen,prefix in (
+  ('planning',''),('planning','assignment_'),('hours','')
+ ):
+  for action in ('archive','restore','archive_view'):
+   result[screen][prefix+action]=(role=='directie')
+ for operation in ('change_edit','change_delete','change_archive','change_restore'):
+  result['invoices'][operation]=(role=='directie')
+ for action in ('edit','delete','archive','restore'):
+  result['invoices']['contract_'+action]=(role=='directie')
+ for action in ('draft_archive','draft_restore'):
+  result['invoices'][action]=(role=='directie')
+ # Lifecycle permissions default to deny.
+ for screen,operation in (
+  ('planning','delete'),
+  ('planning','assignment_delete'),
+  ('hours','delete'),
+ ):
+  result[screen][operation]=(role=='directie')
  if role!='directie':
   for row in c.execute('SELECT function,allowed FROM role_function_rights WHERE role=?',(role,)):
    screen,sep,operation=row['function'].partition('.')
@@ -98,6 +231,10 @@ def function_permissions(c,role):
  for grant_role,screen,operation in DELEGABLE_FUNCTIONS:
   if role==grant_role:
    result[screen][operation]=bool(c.execute('SELECT 1 FROM role_explicit_grants WHERE role=? AND function=?',(role,screen+'.'+operation)).fetchone())
+ if role!='directie':
+  for screen,operation in OPERATIONAL_ARCHIVE_RIGHTS:
+   if (role,screen,operation) not in DELEGABLE_FUNCTIONS:
+    result[screen][operation]=False
  return result
 @app.get('/roles/functions')
 def role_functions_read():
@@ -108,6 +245,10 @@ def role_functions_read():
 def role_functions_write():
  u=auth('directie');d=payload();role=d.get('role');screen=d.get('screen');operation=d.get('function');allowed=d.get('allowed')
  if role not in ('administratie','planner','uitvoerder') or screen not in FUNCTIONS or operation not in FUNCTIONS[screen] or type(allowed) is not bool: abort(400)
+ if allowed and (screen,operation) in OPERATIONAL_ARCHIVE_RIGHTS:
+  if (role,screen,operation) not in DELEGABLE_FUNCTIONS: abort(403)
+
+
  # Matrix configuration is editable; existing endpoint role guards remain authoritative.
  with db() as c:
   c.execute('BEGIN IMMEDIATE')
@@ -146,14 +287,19 @@ def tokenhash():
 def auth(*roles):
  with db() as c: u=c.execute('SELECT u.name,u.role FROM sessions s JOIN users u ON u.name=s.name WHERE s.token=? AND s.expires>? AND u.active=1',(tokenhash(),time.time())).fetchone()
  if not u: abort(401)
+ rule=FUNCTION_ENDPOINTS.get(request.endpoint)
+ if request.endpoint in ('manage_work','manage_person') and request.method=='POST' and payload().get('id') is None:
+  rule=(rule[0],'add')
  if roles and u['role'] not in roles:
-  rule=FUNCTION_ENDPOINTS.get(request.endpoint)
   if not rule or (u['role'],*rule) not in DELEGABLE_FUNCTIONS: abort(403)
  if u['role']!='directie':
   with db() as c:
    permitted=screen_permissions(c,u['role'])
   if any(request.endpoint in endpoints and not permitted[screen] for screen,endpoints in SCREEN_ENDPOINTS.items()): abort(403)
-  function_rule=FUNCTION_ENDPOINTS.get(request.endpoint)
+  if request.endpoint in financial_rights.DOCUMENT_ROUTES:
+   with db() as c: fields=function_permissions(c,u['role'])['people']
+   if not all(fields[key] for key in ('revenue_view','totals_view','verkoop_view')): abort(403)
+  function_rule=rule
   if function_rule:
    screen,operation=function_rule
    with db() as c: enabled=function_permissions(c,u['role'])[screen][operation]
@@ -188,6 +334,10 @@ def login():
   screens=screen_permissions(c,u['role'])
   rights=function_permissions(c,u['role'])
   if u['role']=='uitvoerder': rights['people']['edit']=False
+  for module,name in records.TABLES.items():
+   restricted=restriction and u['role']!='directie' and 'manage_'+name in json.loads(restriction['denied'])
+   if u['role']=='uitvoerder' or restricted:
+    for action in ('edit',*records.LABELS): rights[module][action]=False
   if restriction and u['role']!='directie' and 'manage_person' in json.loads(restriction['denied']): rights['people']['edit']=False
  return jsonify(functions=rights,token=t,role=u['role'],screens=screens,display_name=(u['display_name'] if 'display_name' in u.keys() else None) or u['name'],account_name=u['name'],denied=json.loads(restriction['denied']) if restriction and u['role']!='directie' else [])
 @app.post('/logout')
@@ -195,23 +345,58 @@ def logout():
  auth()
  with db() as c: c.execute('DELETE FROM sessions WHERE token=?',(tokenhash(),))
  return jsonify(ok=True)
+def list_records(c,u,module,columns):
+ status=request.args.get('status','active')
+ if status not in ('active','archived','all'): abort(400)
+ where=['s.deleted=0']; args=[module]
+ if status!='all':
+  where.append('s.archived=?'); args.append(int(status=='archived'))
+ if u['role']=='uitvoerder':
+  if module=='works':
+   where.append('r.id IN (SELECT work FROM work_access WHERE name=?)')
+  else:
+   where.append('r.id IN (SELECT a.person FROM assignments a JOIN work_access w ON w.work=a.work WHERE w.name=?)')
+   person=own_person(c,u)
+   if person is not None: where.append('r.id=?')
+  args.append(u['name'])
+  if module=='people' and person is not None: args.append(person)
+ fields=','.join('r.'+key for key in columns)
+ if 'status' in request.args: fields+=',s.archived,s.generation'
+ query=f'SELECT {fields} FROM {module} r JOIN record_state s ON s.module=? AND s.record_id=r.id WHERE '
+ return jsonify([dict(row) for row in c.execute(query+' AND '.join(where)+' ORDER BY r.name',args)])
+
+@app.route('/records/<module>/<int:ident>/<action>',methods=['GET','POST'])
+def record_action(module,ident,action):
+ u=auth()
+ if module not in records.TABLES or action not in ('archive','activate','history','delete'): abort(404)
+ if (action=='history')!=(request.method=='GET'): abort(405)
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  rights=function_permissions(c,u['role'])[module]
+  restrictions=c.execute('SELECT denied FROM user_restrictions WHERE name=?',(u['name'],)).fetchone()
+  denied=json.loads(restrictions[0]) if restrictions and u['role']!='directie' else []
+  if (not screen_permissions(c,u['role'])[module] or not rights['view'] or not rights[action]
+      or u['role']=='uitvoerder' or module in denied or 'manage_'+records.TABLES[module] in denied): abort(403)
+  current=records.state(c,module,ident)
+  if current is None: abort(404)
+  if action=='history':
+   return jsonify([dict(r) for r in c.execute('SELECT actor,action,stamp FROM record_events WHERE generation=? ORDER BY id DESC',(current['generation'],))])
+  status=records.lifecycle(c,module,ident,action,u['name'],payload().get('generation'))
+  if status!=200: abort(status)
+ return jsonify(ok=True)
+
 @app.get('/people')
 def people():
  u=auth()
  with db() as c:
-  if u['role']=='uitvoerder':
-   person=own_person(c,u)
-   q='SELECT DISTINCT p.id,p.name FROM people p JOIN assignments a ON a.person=p.id JOIN work_access w ON w.work=a.work WHERE w.name=?'; args=(u['name'],)
-   if person is not None: q+=' AND p.id=?'; args+=(person,)
-   return jsonify([dict(r) for r in c.execute(q,args)])
   rights=function_permissions(c,u['role'])['people']
-  cols='id,name'+''.join(','+field for field in ('inkoop','verkoop') if rights[field+'_view'])
-  return jsonify([dict(r) for r in c.execute('SELECT '+cols+' FROM people ORDER BY name')])
+  cols=['id','name']+[k for k in ('inkoop','verkoop') if u['role']!='uitvoerder' and rights[k+'_view']]
+  return list_records(c,u,'people',cols)
 @app.get('/finance/rates')
 def finance_rates():
- auth('directie')
+ u=auth('directie')
  from rate_levels import director_rates
- with db() as c: return jsonify(director_rates(c))
+ with db() as c: return jsonify(financial_rights.safe_rates(director_rates(c),function_permissions(c,u['role'])['people']))
 
 @app.post('/finance/rates')
 def finance_rates_write():
@@ -227,9 +412,106 @@ def finance_rates_write():
 @app.get('/works')
 def works():
  u=auth()
+ with db() as c: return list_records(c,u,'works',['id','name'])
+@app.post('/planning/records/delete')
+def delete_planning_record():
+ u=auth('directie')
+ d=payload()
+ work,week,expected=d.get('work'),d.get('week'),d.get('expected')
+ if type(work) is not int or type(week) is not int or not 1<=week<=52: abort(400)
  with db() as c:
-  if u['role']=='uitvoerder': return jsonify([dict(r) for r in c.execute('SELECT w.* FROM works w JOIN work_access a ON a.work=w.id WHERE a.name=? ORDER BY w.name',(u['name'],))])
-  return jsonify([dict(r) for r in c.execute('SELECT * FROM works ORDER BY name')])
+  c.execute('BEGIN IMMEDIATE')
+  old=c.execute('SELECT count FROM planning WHERE work=? AND week=?',(work,week)).fetchone()
+  if not old: abort(404)
+  if old['count']!=expected: abort(409)
+  if c.execute("SELECT 1 FROM week_locks WHERE year=2027 AND week=? AND status='closed'",(week,)).fetchone(): abort(409)
+  c.execute('DELETE FROM planning WHERE work=? AND week=?',(work,week))
+  c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',
+   (u['name'],f'planning verwijderd {work}/{week}: {expected}'))
+ return jsonify(ok=True)
+
+@app.post('/assignments/records/delete')
+def delete_assignment_record():
+ from week_lock import assert_open
+ from datetime import date
+ u=auth('directie')
+ d=payload()
+ person,work,day,expected=d.get('person'),d.get('work'),d.get('day'),d.get('expected')
+ if type(person) is not int or type(work) is not int or type(expected) is not int: abort(400)
+ try:
+  if date.fromisoformat(day).isocalendar().year!=2027: abort(400)
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   assert_open(c,day)
+   old=c.execute('SELECT revision,planned FROM assignments WHERE person=? AND work=? AND day=?',(person,work,day)).fetchone()
+   if not old: abort(404)
+   if old['revision']!=expected: abort(409)
+   if c.execute('SELECT 1 FROM hours WHERE person=? AND work=? AND day=?',(person,work,day)).fetchone(): abort(409)
+   c.execute('DELETE FROM assignments WHERE person=? AND work=? AND day=?',(person,work,day))
+   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',
+    (u['name'],f'inzet verwijderd {person}/{work}/{day}: {old["planned"]}'))
+ except (ValueError,TypeError): abort(400)
+ except RuntimeError: abort(409)
+ return jsonify(ok=True)
+
+@app.post('/hours/records/<int:ident>/delete')
+def delete_hour_record(ident):
+ from week_lock import assert_open
+ u=auth('directie')
+ d=payload()
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   old=c.execute('SELECT * FROM hours WHERE id=?',(ident,)).fetchone()
+   if not old: abort(404)
+   assert_open(c,old['day'])
+   if u['role']=='uitvoerder':
+    from access import allowed
+    person=own_person(c,u)
+    if person is None or old['person']!=person: abort(403)
+    if not allowed(c,u['name'],old['work'],person): abort(403)
+   if old['status']!='open' or old['owner']!=u['name']: abort(409)
+   if old['hours']!=d.get('expected'): abort(409)
+   if c.execute('SELECT 1 FROM invoice_hours WHERE hour_id=?',(ident,)).fetchone(): abort(409)
+   c.execute('DELETE FROM hours WHERE id=?',(ident,))
+   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',
+    (u['name'],f'uren verwijderd {ident}: {old["person"]}/{old["work"]}/{old["day"]}: {old["hours"]}'))
+ except RuntimeError: abort(409)
+ return jsonify(ok=True)
+
+def operational_lifecycle(module,action):
+ import lifecycle_archive as archive
+ u=auth('directie')
+ try:
+  with db() as c:
+   if action=='archive_view':
+    return jsonify(archive.read(
+     c,module,request.args.get('status','archived')
+    ))
+   d=payload()
+   c.execute('BEGIN IMMEDIATE')
+   if action=='archive':
+    ident=archive.archive_record(
+     c,module,d['key'],d['expected'],u['name']
+    )
+    return jsonify(ok=True,id=ident)
+   if type(d['id']) is not int: abort(400)
+   archive.restore_record(c,module,d['id'],u['name'])
+   return jsonify(ok=True)
+ except LookupError: abort(404)
+ except (ValueError,TypeError,KeyError): abort(400)
+ except (RuntimeError,sqlite3.IntegrityError): abort(409)
+
+for lifecycle_module in ('planning','assignments','hours'):
+ for lifecycle_action in ('archive','restore','archive_view'):
+  app.add_url_rule(
+   '/'+lifecycle_module+'/records/'+lifecycle_action,
+   endpoint=lifecycle_module+'_lifecycle_'+lifecycle_action,
+   view_func=lambda m=lifecycle_module,a=lifecycle_action:
+    operational_lifecycle(m,a),
+   methods=['GET' if lifecycle_action=='archive_view' else 'POST']
+  )
+
 @app.get('/planning')
 def planning():
  auth('directie','planner','administratie')
@@ -240,7 +522,13 @@ def mutate(fn,roles,batch=False,limit=5000):
  try:
   with db() as c:
    c.execute('BEGIN IMMEDIATE')
-   for d in rows: fn(c,d,u)
+   for d in rows:
+    if not isinstance(d,dict): abort(400)
+    for module,key in records.TABLES.items():
+     if key in d:
+      state=records.state(c,module,d[key])
+      if state and state['archived']: abort(409)
+    fn(c,d,u)
  except (ValueError,KeyError,TypeError,sqlite3.IntegrityError): abort(400)
  except RuntimeError: abort(409)
  return jsonify(ok=True,count=len(rows))
@@ -406,6 +694,61 @@ def hours_roster():
 def assignments_batch():
  from assignments import assign
  return mutate(lambda c,d,u:assign(c,d['person'],d['work'],d['day'],d['planned'],d['expected'],u['name']),('directie','planner'),True)
+def check_invoice_draft(c,d,actor):
+ ident=d.get('draft_id')
+ if ident is None:
+  return None
+ if type(ident) is not int:
+  abort(400)
+ row=c.execute(
+  'SELECT * FROM invoice_drafts WHERE id=? AND actor=?',
+  (ident,actor)
+ ).fetchone()
+ if not row:
+  abort(404)
+ if row['archived'] or row['issued_number']:
+  abort(409)
+ saved=json.loads(row['payload'])
+ if saved!=d.get('expected_draft'):
+  abort(409)
+ if saved['work']!=d.get('work'):
+  abort(409)
+
+ if request.path.endswith('/manual'):
+  if saved['type']=='uren':
+   abort(409)
+  for key in ('type','customer','work','vat','g_percent','term','lines'):
+   if saved[key]!=d.get(key):
+    abort(409)
+ else:
+  if saved['type']!='uren':
+   abort(409)
+  for key in ('year','week','work'):
+   if saved[key]!=d.get(key):
+    abort(409)
+
+ return ident
+
+def complete_invoice_draft(c,ident,number,actor):
+ if ident is None:
+  return
+ changed=c.execute(
+  "UPDATE invoice_drafts SET issued_number=?,archived=1 "
+  "WHERE id=? AND actor=? AND archived=0 "
+  "AND issued_number IS NULL",
+  (number,ident,actor)
+ ).rowcount
+ if changed!=1:
+  abort(409)
+ c.execute(
+  'INSERT INTO audit(actor,action) VALUES(?,?)',
+  (actor,json.dumps({
+   'action':'factuurconcept uitgegeven',
+   'draft_id':ident,
+   'number':number
+  }))
+ )
+
 @app.post('/invoices')
 def invoice_issue():
  u=auth('directie','administratie'); d=payload()
@@ -413,8 +756,11 @@ def invoice_issue():
  from documents import archive
  try:
   with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   ident=check_invoice_draft(c,d,u['name'])
    result=issue(c,d['work'],d['week'],u['name'],d['expected_ids'],d.get('year',2027))
    archive(c,result['number'])
+   complete_invoice_draft(c,ident,result['number'],u['name'])
  except (ValueError,TypeError,KeyError,sqlite3.IntegrityError): abort(400)
  except RuntimeError: abort(409)
  return jsonify(result)
@@ -426,17 +772,93 @@ def manual_invoice_issue():
  try:
   with db() as c:
    c.execute('BEGIN IMMEDIATE')
+   ident=check_invoice_draft(c,d,u['name'])
+   if ident is None:
+    abort(409,description='Een opgeslagen factuurconcept is verplicht')
    result=issue_manual(c,d,u['name'])
    archive(c,result['number'])
+   complete_invoice_draft(c,ident,result['number'],u['name'])
  except (ValueError,TypeError,KeyError,OverflowError,sqlite3.IntegrityError): abort(400)
  except RuntimeError: abort(409)
  return jsonify(result),201
+
+def install_invoice_draft_archive(c):
+ columns={
+  r[1] for r in c.execute('PRAGMA table_info(invoice_drafts)')
+ }
+ if 'archived' not in columns:
+  c.execute(
+   'ALTER TABLE invoice_drafts ADD COLUMN archived '
+   'INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1))'
+  )
+
+ c.execute('''
+  CREATE TRIGGER IF NOT EXISTS invoice_draft_archive_update
+  BEFORE UPDATE ON invoice_drafts
+  WHEN OLD.archived=1 AND (
+   NEW.payload<>OLD.payload
+   OR NEW.actor<>OLD.actor
+   OR NEW.id<>OLD.id
+  )
+  BEGIN
+   SELECT RAISE(ABORT,'Factuurconcept gearchiveerd');
+  END
+ ''')
+
+ c.execute('''
+  CREATE TRIGGER IF NOT EXISTS invoice_draft_archive_delete
+  BEFORE DELETE ON invoice_drafts
+  WHEN OLD.archived=1
+  BEGIN
+   SELECT RAISE(ABORT,'Activeer eerst het factuurconcept');
+  END
+ ''')
+
+
+ if 'issued_number' not in columns:
+  c.execute(
+   'ALTER TABLE invoice_drafts ADD COLUMN issued_number '
+   'TEXT REFERENCES invoices(number)'
+  )
+
+ c.execute('''
+  CREATE UNIQUE INDEX IF NOT EXISTS invoice_draft_issued_number
+  ON invoice_drafts(issued_number)
+  WHERE issued_number IS NOT NULL
+ ''')
+
+ c.execute('''
+  CREATE TRIGGER IF NOT EXISTS issued_draft_no_update
+  BEFORE UPDATE ON invoice_drafts
+  WHEN OLD.issued_number IS NOT NULL
+  BEGIN
+   SELECT RAISE(ABORT,'Factuurconcept definitief uitgegeven');
+  END
+ ''')
+
+ c.execute('''
+  CREATE TRIGGER IF NOT EXISTS issued_draft_no_delete
+  BEFORE DELETE ON invoice_drafts
+  WHEN OLD.issued_number IS NOT NULL
+  BEGIN
+   SELECT RAISE(ABORT,'Factuurconcept definitief uitgegeven');
+  END
+ ''')
 
 @app.get('/invoices/drafts')
 def invoice_drafts_list():
  u=auth('directie','administratie')
  with db() as c:
-  return jsonify([dict(id=r['id'],**json.loads(r['payload'])) for r in c.execute('SELECT id,payload FROM invoice_drafts WHERE actor=? ORDER BY id DESC',(u['name'],))])
+  status=request.args.get('status','active')
+  if status not in ('active','archived','all'): abort(400)
+  sql='SELECT id,payload,archived,issued_number FROM invoice_drafts WHERE actor=?'
+  if status!='all':
+   sql+=' AND archived='+('1' if status=='archived' else '0')
+  sql+=' ORDER BY id DESC'
+  return jsonify([
+   dict(id=r['id'],archived=r['archived'],issued_number=r['issued_number'],**json.loads(r['payload']))
+   for r in c.execute(sql,(u['name'],))
+  ])
 
 @app.post('/invoices/drafts')
 def invoice_drafts_save():
@@ -469,7 +891,7 @@ def invoice_drafts_save():
   else:
    if type(d['id']) is not int: abort(400)
    ident=d['id']
-   if c.execute("UPDATE invoice_drafts SET payload=?,updated=CURRENT_TIMESTAMP WHERE id=? AND actor=?",(json.dumps(clean),ident,u['name'])).rowcount!=1: abort(404)
+   if c.execute("UPDATE invoice_drafts SET payload=?,updated=CURRENT_TIMESTAMP WHERE id=? AND actor=? AND archived=0",(json.dumps(clean),ident,u['name'])).rowcount!=1: abort(404)
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'invoice draft saved '+str(ident)))
  return jsonify(id=ident)
 
@@ -477,9 +899,52 @@ def invoice_drafts_save():
 def invoice_drafts_delete(ident):
  u=auth('directie','administratie')
  with db() as c:
-  if c.execute('DELETE FROM invoice_drafts WHERE id=? AND actor=?',(ident,u['name'])).rowcount!=1: abort(404)
+  if c.execute('DELETE FROM invoice_drafts WHERE id=? AND actor=? AND archived=0',(ident,u['name'])).rowcount!=1: abort(404)
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'invoice draft deleted '+str(ident)))
  return jsonify(ok=True)
+
+def invoice_draft_lifecycle(ident,archived):
+ u=auth('directie')
+ d=payload()
+
+ if type(d.get('expected_archived')) is not int:
+  abort(400)
+
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  old=c.execute(
+   'SELECT * FROM invoice_drafts WHERE id=? AND actor=?',
+   (ident,u['name'])
+  ).fetchone()
+
+  if not old: abort(404)
+  if old['issued_number']: abort(409)
+  if old['archived']!=d['expected_archived']: abort(409)
+  if old['archived']==archived: abort(409)
+
+  c.execute(
+   'UPDATE invoice_drafts SET archived=?,updated=CURRENT_TIMESTAMP WHERE id=?',
+   (archived,ident)
+  )
+  c.execute(
+   'INSERT INTO audit(actor,action) VALUES(?,?)',
+   (u['name'],json.dumps({
+    'action':'factuurconcept archiveren' if archived else 'factuurconcept activeren',
+    'id':ident,
+    'before':dict(old),
+    'archived':archived
+   },sort_keys=True))
+  )
+
+ return jsonify(ok=True)
+
+@app.post('/invoices/drafts/<int:ident>/archive')
+def invoice_draft_archive(ident):
+ return invoice_draft_lifecycle(ident,1)
+
+@app.post('/invoices/drafts/<int:ident>/restore')
+def invoice_draft_restore(ident):
+ return invoice_draft_lifecycle(ident,0)
 
 @app.get('/invoices')
 def invoice_list():
@@ -540,10 +1005,14 @@ def manage_work():
  try:
   with db() as c:
    c.execute('BEGIN IMMEDIATE')
+   if d.get('id') is not None:
+    state=records.state(c,'works',d['id'])
+    if not state or state['archived'] or d.get('generation',state['generation'])!=state['generation']: abort(409)
    if d.get('id') is None: ident=c.execute('INSERT INTO works(name) VALUES(?)',(name.strip(),)).lastrowid
    else:
     ident=d['id']
     if c.execute('UPDATE works SET name=? WHERE id=? AND name=?',(name.strip(),ident,d.get('expected_name'))).rowcount!=1: abort(409)
+   records.event(c,records.state(c,'works',ident)['generation'],u['name'],'add' if d.get('id') is None else 'edit')
    c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'work manage {ident}'))
  except sqlite3.IntegrityError: abort(409)
  return jsonify(id=ident)
@@ -556,6 +1025,9 @@ def manage_person():
  try:
   with db() as c:
    c.execute('BEGIN IMMEDIATE')
+   if d.get('id') is not None:
+    state=records.state(c,'people',d['id'])
+    if not state or state['archived'] or d.get('generation',state['generation'])!=state['generation']: abort(409)
    rights=function_permissions(c,u['role'])['people']
    fields=[k for k in ('inkoop','verkoop') if k in d]
    for k in fields:
@@ -571,6 +1043,7 @@ def manage_person():
     current=c.execute('SELECT name,inkoop,verkoop FROM people WHERE id=?',(ident,)).fetchone()
     if current is None or current['name']!=old.get('name') or any(k not in old or current[k]!=old[k] for k in fields): abort(409)
     c.execute('UPDATE people SET name=?'+''.join(','+k+'=?' for k in fields)+' WHERE id=?',[name.strip()]+[d[k] for k in fields]+[ident])
+   records.event(c,records.state(c,'people',ident)['generation'],u['name'],'add' if d.get('id') is None else 'edit')
    c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'person manage {ident}'))
  except sqlite3.IntegrityError: abort(409)
  return jsonify(id=ident)
@@ -581,7 +1054,7 @@ def billing_contracts_read():
   result=[dict(r) for r in c.execute('SELECT * FROM billing_contracts ORDER BY work')]
   for contract in result:
    contract['terms']=[dict(r) for r in c.execute('SELECT id,sequence,label,basis_points,status FROM billing_milestones WHERE contract_id=? ORDER BY sequence',(contract['id'],))]
-   contract['changes']=[dict(r) for r in c.execute('SELECT id,description,amount_cents,status,approved_by,approved_at FROM billing_change_orders WHERE contract_id=? ORDER BY id',(contract['id'],))]
+   contract['changes']=[dict(r) for r in c.execute('SELECT id,description,amount_cents,status,approved_by,approved_at,archived FROM billing_change_orders WHERE contract_id=? ORDER BY id',(contract['id'],))]
  return jsonify(result)
 
 @app.post('/billing/contracts')
@@ -611,6 +1084,150 @@ def billing_contracts_write():
  except (ValueError,KeyError,TypeError,OverflowError,sqlite3.IntegrityError): abort(400)
  return jsonify(ok=True),201
 
+def contract_snapshot(c,contract_id):
+ row=c.execute(
+  'SELECT * FROM billing_contracts WHERE id=?',
+  (contract_id,)
+ ).fetchone()
+
+ if not row:
+  return None
+
+ result=dict(row)
+ result['terms']=[
+  dict(r) for r in c.execute(
+   'SELECT id,sequence,label,basis_points,status '
+   'FROM billing_milestones WHERE contract_id=? '
+   'ORDER BY sequence',
+   (contract_id,)
+  )
+ ]
+ return result
+
+def contract_mutation(contract_id,action):
+ from billing_contracts import money_cents,validate_schedule,MODES
+ from decimal import InvalidOperation
+ u=auth('directie')
+ d=payload()
+
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   old=c.execute(
+    'SELECT * FROM billing_contracts WHERE id=?',
+    (contract_id,)
+   ).fetchone()
+
+   if not old: abort(404)
+
+   before=contract_snapshot(c,contract_id)
+   expected=d['expected']
+   if not isinstance(expected,dict): abort(400)
+
+   for field in ('mode','fixed_price_cents','archived'):
+    if old[field]!=expected.get(field): abort(409)
+
+   if before['terms']!=expected.get('terms'):
+    abort(409)
+
+
+   if action=='restore':
+    if not old['archived']: abort(409)
+    c.execute(
+     'UPDATE billing_contracts SET archived=0 WHERE id=?',
+     (contract_id,)
+    )
+   else:
+    if old['archived']: abort(409)
+
+    for sql,args in (
+     (
+      'SELECT 1 FROM billing_change_orders WHERE contract_id=?',
+      (contract_id,)
+     ),
+     (
+      "SELECT 1 FROM billing_milestones WHERE contract_id=? AND status<>'planned'",
+      (contract_id,)
+     ),
+     (
+      'SELECT 1 FROM billing_issued_items WHERE work=?',
+      (old['work'],)
+     ),
+     (
+      'SELECT 1 FROM invoices WHERE work=?',
+      (old['work'],)
+     ),
+    ):
+     if c.execute(sql,args).fetchone(): abort(409)
+
+    if action=='archive':
+     c.execute(
+      'UPDATE billing_contracts SET archived=1 WHERE id=?',
+      (contract_id,)
+     )
+
+    elif action=='delete':
+     c.execute(
+      'DELETE FROM billing_milestones WHERE contract_id=?',
+      (contract_id,)
+     )
+     c.execute(
+      'DELETE FROM billing_contracts WHERE id=?',
+      (contract_id,)
+     )
+
+    elif action=='edit':
+     mode=d['mode']
+     amount=money_cents(d['fixed_price'])
+     terms=d['terms']
+
+     if mode not in MODES: abort(400)
+     if mode=='regie':
+      if amount or terms: abort(400)
+     else:
+      if amount<=0: abort(400)
+      validate_schedule(terms)
+
+     c.execute(
+      'UPDATE billing_contracts SET mode=?,fixed_price_cents=? WHERE id=?',
+      (mode,amount,contract_id)
+     )
+     c.execute(
+      'DELETE FROM billing_milestones WHERE contract_id=?',
+      (contract_id,)
+     )
+
+     for n,t in enumerate(terms,1):
+      label=t.get('label','Termijn '+str(n))
+      if not isinstance(label,str) or not label.strip() or len(label)>160:
+       abort(400)
+      c.execute(
+       'INSERT INTO billing_milestones(contract_id,sequence,label,basis_points) VALUES(?,?,?,?)',
+       (contract_id,n,label.strip(),t['basis_points'])
+      )
+
+   c.execute(
+    'INSERT INTO audit(actor,action) VALUES(?,?)',
+    (u['name'],json.dumps({
+     'action':'contract '+action,
+     'id':contract_id,
+     'before':before,
+     'after':contract_snapshot(c,contract_id)
+    },sort_keys=True))
+   )
+
+ except (ValueError,TypeError,KeyError,OverflowError,InvalidOperation): abort(400)
+ except sqlite3.IntegrityError: abort(409)
+ return jsonify(ok=True)
+
+for contract_action in ('edit','delete','archive','restore'):
+ app.add_url_rule(
+  '/billing/contracts/<int:contract_id>/'+contract_action,
+  endpoint='billing_contract_'+contract_action,
+  view_func=lambda contract_id,a=contract_action:contract_mutation(contract_id,a),
+  methods=['POST']
+ )
+
 @app.post('/billing/contracts/<int:contract_id>/changes')
 def billing_change_create(contract_id):
  u=auth('directie','administratie')
@@ -623,18 +1240,146 @@ def billing_change_create(contract_id):
   if amount<=0: abort(400)
   with db() as c:
    c.execute('BEGIN IMMEDIATE')
-   if not c.execute('SELECT 1 FROM billing_contracts WHERE id=?',(contract_id,)).fetchone(): abort(404)
+   contract=c.execute(
+    'SELECT archived FROM billing_contracts WHERE id=?',
+    (contract_id,)
+   ).fetchone()
+   if not contract: abort(404)
+   if contract['archived']: abort(409)
    c.execute('INSERT INTO billing_change_orders(contract_id,description,amount_cents) VALUES(?,?,?)',(contract_id,description.strip(),amount))
    c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'meerwerk concept '+str(contract_id)))
  except (ValueError,TypeError,KeyError,OverflowError,sqlite3.IntegrityError): abort(400)
  return jsonify(ok=True),201
+
+def change_draft_mutation(change_id,action):
+ from billing_contracts import money_cents
+ from decimal import InvalidOperation
+ u=auth('directie')
+ d=payload()
+
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+
+   old=c.execute(
+    'SELECT * FROM billing_change_orders WHERE id=?',
+    (change_id,)
+   ).fetchone()
+
+   if not old: abort(404)
+   if old['status']!='draft' or old['archived']: abort(409)
+
+   if c.execute(
+    "SELECT 1 FROM billing_issued_items WHERE kind='meerwerk' AND source_id=?",
+    (change_id,)
+   ).fetchone(): abort(409)
+
+   expected=d['expected']
+   if not isinstance(expected,dict): abort(400)
+
+   if (
+    old['description']!=expected.get('description')
+    or old['amount_cents']!=expected.get('amount_cents')
+   ): abort(409)
+
+   if action=='edit':
+    description=d['description']
+    if not isinstance(description,str) or not description.strip() or len(description)>1000: abort(400)
+    amount=money_cents(d['amount'])
+    if amount<=0: abort(400)
+
+    c.execute(
+     "UPDATE billing_change_orders SET description=?,amount_cents=? WHERE id=? AND status='draft'",
+     (description.strip(),amount,change_id)
+    )
+   else:
+    c.execute(
+     "DELETE FROM billing_change_orders WHERE id=? AND status='draft'",
+     (change_id,)
+    )
+
+   c.execute(
+    'INSERT INTO audit(actor,action) VALUES(?,?)',
+    (u['name'],json.dumps({
+     'action':'meerwerkconcept '+action,
+     'id':change_id,
+     'before':dict(old),
+     'after':dict(c.execute(
+      'SELECT * FROM billing_change_orders WHERE id=?',
+      (change_id,)
+     ).fetchone()) if action=='edit' else None
+    },sort_keys=True))
+   )
+
+ except (ValueError,TypeError,KeyError,OverflowError,InvalidOperation): abort(400)
+ except sqlite3.IntegrityError: abort(409)
+ return jsonify(ok=True)
+
+@app.post('/billing/changes/<int:change_id>/edit')
+def billing_change_edit(change_id):
+ return change_draft_mutation(change_id,'edit')
+
+@app.post('/billing/changes/<int:change_id>/delete')
+def billing_change_delete(change_id):
+ return change_draft_mutation(change_id,'delete')
+
+def change_archive_mutation(change_id,archived):
+ u=auth('directie')
+ d=payload()
+
+ if type(d.get('expected_archived')) is not int:
+  abort(400)
+
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   old=c.execute(
+    'SELECT * FROM billing_change_orders WHERE id=?',
+    (change_id,)
+   ).fetchone()
+
+   if not old: abort(404)
+   if old['status']!='draft': abort(409)
+   if old['archived']!=d['expected_archived']: abort(409)
+   if old['archived']==archived: abort(409)
+
+   if c.execute(
+    "SELECT 1 FROM billing_issued_items WHERE kind='meerwerk' AND source_id=?",
+    (change_id,)
+   ).fetchone(): abort(409)
+
+   c.execute(
+    'UPDATE billing_change_orders SET archived=? WHERE id=?',
+    (archived,change_id)
+   )
+
+   c.execute(
+    'INSERT INTO audit(actor,action) VALUES(?,?)',
+    (u['name'],json.dumps({
+     'action':'meerwerk archiveren' if archived else 'meerwerk activeren',
+     'id':change_id,
+     'before':dict(old),
+     'archived':archived
+    },sort_keys=True))
+   )
+ except sqlite3.IntegrityError: abort(409)
+
+ return jsonify(ok=True)
+
+@app.post('/billing/changes/<int:change_id>/archive')
+def billing_change_archive(change_id):
+ return change_archive_mutation(change_id,1)
+
+@app.post('/billing/changes/<int:change_id>/restore')
+def billing_change_restore(change_id):
+ return change_archive_mutation(change_id,0)
 
 @app.post('/billing/changes/<int:change_id>/approve')
 def billing_change_approve(change_id):
  u=auth('directie')
  with db() as c:
   c.execute('BEGIN IMMEDIATE')
-  cur=c.execute("UPDATE billing_change_orders SET status='approved',approved_by=?,approved_at=CURRENT_TIMESTAMP WHERE id=? AND status='draft'",(u['name'],change_id))
+  cur=c.execute("UPDATE billing_change_orders SET status='approved',approved_by=?,approved_at=CURRENT_TIMESTAMP WHERE id=? AND status='draft' AND archived=0",(u['name'],change_id))
   if cur.rowcount!=1: abort(409)
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'meerwerk goedgekeurd '+str(change_id)))
  return jsonify(ok=True)
@@ -644,7 +1389,7 @@ def billing_milestone_ready(milestone_id):
  u=auth('directie','administratie')
  with db() as c:
   c.execute('BEGIN IMMEDIATE')
-  changed=c.execute("UPDATE billing_milestones SET status='ready' WHERE id=? AND status='planned'",(milestone_id,))
+  changed=c.execute("UPDATE billing_milestones SET status='ready' WHERE id=? AND status='planned' AND contract_id IN (SELECT id FROM billing_contracts WHERE archived=0)",(milestone_id,))
   if changed.rowcount!=1: abort(409)
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'termijn vrijgegeven '+str(milestone_id)))
  return jsonify(ok=True)
@@ -751,6 +1496,32 @@ def account_display_name():
 def users_list():
  auth('directie')
  with db() as c: return jsonify([dict(r) for r in c.execute('SELECT name,COALESCE(display_name,name) display_name,role,active FROM users ORDER BY name')])
+@app.route('/users/<name>/lifecycle/<action>',methods=['GET','POST'])
+def user_lifecycle(name,action):
+ u=auth('directie')
+ if action not in ('archive','activate','history'): abort(404)
+ if (action=='history')!=(request.method=='GET'): abort(405)
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  target=c.execute('SELECT role,active FROM users WHERE name=?',(name,)).fetchone()
+  if not target: abort(404)
+  if target['role']=='directie': abort(403)
+  if action=='history':
+   return jsonify([dict(r) for r in c.execute(
+    'SELECT actor,action,stamp FROM audit WHERE action IN (?,?,?,?) ORDER BY id DESC',
+    ('account beheer '+name,'rechten gewijzigd '+name,
+     'account archive '+name,'account activate '+name))])
+  expected=payload().get('expected_active')
+  if type(expected) is not bool: abort(400)
+  if bool(target['active'])!=expected: abort(409)
+  active=int(action=='activate')
+  if active==target['active']: abort(409)
+  c.execute('UPDATE users SET active=? WHERE name=?',(active,name))
+  c.execute('DELETE FROM sessions WHERE name=?',(name,))
+  c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',
+   (u['name'],'account '+action+' '+name))
+ return jsonify(ok=True,active=bool(active))
+
 @app.post('/users/manage')
 def users_manage():
  u=auth('directie'); d=payload()
@@ -784,7 +1555,27 @@ def users_manage():
   c.execute('DELETE FROM sessions WHERE name=?',(name,))
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'account beheer '+name))
  return jsonify(ok=True)
-RESTRICTABLE={'planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch','hours_read','hours_write','hours_batch','week_read','hours_roster','approve','invoice_issue','manual_invoice_issue','invoice_list','invoice_document','finance_ledger','finance_payment','billing_settings_read','billing_settings_write','billing_contracts_read','billing_contracts_write','billing_change_create','billing_change_approve','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','manage_work'}
+RESTRICTABLE={'delete_planning_record','delete_assignment_record','delete_hour_record','planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch','hours_read','hours_write','hours_batch','week_read','hours_roster','approve','invoice_issue','manual_invoice_issue','invoice_list','invoice_document','finance_ledger','finance_payment','billing_settings_read','billing_settings_write','billing_contracts_read','billing_contracts_write','billing_change_create','billing_change_approve','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','manage_work'}
+RESTRICTABLE.update(
+ module+'_lifecycle_'+action
+ for module in ('planning','assignments','hours')
+ for action in ('archive','restore','archive_view')
+)
+
+RESTRICTABLE.update({
+ 'billing_change_edit','billing_change_delete',
+ 'billing_change_archive','billing_change_restore'
+})
+
+RESTRICTABLE.update(
+ 'billing_contract_'+action
+ for action in ('edit','delete','archive','restore')
+)
+
+RESTRICTABLE.update({
+ 'invoice_draft_archive','invoice_draft_restore'
+})
+
 @app.get('/users/rights')
 def user_rights_read():
  auth('directie')

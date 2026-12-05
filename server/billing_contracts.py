@@ -77,6 +77,87 @@ def init_contract_billing(c):
     );
     """)
 
+
+    contract_columns={
+        r[1] for r in c.execute(
+            'PRAGMA table_info(billing_contracts)'
+        )
+    }
+    if 'archived' not in contract_columns:
+        c.execute(
+            'ALTER TABLE billing_contracts '
+            'ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 '
+            'CHECK(archived IN (0,1))'
+        )
+
+    columns={
+        r[1] for r in c.execute(
+            'PRAGMA table_info(billing_change_orders)'
+        )
+    }
+    if 'archived' not in columns:
+        c.execute(
+            'ALTER TABLE billing_change_orders '
+            'ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 '
+            'CHECK(archived IN (0,1))'
+        )
+
+    c.execute('''
+        CREATE TRIGGER IF NOT EXISTS protect_archived_change_update
+        BEFORE UPDATE ON billing_change_orders
+        WHEN OLD.archived=1 AND (
+            NEW.archived<>0
+            OR NEW.status<>OLD.status
+            OR NEW.description<>OLD.description
+            OR NEW.amount_cents<>OLD.amount_cents
+            OR NEW.contract_id<>OLD.contract_id
+        )
+        BEGIN
+            SELECT RAISE(ABORT,'Meerwerk is gearchiveerd');
+        END
+    ''')
+
+    c.execute('''
+        CREATE TRIGGER IF NOT EXISTS protect_archived_change_delete
+        BEFORE DELETE ON billing_change_orders
+        WHEN OLD.archived=1
+        BEGIN
+            SELECT RAISE(ABORT,'Activeer eerst het meerwerk');
+        END
+    ''')
+
+    for table,kind in (
+        ('billing_milestones','termijn'),
+        ('billing_change_orders','meerwerk'),
+    ):
+        for operation in ('UPDATE','DELETE'):
+            trigger=f'protect_{table}_{operation.lower()}'
+            c.execute(f'''
+                CREATE TRIGGER IF NOT EXISTS {trigger}
+                BEFORE {operation} ON {table}
+                WHEN OLD.status='invoiced'
+                BEGIN
+                    SELECT RAISE(
+                        ABORT,'Gefactureerde regel is vergrendeld'
+                    );
+                END
+            ''')
+
+    c.execute('''
+        CREATE TRIGGER IF NOT EXISTS protect_issued_contract_delete
+        BEFORE DELETE ON billing_contracts
+        WHEN EXISTS (
+            SELECT 1 FROM billing_issued_items
+            WHERE work=OLD.work
+        )
+        BEGIN
+            SELECT RAISE(
+                ABORT,'Contract heeft financiële historie'
+            );
+        END
+    ''')
+
+
 def issue_milestone(c, milestone_id, actor):
     """Atomically reserve a ready installment and store an immutable billing record."""
     row=c.execute("""SELECT m.id,m.contract_id,m.sequence,m.label,m.basis_points,
