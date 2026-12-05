@@ -1085,14 +1085,158 @@ if(path==='/billing/settings'&&admin())form([workField,['customer','Klant','text
 if(path==='/finance/dashboard'){const grid=node('div',undefined,el('data'));grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px';for(const [k,v] of Object.entries(data)){const card=node('section',undefined,grid);card.style.cssText='background:white;border-radius:10px;padding:20px;border-top:4px solid #a62688';node('small',k.replace(/_cents$/,'').replaceAll('_',' '),card);node('h2',k.endsWith('_cents')&&typeof v==='number'?new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(v/100):String(v),card)}return}
 if(path==='/works'||path==='/people')return renderRecordList(path.slice(1),label,moduleRights[path.slice(1)],ticket);
 if(path==='/planning'&&moduleRights.planning?.delete&&!denied.includes('delete_planning_record')){
- lifecycleDeletePanel(el('actions'),'Jaarplanning beheren',rows,
+ lifecycleDeletePanel(el('actions'),'Planningsregel verwijderen',rows,
   r=>(works.find(w=>w.id===r.work)?.name??r.work)+' | Week '+r.week+' | '+r.count+' monteurs',
   async r=>{
    await api('/planning/records/delete',{work:r.work,week:r.week,expected:r.count});
    await show(path,label);
   });
 }
-if(path==='/planning'){node('p','Klik op een weekcel om de bezetting te wijzigen.',el('actions'));const t=node('table',undefined,el('data'));t.className='planboard';const h=node('tr',undefined,t);node('th','Werk',h);for(let w=1;w<=52;w++)node('th',String(w),h);const total=node('tr',undefined,t);node('th','Totale bezetting',total);for(let w=1;w<=52;w++)node('th',String(rows.filter(r=>r.week===w).reduce((a,r)=>a+r.count,0)),total);for(const work of works){const tr=node('tr',undefined,t);node('th',work.name,tr);for(let w=1;w<=52;w++){const old=rows.find(r=>r.work===work.id&&r.week===w)?.count??null;const td=node('td',old===null?'':String(old),tr);if(old>0)td.className='occupied';if(planner()){td.tabIndex=0;td.classList.add('editable');td.setAttribute('role','button');td.setAttribute('aria-label',work.name+' week '+w);td.onclick=run(async()=>{const v=prompt('Aantal monteurs',old??0);if(v===null)return;if(v.trim()===''||!Number.isFinite(+v)||+v<0)throw Error('Ongeldige bezetting');await api('/planning',{work:work.id,week:w,count:+v,expected:old});await show(path,label)});td.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();td.click()}}}}}return}
+
+if(path==='/planning'){
+ const filters=node('div',undefined,el('actions'));
+ filters.style.cssText='display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:12px 0';
+
+ const search=node('input',undefined,filters);
+ search.placeholder='Werk zoeken';
+ search.setAttribute('aria-label','Werk zoeken');
+
+ node('span','Werk',filters);
+ const workFilter=node('select',undefined,filters);
+ workFilter.setAttribute('aria-label','Filter op werk');
+ node('option','Alle werken',workFilter).value='';
+
+ for(const work of [...works].sort(
+  (a,b)=>a.name.localeCompare(b.name,'nl')
+ )){
+  node('option',work.name,workFilter).value=String(work.id);
+ }
+
+ const weekSelect=(label,value)=>{
+  node('span',label,filters);
+  const select=node('select',undefined,filters);
+  select.setAttribute('aria-label',label);
+  for(let w=1;w<=52;w++)
+   node('option','Week '+w,select).value=String(w);
+  select.value=String(value);
+  return select;
+ };
+
+ const from=weekSelect('Vanaf week',1);
+ const until=weekSelect('Tot en met week',52);
+
+ button(filters,'Filter wissen',()=>{
+  search.value='';
+  workFilter.value='';
+  from.value='1';
+  until.value='52';
+  draw();
+ });
+
+ const info=node('p','',el('actions'));
+
+ const draw=()=>{
+  const target=el('data');
+  target.replaceChildren();
+
+  const first=Number(from.value);
+  const last=Number(until.value);
+
+  if(first>last){
+   info.textContent='Ongeldig weekbereik';
+   return;
+  }
+
+  const query=search.value.trim().toLocaleLowerCase('nl');
+
+  const visibleWorks=works.filter(w=>
+   (!workFilter.value||String(w.id)===workFilter.value)&&
+   w.name.toLocaleLowerCase('nl').includes(query)
+  );
+
+  const ids=new Set(visibleWorks.map(w=>w.id));
+  const visibleRows=rows.filter(r=>
+   ids.has(r.work)&&r.week>=first&&r.week<=last
+  );
+
+  info.textContent=visibleWorks.length+' werken | '+
+   visibleRows.length+' planningsregels | Week '+first+'-'+last;
+
+  const t=node('table',undefined,target);
+  t.className='planboard';
+
+  const h=node('tr',undefined,t);
+  node('th','Werk',h);
+
+  for(let w=first;w<=last;w++)
+   node('th',String(w),h);
+
+  const total=node('tr',undefined,t);
+  node('th','Totale bezetting (selectie)',total);
+
+  for(let w=first;w<=last;w++)
+   node('th',String(
+    visibleRows.filter(r=>r.week===w)
+     .reduce((a,r)=>a+Number(r.count),0)
+   ),total);
+
+  for(const work of visibleWorks){
+   const tr=node('tr',undefined,t);
+   node('th',work.name,tr);
+
+   for(let w=first;w<=last;w++){
+    const old=rows.find(
+     r=>r.work===work.id&&r.week===w
+    )?.count??null;
+
+    const td=node('td',old===null?'':String(old),tr);
+
+    if(old>0)td.className='occupied';
+
+    if(planner()){
+     td.tabIndex=0;
+     td.classList.add('editable');
+     td.setAttribute('role','button');
+     td.setAttribute('aria-label',work.name+' week '+w);
+
+     td.onclick=run(async()=>{
+      const v=prompt('Aantal monteurs',old??0);
+      if(v===null)return;
+
+      if(v.trim()===''||!Number.isFinite(+v)||+v<0)
+       throw Error('Ongeldige bezetting');
+
+      await api('/planning',{
+       work:work.id,week:w,count:+v,expected:old
+      });
+
+      rows=await api('/planning');
+      draw();
+     });
+
+     td.onkeydown=e=>{
+      if(e.key==='Enter'||e.key===' '){
+       e.preventDefault();
+       td.click();
+      }
+     };
+    }
+   }
+  }
+
+  if(!visibleWorks.length)
+   node('p','Geen werken gevonden',target);
+ };
+
+ search.oninput=draw;
+ workFilter.onchange=draw;
+ from.onchange=draw;
+ until.onchange=draw;
+
+ draw();
+ return;
+}
+
 if(!rows.length){node('p','Geen gegevens beschikbaar',el('data'));return}
 const cols=Object.keys(rows[0]).filter(k=>k!=='lines');const t=node('table',undefined,el('data')),head=node('tr',undefined,node('thead',undefined,t));for(const k of cols)node('th',k,head);const body=node('tbody',undefined,t);
 for(const r of rows){const tr=node('tr',undefined,body);for(const k of cols){let v=r[k];if(k==='work')v=works.find(w=>w.id===v)?.name??v;if(k==='person')v=people.find(p=>p.id===v)?.name??v;if(k.endsWith('_cents')&&typeof v==='number')v=(v/100).toFixed(2);node('td',typeof v==='object'?JSON.stringify(v):String(v??''),tr)}if(path==='/hours'&&admin()&&r.status==='open')button(node('td',undefined,tr),'Goedkeuren',async()=>{if(confirm('Uren goedkeuren?')){await api('/approve/'+r.id,{});await show(path,label)}});if(path==='/invoices')for(const [kind,name] of [['invoice','Factuur'],['weekstaat','Weekstaat'],['email','E-mail']])button(node('td',undefined,tr),name,async()=>{const res=await fetch('/invoices/'+encodeURIComponent(r.number)+'/documents/'+kind,{headers:{Authorization:'Bearer '+token},redirect:'error'});if(!res.ok)throw Error('Download mislukt');const url=URL.createObjectURL(await res.blob());const a=node('a');a.href=url;a.download=kind+'-'+r.number+(kind==='email'?'.eml':'.pdf');a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)})}}
