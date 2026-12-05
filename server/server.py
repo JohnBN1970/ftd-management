@@ -72,6 +72,10 @@ for screen,operation,extra in (
  label,endpoints=FUNCTIONS[screen][operation]
  FUNCTIONS[screen][operation]=(label,endpoints+extra)
 FUNCTION_ENDPOINTS={endpoint:(screen,operation) for screen,operations in FUNCTIONS.items() for operation,(_,endpoints) in operations.items() for endpoint in endpoints}
+# Field permissions use the existing expandable role matrix.
+FUNCTIONS['people']['inkoop_view']=('Inkooptarief bekijken',())
+FUNCTIONS['people']['verkoop_view']=('Verkooptarief bekijken',())
+FIELD_DEFAULTS={'inkoop_view':{'directie'},'verkoop_view':{'directie','administratie'}}
 DELEGABLE_FUNCTIONS={
  ('administratie','planning','edit'),
  ('planner','works','edit'),
@@ -83,7 +87,7 @@ DELEGABLE_FUNCTIONS={
 def function_permissions(c,role):
  result={}
  for screen,operations in FUNCTIONS.items():
-  result[screen]={operation:True for operation in operations}
+  result[screen]={operation:(role in FIELD_DEFAULTS[operation] if screen=='people' and operation in FIELD_DEFAULTS else True) for operation in operations}
  if role!='directie':
   for row in c.execute('SELECT function,allowed FROM role_function_rights WHERE role=?',(role,)):
    screen,sep,operation=row['function'].partition('.')
@@ -194,7 +198,8 @@ def people():
    q='SELECT DISTINCT p.id,p.name FROM people p JOIN assignments a ON a.person=p.id JOIN work_access w ON w.work=a.work WHERE w.name=?'; args=(u['name'],)
    if person is not None: q+=' AND p.id=?'; args+=(person,)
    return jsonify([dict(r) for r in c.execute(q,args)])
-  cols={'directie':'id,name,inkoop,verkoop','administratie':'id,name,verkoop'}.get(u['role'],'id,name')
+  rights=function_permissions(c,u['role'])['people']
+  cols='id,name'+''.join(','+field for field in ('inkoop','verkoop') if rights[field+'_view'])
   return jsonify([dict(r) for r in c.execute('SELECT '+cols+' FROM people ORDER BY name')])
 @app.get('/finance/rates')
 def finance_rates():
@@ -539,6 +544,8 @@ def manage_work():
 @app.post('/people/manage')
 def manage_person():
  u=auth('directie'); d=payload()
+ # Personnel editing currently writes both rates atomically; keep it director-only.
+ if u['role']!='directie': abort(403)
  name=d.get('name')
  if not isinstance(name,str) or not name.strip() or len(name)>200: abort(400)
  import math
