@@ -13,7 +13,7 @@ class ArchiveTests(unittest.TestCase):
             'CREATE TABLE people(id INTEGER PRIMARY KEY)'
         )
         archive.install(self.c)
-        self.row = {'work':1,'week':1,'count':5}
+        self.row = {'work':1,'week':1,'count':5,'year':2027}
 
     def tearDown(self):
         self.c.close()
