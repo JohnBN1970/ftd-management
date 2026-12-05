@@ -299,22 +299,22 @@ if(path==='/hours'){
  if(role!=='uitvoerder'){
   const reportForm=node('form',undefined,el('actions'));
   node('strong','Urenrapport per werk (PDF) ',reportForm);
-  const workSelect=node('select',undefined,node('label','Werk ',reportForm));
-  for(const w of works){const option=node('option',w.name,workSelect);option.value=w.id}
+  node('span','Gebruik het werkfilter bij de urenmatrix. ',reportForm);
   const start=node('input',undefined,node('label','Van ',reportForm));start.type='date';start.required=true;start.value='2027-01-01';
   const end=node('input',undefined,node('label','Tot en met ',reportForm));end.type='date';end.required=true;end.value='2027-12-31';
   const download=node('button','Urenrapport downloaden',reportForm);download.type='submit';
   reportForm.onsubmit=run(async e=>{
    e.preventDefault();
-   if(!workSelect.value||start.value>end.value)throw Error('Kies een werk en een geldige periode');
+   if(!ws.value)throw Error('Selecteer eerst één werk in het centrale werkfilter voor het PDF-rapport');
+   if(start.value>end.value)throw Error('Kies een geldige periode');
    download.disabled=true;
    try{
-    const url='/works/'+encodeURIComponent(workSelect.value)+'/hours-report.pdf?start='+encodeURIComponent(start.value)+'&end='+encodeURIComponent(end.value);
+    const url='/works/'+encodeURIComponent(ws.value)+'/hours-report.pdf?start='+encodeURIComponent(start.value)+'&end='+encodeURIComponent(end.value);
     const res=await fetch(url,{headers:{Authorization:'Bearer '+token},cache:'no-store',redirect:'error'});
     if(!res.ok)throw Error('Urenrapport kon niet worden gemaakt ('+res.status+')');
     if(!(res.headers.get('content-type')||'').includes('application/pdf'))throw Error('Onverwacht documenttype');
     const blobUrl=URL.createObjectURL(await res.blob());
-    const link=node('a');link.href=blobUrl;link.download='urenrapport-werk-'+workSelect.value+'.pdf';link.click();
+    const link=node('a');link.href=blobUrl;link.download='urenrapport-werk-'+ws.value+'.pdf';link.click();
     setTimeout(()=>URL.revokeObjectURL(blobUrl),3000);
    }finally{download.disabled=false}
   });
@@ -325,6 +325,8 @@ if(path==='/hours'){
  for(let i=1;i<=52;i++){const o=node('option','Week '+i,week);o.value=i}
  let dirty=false,rateMode=false,lockState={status:'open',can_release:false};
  const toggle=button(a,'Toon tarieven & marges',()=>{rateMode=!rateMode;toggle.textContent=rateMode?'Toon uren':'Toon tarieven & marges';draw()});
+ const legend=node('span',undefined,a);legend.setAttribute('aria-label','Legenda urenafwijking');legend.style.display='inline-flex';legend.style.gap='10px';legend.style.alignItems='center';legend.style.flexWrap='wrap';
+ for(const [label,color] of [['Overschrijding','#b42318'],['Onder planning','#8a6d00'],['Op schema','#16703a']]){const item=node('span',undefined,legend);item.style.color=color;item.style.fontWeight='bold';node('span','● '+label,item)}
  const lockInfo=node('strong','',a);
  const closeButton=admin()?button(a,'Controleren en afsluiten',async()=>{if(dirty)throw Error('Sla eerst de uren op');if(!confirm('Week '+week.value+' afsluiten? Alle uren moeten goedgekeurd zijn.'))return;await api('/week-locks/2027/'+week.value+'/close',{});await refreshLock()}):null;
  const releaseButton=button(a,'Week vrijgeven',async()=>{const reason=prompt('Reden van vrijgave');if(!reason||!reason.trim())return;await api('/week-locks/2027/'+week.value+'/release',{reason});await refreshLock()});
