@@ -15,7 +15,7 @@ class RoleFunctionTests(ApiTest):
         self.assertEqual(self.client.get('/works',headers=worker).status_code,403)
         self.assertEqual(self.client.get('/hours',headers=worker).status_code,200)
         self.assertEqual(self.client.post('/roles/functions',headers=worker,json={'role':'uitvoerder','screen':'works','function':'view','allowed':True}).status_code,403)
-        self.assertEqual(self.client.post('/roles/functions',headers=director,json={'role':'uitvoerder','screen':'invoices','function':'view','allowed':True}).status_code,403)
+        self.assertEqual(self.client.post('/roles/functions',headers=director,json={'role':'uitvoerder','screen':'invoices','function':'view','allowed':True}).status_code,409)
         self.assertEqual(self.client.post('/roles/functions',headers=director,json={'role':'uitvoerder','screen':'works','function':'view','allowed':True}).status_code,200)
         worker=self.login('worker')
         self.assertEqual(self.client.get('/works',headers=worker).status_code,200)
