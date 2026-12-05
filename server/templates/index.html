@@ -109,6 +109,27 @@ let moduleRights={};
 el('login').onsubmit=run(async e=>{const f=e.target;const d=await api('/login',Object.fromEntries(new FormData(f)));token=d.token;role=d.role;accountName=d.account_name;denied=d.denied||[];screenRights=d.screens||{};moduleRights=d.functions||{};f.reset();f.hidden=true;el('workspace').hidden=false;el('nav').replaceChildren();node('strong',(d.display_name||d.account_name)+' · '+role,el('nav'));for(const [label,path,allowed] of menus)if(allowed()&&screenRights[screenForPath[path]]!==false&&!denied.includes(menuEndpoint[path]))button(el('nav'),label,()=>show(path,label));button(el('nav'),'Afmelden',async()=>{try{await api('/logout',{})}finally{token='';epoch++;el('workspace').hidden=true;el('data').replaceChildren();el('actions').replaceChildren();f.hidden=false}});const first=menus.find(([label,path,allowed])=>allowed()&&screenRights[screenForPath[path]]!==false&&!denied.includes(menuEndpoint[path]));if(first)await show(first[1],first[0])});
 function form(fields,submit,label){const f=node('form',undefined,el('actions'));for(const [key,title,type,options] of fields){const l=node('label',title+' ',f);let i;if(options){i=node('select',undefined,l);for(const r of options){const o=node('option',r.name,i);o.value=r.id}}else{i=node('input',undefined,l);i.type=type;if(type==='number')i.step='any'}i.name=key;i.required=true}const b=node('button',label,f);b.type='submit';f.onsubmit=run(async()=>{b.disabled=true;try{await submit(Object.fromEntries(new FormData(f)));await show(current,el('heading').textContent)}finally{b.disabled=false}})}
 const workField=['work','Werk','',[]],personField=['person','Medewerker','',[]],dayField=['day','Datum','date'];
+function lifecycleDeletePanel(parent,title,records,describe,remove){
+ const panel=node('section',undefined,parent);
+ node('strong',title,panel);
+ const select=node('select',undefined,panel);
+ node('option','Selecteer een regel',select).value='';
+ records.forEach((r,i)=>{
+  node('option',describe(r),select).value=String(i);
+ });
+ const del=button(panel,'Verwijderen',async()=>{
+  if(select.value==='')throw Error('Selecteer eerst een regel');
+  const r=records[Number(select.value)];
+  if(!confirm(
+  'Definitief verwijderen: '+describe(r)+'?\n'+
+  'Niet-opgeslagen wijzigingen op dit scherm gaan verloren.'
+ ))return;
+  del.disabled=true;
+  try{await remove(r)}finally{del.disabled=false}
+ });
+ del.disabled=!records.length;
+ return panel;
+}
 async function show(path,label){const ticket=++epoch;const data=['/invoices/new','/works','/people'].includes(path)?[]:await api(path);const lists= ['/planning','/assignments','/hours','/invoices','/billing/settings'].includes(path)?await Promise.all([api('/works?status=all'),api('/people?status=all')]):[[],[]];if(ticket!==epoch)return;current=path;rows=Array.isArray(data)?data:[data];[works,people]=lists;el('heading').textContent=label;el('actions').replaceChildren();el('data').replaceChildren();workField[3]=works;personField[3]=people;
 if(path==='/invoices/new'){
  const a=el('actions'),out=el('data');const [projects,issued,drafts]=await Promise.all([api('/works'),api('/invoices'),api('/invoices/drafts')]);
@@ -360,6 +381,16 @@ if(path==='/import'){
  const confirmButton=button(output,'Definitief importeren',async()=>{if(!confirm('Deze bestanden definitief importeren?'))return;confirmButton.disabled=true;try{body.set('apply','1');body.set('confirmation',preview.confirmation);const result=await upload();output.replaceChildren();node('h3','Import voltooid',output);for(const [k,v] of Object.entries(result.counts))node('p',(labels[k]||k)+': '+v,output)}finally{confirmButton.disabled=false}});
  }finally{b.disabled=false}});return}
 if(false&&path==='/planning'&&planner())form([workField,['week','Week','number'],['count','Monteurs','number']],async d=>{const work=+d.work,week=+d.week;await api(path,{work,week,count:+d.count,expected:rows.find(r=>r.work===work&&r.week===week)?.count??null})},'Planning opslaan');
+if(path==='/assignments'&&moduleRights.planning?.assignment_delete){
+ lifecycleDeletePanel(el('actions'),'Inzetregels beheren',rows,
+  r=>r.day+' | '+(people.find(p=>p.id===r.person)?.name??r.person)+' | '+(works.find(w=>w.id===r.work)?.name??r.work)+' | '+r.planned+' uur',
+  async r=>{
+   await api('/assignments/records/delete',{
+    person:r.person,work:r.work,day:r.day,expected:r.revision
+   });
+   await show(path,label);
+  });
+}
 if(path==='/assignments'){
  button(el('actions'),'Terug naar urenregistratie',()=>show('/hours','Uren'));
  const a=el('actions'),out=el('data'),week=node('select',undefined,a);week.setAttribute('aria-label','Week');for(let i=1;i<=52;i++){const o=node('option','Week '+i,week);o.value=i}
@@ -367,6 +398,15 @@ if(path==='/assignments'){
  const add=(person,work)=>{const tr=node('tr');t.insertBefore(tr,foot);const select=(items,label,id)=>{const x=node('select',undefined,node('td',undefined,tr));x.setAttribute('aria-label',label);const blank=node('option','Selecteer '+label,x);blank.value='';for(const item of items.filter(x=>!x.archived||x.id===id)){const o=node('option',item.name,x);o.value=item.id}x.value=id??'';x.disabled=!planner()||id!=null;x.onchange=()=>{dirty=true};return x};const p=select(people,'medewerker',person),w=select(works,'project',work);const inputs=days.map(day=>{const i=node('input',undefined,node('td',undefined,tr));i.type='number';i.min=0;i.max=24;i.step='.25';i.value=rows.find(r=>r.person===person&&r.work===work&&r.day===day)?.planned??'';i.disabled=!planner();i.oninput=()=>{dirty=true;recalc()};return i});lines.push({p,w,inputs,total:node('td','0',tr)});recalc()};
  const pairs=new Map();for(const r of rows.filter(r=>days.includes(r.day)))pairs.set(r.person+'/'+r.work,[r.person,r.work]);for(const [p,w] of pairs.values())add(p,w);if(planner()){add();button(out,'+ Invoerregel',()=>add());button(out,'Weekinzet opslaan',async()=>{const changes=[],seen=new Set();for(const l of lines){if(!l.p.value&&!l.w.value&&l.inputs.every(i=>!i.value))continue;if(!l.p.value||!l.w.value)throw Error('Selecteer medewerker en project');const person=+l.p.value,work=+l.w.value,key=person+'/'+work;if(seen.has(key))throw Error('Dubbele medewerker/project combinatie');seen.add(key);days.forEach((day,j)=>{const planned=+l.inputs[j].value;if(!Number.isFinite(planned)||planned<0||planned>24)throw Error('Ongeldige uren');const old=rows.find(r=>r.person===person&&r.work===work&&r.day===day);if(planned!==(old?.planned??0))changes.push({person,work,day,planned,expected:old?.revision??0})})}if(changes.length)await api('/assignments/batch',changes);rows=await api('/assignments');draw()})}recalc()};week.onchange=()=>{if((!dirty&&!planDirty)||confirm('Niet opgeslagen wijzigingen vervallen. Doorgaan?'))draw();else week.value=last};draw();return}
 if(false&&path==='/assignments'&&planner())form([workField,personField,dayField,['planned','Geplande uren','number']],async d=>{const work=+d.work,person=+d.person;await api(path,{work,person,day:d.day,planned:+d.planned,expected:rows.find(r=>r.work===work&&r.person===person&&r.day===d.day)?.revision??0})},'Inzet opslaan');
+if(path==='/hours'&&moduleRights.hours?.delete){
+ lifecycleDeletePanel(el('actions'),'Open uren beheren',
+  rows.filter(r=>r.status==='open'&&r.owner===accountName),
+  r=>r.day+' | '+(people.find(p=>p.id===r.person)?.name??r.person)+' | '+(works.find(w=>w.id===r.work)?.name??r.work)+' | '+r.hours+' uur',
+  async r=>{
+   await api('/hours/records/'+r.id+'/delete',{expected:r.hours});
+   await show(path,label);
+  });
+}
 if(path==='/hours'){
  const rates=role==='directie'?await api('/finance/rates'):[];if(ticket!==epoch)return;
 
@@ -511,6 +551,14 @@ if(path==='/invoices'&&admin())form([workField,['week','Week','number']],async d
 if(path==='/billing/settings'&&admin())form([workField,['customer','Klant','text'],['g_percent','G-rekening %','number'],['vat','BTW','',[{id:'verlegd',name:'Verlegd'},{id:'21',name:'21%'},{id:'9',name:'9%'},{id:'0',name:'0%'}]],['term','Betaaltermijn dagen','number']],async d=>{const work=+d.work;await api(path,{work,customer:d.customer,g_percent:+d.g_percent,vat:d.vat,term:+d.term,expected:rows.find(r=>r.work===work)??null})},'Instellingen opslaan');
 if(path==='/finance/dashboard'){const grid=node('div',undefined,el('data'));grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px';for(const [k,v] of Object.entries(data)){const card=node('section',undefined,grid);card.style.cssText='background:white;border-radius:10px;padding:20px;border-top:4px solid #a62688';node('small',k.replace(/_cents$/,'').replaceAll('_',' '),card);node('h2',k.endsWith('_cents')&&typeof v==='number'?new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(v/100):String(v),card)}return}
 if(path==='/works'||path==='/people')return renderRecordList(path.slice(1),label,moduleRights[path.slice(1)],ticket);
+if(path==='/planning'&&moduleRights.planning?.delete){
+ lifecycleDeletePanel(el('actions'),'Jaarplanning beheren',rows,
+  r=>(works.find(w=>w.id===r.work)?.name??r.work)+' | Week '+r.week+' | '+r.count+' monteurs',
+  async r=>{
+   await api('/planning/records/delete',{work:r.work,week:r.week,expected:r.count});
+   await show(path,label);
+  });
+}
 if(path==='/planning'){node('p','Klik op een weekcel om de bezetting te wijzigen.',el('actions'));const t=node('table',undefined,el('data'));t.className='planboard';const h=node('tr',undefined,t);node('th','Werk',h);for(let w=1;w<=52;w++)node('th',String(w),h);const total=node('tr',undefined,t);node('th','Totale bezetting',total);for(let w=1;w<=52;w++)node('th',String(rows.filter(r=>r.week===w).reduce((a,r)=>a+r.count,0)),total);for(const work of works){const tr=node('tr',undefined,t);node('th',work.name,tr);for(let w=1;w<=52;w++){const old=rows.find(r=>r.work===work.id&&r.week===w)?.count??null;const td=node('td',old===null?'':String(old),tr);if(old>0)td.className='occupied';if(planner()){td.tabIndex=0;td.classList.add('editable');td.setAttribute('role','button');td.setAttribute('aria-label',work.name+' week '+w);td.onclick=run(async()=>{const v=prompt('Aantal monteurs',old??0);if(v===null)return;if(v.trim()===''||!Number.isFinite(+v)||+v<0)throw Error('Ongeldige bezetting');await api('/planning',{work:work.id,week:w,count:+v,expected:old});await show(path,label)});td.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();td.click()}}}}}return}
 if(!rows.length){node('p','Geen gegevens beschikbaar',el('data'));return}
 const cols=Object.keys(rows[0]).filter(k=>k!=='lines');const t=node('table',undefined,el('data')),head=node('tr',undefined,node('thead',undefined,t));for(const k of cols)node('th',k,head);const body=node('tbody',undefined,t);
