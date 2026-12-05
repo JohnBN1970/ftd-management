@@ -1,6 +1,8 @@
 import os,sqlite3,secrets,hashlib,time,json
 from flask import Flask,request,jsonify,abort,Response,render_template
 from werkzeug.security import generate_password_hash,check_password_hash
+import financial_rights
+import record_controls as records
 from security_headers import install
 app=Flask(__name__)
 install(app)
@@ -19,6 +21,7 @@ def init():
   init_assignments(c); init_billing(c); init_contract_billing(c); init_invoice_links(c); init_finance(c)
   from rate_levels import init_rates
   init_rates(c)
+  records.install(c)
   if 'display_name' not in {r['name'] for r in c.execute('PRAGMA table_info(users)')}:
    c.execute('ALTER TABLE users ADD COLUMN display_name TEXT')
   c.execute("UPDATE users SET display_name='Edwin' WHERE name='directie' AND (display_name IS NULL OR TRIM(display_name)='')")
@@ -32,6 +35,11 @@ def init():
   c.execute("CREATE TABLE IF NOT EXISTS role_screen_rights(role TEXT NOT NULL,screen TEXT NOT NULL,allowed INTEGER NOT NULL CHECK(allowed IN (0,1)),PRIMARY KEY(role,screen))")
   c.execute("CREATE TABLE IF NOT EXISTS role_function_rights(role TEXT NOT NULL,function TEXT NOT NULL,allowed INTEGER NOT NULL CHECK(allowed IN (0,1)),PRIMARY KEY(role,function))")
   c.execute("CREATE TABLE IF NOT EXISTS role_explicit_grants(role TEXT NOT NULL,function TEXT NOT NULL,PRIMARY KEY(role,function))")
+  # Preserve earlier explicit denials on the split actions after upgrading.
+  c.execute("""INSERT OR IGNORE INTO role_function_rights(role,function,allowed)
+      SELECT role,CASE function WHEN 'works.edit' THEN 'works.add'
+             WHEN 'invoices.edit' THEN 'invoices.delete' END,0
+      FROM role_function_rights WHERE allowed=0 AND function IN ('works.edit','invoices.edit')""")
 SCREENS=('works','people','planning','hours','invoices','ledger','dashboard','import','manage')
 ROLE_SCREEN_DEFAULTS={
  'directie':set(SCREENS),
@@ -71,6 +79,10 @@ for screen,operation,extra in (
 ):
  label,endpoints=FUNCTIONS[screen][operation]
  FUNCTIONS[screen][operation]=(label,endpoints+extra)
+for module in records.TABLES:
+ for action,label in records.LABELS.items():
+  FUNCTIONS[module][action]=(label,())
+FUNCTIONS['invoices']['delete']=('Factuurconcept verwijderen',('invoice_drafts_delete',))
 FUNCTION_ENDPOINTS={endpoint:(screen,operation) for screen,operations in FUNCTIONS.items() for operation,(_,endpoints) in operations.items() for endpoint in endpoints}
 # Field permissions use the existing expandable role matrix.
 FUNCTIONS['people']['inkoop_view']=('Inkooptarief bekijken',())
@@ -79,9 +91,14 @@ FIELD_DEFAULTS={'inkoop_view':{'directie'},'verkoop_view':{'directie','administr
 FUNCTIONS['people']['inkoop_edit']=('Inkooptarief wijzigen',())
 FUNCTIONS['people']['verkoop_edit']=('Verkooptarief wijzigen',())
 FIELD_DEFAULTS.update({'inkoop_edit':{'directie'},'verkoop_edit':{'directie'}})
+for key,label in financial_rights.LABELS.items():
+ FUNCTIONS['people'][key]=(label,())
+ FIELD_DEFAULTS[key]={'directie','administratie'} if key in ('revenue_view','totals_view') else {'directie'}
 DELEGABLE_FUNCTIONS={
  ('administratie','planning','edit'),
+ ('administratie','people','rates'), ('planner','people','rates'),
  ('planner','works','edit'),
+ ('planner','works','add'), ('planner','people','add'), ('administratie','people','add'),
  ('administratie','people','edit'),
  ('planner','people','edit'),
  ('planner','hours','edit'),
@@ -91,6 +108,9 @@ def function_permissions(c,role):
  result={}
  for screen,operations in FUNCTIONS.items():
   result[screen]={operation:(role in FIELD_DEFAULTS[operation] if screen=='people' and operation in FIELD_DEFAULTS else True) for operation in operations}
+ for module in records.TABLES:
+  for action in records.LABELS:
+   result[module][action]=role=='directie' or (module=='works' and action=='add' and role=='administratie')
  if role!='directie':
   for row in c.execute('SELECT function,allowed FROM role_function_rights WHERE role=?',(role,)):
    screen,sep,operation=row['function'].partition('.')
@@ -146,14 +166,19 @@ def tokenhash():
 def auth(*roles):
  with db() as c: u=c.execute('SELECT u.name,u.role FROM sessions s JOIN users u ON u.name=s.name WHERE s.token=? AND s.expires>? AND u.active=1',(tokenhash(),time.time())).fetchone()
  if not u: abort(401)
+ rule=FUNCTION_ENDPOINTS.get(request.endpoint)
+ if request.endpoint in ('manage_work','manage_person') and payload().get('id') is None:
+  rule=(rule[0],'add')
  if roles and u['role'] not in roles:
-  rule=FUNCTION_ENDPOINTS.get(request.endpoint)
   if not rule or (u['role'],*rule) not in DELEGABLE_FUNCTIONS: abort(403)
  if u['role']!='directie':
   with db() as c:
    permitted=screen_permissions(c,u['role'])
   if any(request.endpoint in endpoints and not permitted[screen] for screen,endpoints in SCREEN_ENDPOINTS.items()): abort(403)
-  function_rule=FUNCTION_ENDPOINTS.get(request.endpoint)
+  if request.endpoint in financial_rights.DOCUMENT_ROUTES:
+   with db() as c: fields=function_permissions(c,u['role'])['people']
+   if not all(fields[key] for key in ('revenue_view','totals_view','verkoop_view')): abort(403)
+  function_rule=rule
   if function_rule:
    screen,operation=function_rule
    with db() as c: enabled=function_permissions(c,u['role'])[screen][operation]
@@ -188,6 +213,10 @@ def login():
   screens=screen_permissions(c,u['role'])
   rights=function_permissions(c,u['role'])
   if u['role']=='uitvoerder': rights['people']['edit']=False
+  for module,name in records.TABLES.items():
+   restricted=restriction and u['role']!='directie' and 'manage_'+name in json.loads(restriction['denied'])
+   if u['role']=='uitvoerder' or restricted:
+    for action in ('edit',*records.LABELS): rights[module][action]=False
   if restriction and u['role']!='directie' and 'manage_person' in json.loads(restriction['denied']): rights['people']['edit']=False
  return jsonify(functions=rights,token=t,role=u['role'],screens=screens,display_name=(u['display_name'] if 'display_name' in u.keys() else None) or u['name'],account_name=u['name'],denied=json.loads(restriction['denied']) if restriction and u['role']!='directie' else [])
 @app.post('/logout')
@@ -195,23 +224,58 @@ def logout():
  auth()
  with db() as c: c.execute('DELETE FROM sessions WHERE token=?',(tokenhash(),))
  return jsonify(ok=True)
+def list_records(c,u,module,columns):
+ status=request.args.get('status','active')
+ if status not in ('active','archived','all'): abort(400)
+ where=['s.deleted=0']; args=[module]
+ if status!='all':
+  where.append('s.archived=?'); args.append(int(status=='archived'))
+ if u['role']=='uitvoerder':
+  if module=='works':
+   where.append('r.id IN (SELECT work FROM work_access WHERE name=?)')
+  else:
+   where.append('r.id IN (SELECT a.person FROM assignments a JOIN work_access w ON w.work=a.work WHERE w.name=?)')
+   person=own_person(c,u)
+   if person is not None: where.append('r.id=?')
+  args.append(u['name'])
+  if module=='people' and person is not None: args.append(person)
+ fields=','.join('r.'+key for key in columns)
+ if 'status' in request.args: fields+=',s.archived,s.generation'
+ query=f'SELECT {fields} FROM {module} r JOIN record_state s ON s.module=? AND s.record_id=r.id WHERE '
+ return jsonify([dict(row) for row in c.execute(query+' AND '.join(where)+' ORDER BY r.name',args)])
+
+@app.route('/records/<module>/<int:ident>/<action>',methods=['GET','POST'])
+def record_action(module,ident,action):
+ u=auth()
+ if module not in records.TABLES or action not in ('archive','activate','history','delete'): abort(404)
+ if (action=='history')!=(request.method=='GET'): abort(405)
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  rights=function_permissions(c,u['role'])[module]
+  restrictions=c.execute('SELECT denied FROM user_restrictions WHERE name=?',(u['name'],)).fetchone()
+  denied=json.loads(restrictions[0]) if restrictions and u['role']!='directie' else []
+  if (not screen_permissions(c,u['role'])[module] or not rights['view'] or not rights[action]
+      or u['role']=='uitvoerder' or module in denied or 'manage_'+records.TABLES[module] in denied): abort(403)
+  current=records.state(c,module,ident)
+  if current is None: abort(404)
+  if action=='history':
+   return jsonify([dict(r) for r in c.execute('SELECT actor,action,stamp FROM record_events WHERE generation=? ORDER BY id DESC',(current['generation'],))])
+  status=records.lifecycle(c,module,ident,action,u['name'],payload().get('generation'))
+  if status!=200: abort(status)
+ return jsonify(ok=True)
+
 @app.get('/people')
 def people():
  u=auth()
  with db() as c:
-  if u['role']=='uitvoerder':
-   person=own_person(c,u)
-   q='SELECT DISTINCT p.id,p.name FROM people p JOIN assignments a ON a.person=p.id JOIN work_access w ON w.work=a.work WHERE w.name=?'; args=(u['name'],)
-   if person is not None: q+=' AND p.id=?'; args+=(person,)
-   return jsonify([dict(r) for r in c.execute(q,args)])
   rights=function_permissions(c,u['role'])['people']
-  cols='id,name'+''.join(','+field for field in ('inkoop','verkoop') if rights[field+'_view'])
-  return jsonify([dict(r) for r in c.execute('SELECT '+cols+' FROM people ORDER BY name')])
+  cols=['id','name']+[k for k in ('inkoop','verkoop') if u['role']!='uitvoerder' and rights[k+'_view']]
+  return list_records(c,u,'people',cols)
 @app.get('/finance/rates')
 def finance_rates():
- auth('directie')
+ u=auth('directie')
  from rate_levels import director_rates
- with db() as c: return jsonify(director_rates(c))
+ with db() as c: return jsonify(financial_rights.safe_rates(director_rates(c),function_permissions(c,u['role'])['people']))
 
 @app.post('/finance/rates')
 def finance_rates_write():
@@ -227,9 +291,7 @@ def finance_rates_write():
 @app.get('/works')
 def works():
  u=auth()
- with db() as c:
-  if u['role']=='uitvoerder': return jsonify([dict(r) for r in c.execute('SELECT w.* FROM works w JOIN work_access a ON a.work=w.id WHERE a.name=? ORDER BY w.name',(u['name'],))])
-  return jsonify([dict(r) for r in c.execute('SELECT * FROM works ORDER BY name')])
+ with db() as c: return list_records(c,u,'works',['id','name'])
 @app.get('/planning')
 def planning():
  auth('directie','planner','administratie')
@@ -240,7 +302,13 @@ def mutate(fn,roles,batch=False,limit=5000):
  try:
   with db() as c:
    c.execute('BEGIN IMMEDIATE')
-   for d in rows: fn(c,d,u)
+   for d in rows:
+    if not isinstance(d,dict): abort(400)
+    for module,key in records.TABLES.items():
+     if key in d:
+      state=records.state(c,module,d[key])
+      if state and state['archived']: abort(409)
+    fn(c,d,u)
  except (ValueError,KeyError,TypeError,sqlite3.IntegrityError): abort(400)
  except RuntimeError: abort(409)
  return jsonify(ok=True,count=len(rows))
@@ -540,10 +608,14 @@ def manage_work():
  try:
   with db() as c:
    c.execute('BEGIN IMMEDIATE')
+   if d.get('id') is not None:
+    state=records.state(c,'works',d['id'])
+    if not state or state['archived'] or d.get('generation',state['generation'])!=state['generation']: abort(409)
    if d.get('id') is None: ident=c.execute('INSERT INTO works(name) VALUES(?)',(name.strip(),)).lastrowid
    else:
     ident=d['id']
     if c.execute('UPDATE works SET name=? WHERE id=? AND name=?',(name.strip(),ident,d.get('expected_name'))).rowcount!=1: abort(409)
+   records.event(c,records.state(c,'works',ident)['generation'],u['name'],'add' if d.get('id') is None else 'edit')
    c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'work manage {ident}'))
  except sqlite3.IntegrityError: abort(409)
  return jsonify(id=ident)
@@ -556,6 +628,9 @@ def manage_person():
  try:
   with db() as c:
    c.execute('BEGIN IMMEDIATE')
+   if d.get('id') is not None:
+    state=records.state(c,'people',d['id'])
+    if not state or state['archived'] or d.get('generation',state['generation'])!=state['generation']: abort(409)
    rights=function_permissions(c,u['role'])['people']
    fields=[k for k in ('inkoop','verkoop') if k in d]
    for k in fields:
@@ -571,6 +646,7 @@ def manage_person():
     current=c.execute('SELECT name,inkoop,verkoop FROM people WHERE id=?',(ident,)).fetchone()
     if current is None or current['name']!=old.get('name') or any(k not in old or current[k]!=old[k] for k in fields): abort(409)
     c.execute('UPDATE people SET name=?'+''.join(','+k+'=?' for k in fields)+' WHERE id=?',[name.strip()]+[d[k] for k in fields]+[ident])
+   records.event(c,records.state(c,'people',ident)['generation'],u['name'],'add' if d.get('id') is None else 'edit')
    c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'person manage {ident}'))
  except sqlite3.IntegrityError: abort(409)
  return jsonify(id=ident)

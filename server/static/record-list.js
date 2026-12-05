@@ -1,0 +1,81 @@
+async function renderRecordList(module, label, rights, ticket) {
+  const panel = el('actions'), output = el('data');
+  const search = node('input', undefined, node('label', 'Zoeken ', panel));
+  search.type = 'search';
+  const filter = node('select', undefined, node('label', 'Status ', panel));
+  filter.setAttribute('aria-label','Status');
+  for (const [value, title] of [['active','Actief'], ['archived','Gearchiveerd'], ['all','Alle']])
+    node('option', title, filter).value = value;
+  const editor = node('div', undefined, panel);
+  let items = [], revision = 0;
+  const captions = {name:'Naam', inkoop:'Inkooptarief', verkoop:'Verkooptarief'};
+  const actions = {archive:'Archiveren', activate:'Activeren', delete:'Verwijderen'};
+  function open(row, editable) {
+    editor.replaceChildren();
+    const form = node('form', undefined, editor);
+    for (const [key, caption] of Object.entries(captions)) {
+      if (key !== 'name' && (module !== 'people' || !rights[key+'_view'])) continue;
+      const input = node('input', undefined, node('label', caption+' ', form));
+      input.name = key;
+      input.value = row?.[key] ?? '';
+      input.readOnly = !editable || (key !== 'name' && !rights[key+'_edit']);
+      input.required = !input.readOnly;
+      if (key !== 'name') { input.type = 'number'; input.step = 'any'; input.min = '0'; }
+    }
+    if (editable) {
+      node('button','Opslaan',form).type = 'submit';
+      form.onsubmit = run(async () => {
+        const data = row ? {id:row.id, generation:row.generation, expected:row, expected_name:row.name} : {};
+        for (const input of form.querySelectorAll('input'))
+          if (!input.readOnly) data[input.name] = input.type === 'number' ? input.valueAsNumber : input.value;
+        await api('/'+module+'/manage', data);
+        await reload();
+      });
+    }
+    button(form, editable ? 'Annuleren' : 'Sluiten', () => editor.replaceChildren());
+  }
+  function draw() {
+    output.replaceChildren();
+    const table = node('table', undefined, output);
+    const head = node('tr',undefined,node('thead',undefined,table));
+    for (const caption of ['Naam','Status','Acties']) node('th',caption,head);
+    const body = node('tbody',undefined,table);
+    for (const row of items.filter(r => r.name.toLocaleLowerCase().includes(search.value.toLocaleLowerCase()))) {
+      const tr = node('tr',undefined,body);
+      node('td',row.name,tr);
+      node('td',row.archived ? 'Gearchiveerd' : 'Actief',tr);
+      const cell = node('td',undefined,tr);
+      button(cell,'Bekijken',() => open(row,false));
+      if (rights.edit && !row.archived) {
+        button(cell,'✎ Bewerken',() => open(row,true));
+        tr.ondblclick = e => { if (!e.target.closest('button')) open(row,true); };
+      }
+      for (const action of [row.archived ? 'activate' : 'archive','delete']) {
+        if (!rights[action]) continue;
+        button(cell,actions[action],async () => {
+          if (action !== 'activate' && !confirm(row.name+' '+actions[action].toLowerCase()+'?')) return;
+          await api('/records/'+module+'/'+row.id+'/'+action,{generation:row.generation});
+          await reload();
+        });
+      }
+      if (rights.history) button(cell,'Historie',async () => {
+        const events = await api('/records/'+module+'/'+row.id+'/history');
+        if (ticket !== epoch) return;
+        editor.replaceChildren();
+        node('strong','Historie · '+row.name,editor);
+        for (const event of events) node('p',event.stamp+' UTC · '+event.actor+' · '+event.action,editor);
+        if (!events.length) node('p','Geen geregistreerde wijzigingen',editor);
+      });
+    }
+  }
+  async function reload() {
+    const version = ++revision;
+    const result = await api('/'+module+'?status='+filter.value);
+    if (ticket !== epoch || version !== revision) return;
+    items = result; editor.replaceChildren(); draw();
+  }
+  if (rights.add) button(panel,'＋ Toevoegen',() => open(null,true));
+  search.oninput = draw;
+  filter.onchange = run(reload);
+  await reload();
+}
