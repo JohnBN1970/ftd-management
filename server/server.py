@@ -1501,10 +1501,27 @@ def import_upload():
    if not hmac.compare_digest(signer.loads(request.form.get('confirmation',''),max_age=600),digest): abort(409)
   except BadSignature: abort(409)
  try:
-  result=run(DB,io.BytesIO(files['personnel']) if 'personnel' in files else None,io.BytesIO(files['planning']) if 'planning' in files else None,apply)
+  result=run(DB,io.BytesIO(files['personnel']) if 'personnel' in files else None,io.BytesIO(files['planning']) if 'planning' in files else None,apply,u['name'])
  except (ValueError,KeyError,IndexError,TypeError,sqlite3.IntegrityError,zipfile.BadZipFile):
   return jsonify(error='Excel-indeling of gegevens ongeldig; niets opgeslagen'),400
  return jsonify(counts=result,applied=apply,confirmation=None if apply else signer.dumps(digest))
+@app.get('/import/history')
+def import_history():
+ auth('directie')
+ with db() as c:
+  if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_batches'").fetchone(): return jsonify([])
+  return jsonify([dict(r) for r in c.execute('SELECT id,actor,stamp,kind,reverted_at FROM import_batches ORDER BY id DESC')])
+
+@app.post('/import/<int:batch>/rollback')
+def import_rollback(batch):
+ u=auth('directie')
+ from import_original import rollback_import
+ try:
+  rollback_import(DB,batch,u['name'])
+ except (ValueError,sqlite3.IntegrityError,sqlite3.OperationalError):
+  return jsonify(error='Terugrollen niet mogelijk; geen wijzigingen opgeslagen'),409
+ return jsonify(ok=True)
+
 @app.post('/account/display-name')
 def account_display_name():
  u=auth(); d=payload(); value=d.get('display_name')
