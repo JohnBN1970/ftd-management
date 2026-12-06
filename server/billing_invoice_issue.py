@@ -35,8 +35,8 @@ def issue_reserved(c, kind, source_id, actor):
     g=int((Decimal(net)*g_percent/Decimal(100)).quantize(
         Decimal("1"),rounding=ROUND_HALF_UP))
     total=net+vat
-    seq=c.execute("SELECT COALESCE(MAX(id),0)+1 FROM invoices").fetchone()[0]
-    number=f"{date.today().year}{seq:03d}"
+    from billing import next_invoice_number
+    number=next_invoice_number(c)
     snapshot=dict(number=number,customer=settings["customer"],week=None,
         kind=kind,source=source,
         lines=[dict(description=source.get("label",source.get("description","")),
