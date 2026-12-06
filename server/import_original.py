@@ -1,6 +1,7 @@
 import argparse
 import sqlite3
 import math
+import json
 from openpyxl import load_workbook
 
 def rows(path,sheet):
@@ -17,7 +18,7 @@ def clean(v):
 def number(v):
     return type(v) in (int,float) and math.isfinite(v) and v>=0
 
-def run(db,personnel,planning,apply=False):
+def run(db,personnel,planning,apply=False,actor='import'):
     p=rows(personnel,'Personeel') if personnel is not None else []
     q=rows(planning,'2027 Planning') if planning is not None else []
     if (personnel is not None and (not p or tuple(p[0][:3])!=('Medewerker','Inkoop per uur','Verkoop per uur'))) or (planning is not None and (len(q)<2 or tuple(q[1][:3])!=('Opdrachtgever','Werk','Locatie') or tuple(q[1][4:56])!=tuple(range(1,53)))):
@@ -28,6 +29,8 @@ def run(db,personnel,planning,apply=False):
     try:
         c.execute('BEGIN IMMEDIATE')
         c.execute('CREATE TABLE IF NOT EXISTS work_source_details(work INTEGER PRIMARY KEY REFERENCES works(id),customer TEXT,project TEXT,location TEXT,category TEXT)')
+        c.execute("CREATE TABLE IF NOT EXISTS import_batches(id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL, stamp TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, kind TEXT NOT NULL, changes TEXT NOT NULL, reverted_at TEXT)")
+        changes=[]
         for r in p[1:]:
             name=clean(r[0])
             if not name: continue
@@ -35,6 +38,7 @@ def run(db,personnel,planning,apply=False):
                 counts['incomplete_rates']+=1
                 continue
             cur=c.execute('INSERT OR IGNORE INTO people(name,inkoop,verkoop) VALUES(?,?,?)',(name,r[1],r[2]))
+            if cur.rowcount: changes.append(['people',cur.lastrowid,name,r[1],r[2]])
             counts['people']+=cur.rowcount
             counts['existing']+=1-cur.rowcount
         for r in q[2:]:
@@ -43,16 +47,22 @@ def run(db,personnel,planning,apply=False):
             project,location,category=map(clean,r[1:4])
             name=' | '.join(v for v in (customer,project,location) if v)
             cur=c.execute('INSERT OR IGNORE INTO works(name) VALUES(?)',(name,))
+            if cur.rowcount: changes.append(['works',cur.lastrowid,name])
             counts['works']+=cur.rowcount
             work=c.execute('SELECT id FROM works WHERE name=?',(name,)).fetchone()[0]
-            c.execute('INSERT OR IGNORE INTO work_source_details VALUES(?,?,?,?,?)',(work,customer,project,location,category))
+            cur=c.execute('INSERT OR IGNORE INTO work_source_details VALUES(?,?,?,?,?)',(work,customer,project,location,category))
+            if cur.rowcount: changes.append(['work_source_details',work,customer,project,location,category])
             for week,v in enumerate(r[4:56],1):
                 if not clean(v): continue
                 if not number(v) or int(v)!=v: raise ValueError('Invalid staffing value in week '+str(week))
                 cur=c.execute('INSERT OR IGNORE INTO planning(work,week,count) VALUES(?,?,?)',(work,week,int(v)))
+                if cur.rowcount: changes.append(['planning',work,2027,week,int(v)])
                 counts['weeks']+=cur.rowcount
         if apply:
-            c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',('import','original workbook import'))
+            kind='combined' if personnel is not None and planning is not None else 'people' if personnel is not None else 'works'
+            batch=c.execute('INSERT INTO import_batches(actor,kind,changes) VALUES(?,?,?)',(actor,kind,json.dumps(changes))).lastrowid
+            counts['import_id']=batch
+            c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(actor,'workbook import '+str(batch)))
             c.commit()
         else: c.rollback()
         return counts
