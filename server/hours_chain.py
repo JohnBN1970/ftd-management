@@ -3,7 +3,7 @@ import math
 
 def record(c, person, work, day, hours, actor, expected=None):
     d=date.fromisoformat(day)
-    if d.isocalendar().year!=2027 or type(person) is not int or type(work) is not int or type(hours) not in (int,float) or not math.isfinite(hours) or not 0<=hours<=24: raise ValueError('Ongeldige uren')
+    if not 2020<=d.isocalendar().year<=2100 or type(person) is not int or type(work) is not int or type(hours) not in (int,float) or not math.isfinite(hours) or not 0<=hours<=24: raise ValueError('Ongeldige uren')
     if not c.in_transaction: c.execute('BEGIN IMMEDIATE')
     from lifecycle_archive import guard_active
     guard_active(c,'hours',{'person':person,'work':work,'day':day})
@@ -41,8 +41,8 @@ def record(c, person, work, day, hours, actor, expected=None):
         )
     c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(actor,f'uren {person}/{work}/{day}: {hours}'))
 
-def week_rows(c,week,actor=None):
-    start=date.fromisocalendar(2027,week,1); end=date.fromisocalendar(2027,week,7)
+def week_rows(c,week,actor=None,year=2027):
+    start=date.fromisocalendar(year,week,1); end=date.fromisocalendar(year,week,7)
     q='''WITH keys AS (SELECT person,work,day FROM assignments UNION SELECT person,work,day FROM hours) SELECT k.person,k.work,k.day,COALESCE(a.planned,0) planned,h.hours actual,h.status,h.owner FROM keys k LEFT JOIN assignments a USING(person,work,day) LEFT JOIN hours h USING(person,work,day) WHERE k.day BETWEEN ? AND ?'''
     args=[str(start),str(end)]
     if actor is not None: q+=' AND (h.owner=? OR h.owner IS NULL)'; args.append(actor)
