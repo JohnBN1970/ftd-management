@@ -24,6 +24,8 @@ def init():
   records.install(c)
   from lifecycle_archive import install as install_archive
   install_archive(c)
+  from planning_year import migrate
+  migrate(c)
   if 'display_name' not in {r['name'] for r in c.execute('PRAGMA table_info(users)')}:
    c.execute('ALTER TABLE users ADD COLUMN display_name TEXT')
   c.execute("UPDATE users SET display_name='Edwin' WHERE name='directie' AND (display_name IS NULL OR TRIM(display_name)='')")
@@ -417,17 +419,19 @@ def works():
 def delete_planning_record():
  u=auth('directie')
  d=payload()
+ from planning_year import valid_week
  work,week,expected=d.get('work'),d.get('week'),d.get('expected')
- if type(work) is not int or type(week) is not int or not 1<=week<=52: abort(400)
+ year=d.get('year',2027)
+ if type(work) is not int or not valid_week(year,week): abort(400)
  with db() as c:
   c.execute('BEGIN IMMEDIATE')
-  old=c.execute('SELECT count FROM planning WHERE work=? AND week=?',(work,week)).fetchone()
+  old=c.execute('SELECT count FROM planning WHERE work=? AND year=? AND week=?',(work,year,week)).fetchone()
   if not old: abort(404)
   if old['count']!=expected: abort(409)
-  if c.execute("SELECT 1 FROM week_locks WHERE year=2027 AND week=? AND status='closed'",(week,)).fetchone(): abort(409)
-  c.execute('DELETE FROM planning WHERE work=? AND week=?',(work,week))
+  if c.execute("SELECT 1 FROM week_locks WHERE year=? AND week=? AND status='closed'",(year,week)).fetchone(): abort(409)
+  c.execute('DELETE FROM planning WHERE work=? AND year=? AND week=?',(work,year,week))
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',
-   (u['name'],f'planning verwijderd {work}/{week}: {expected}'))
+   (u['name'],f'planning verwijderd {work}/{year}/{week}: {expected}'))
  return jsonify(ok=True)
 
 @app.post('/assignments/records/delete')
@@ -439,7 +443,7 @@ def delete_assignment_record():
  person,work,day,expected=d.get('person'),d.get('work'),d.get('day'),d.get('expected')
  if type(person) is not int or type(work) is not int or type(expected) is not int: abort(400)
  try:
-  if date.fromisoformat(day).isocalendar().year!=2027: abort(400)
+  if not 2020<=date.fromisoformat(day).isocalendar().year<=2100: abort(400)
   with db() as c:
    c.execute('BEGIN IMMEDIATE')
    assert_open(c,day)
@@ -515,7 +519,17 @@ for lifecycle_module in ('planning','assignments','hours'):
 @app.get('/planning')
 def planning():
  auth('directie','planner','administratie')
- with db() as c: return jsonify([dict(r) for r in c.execute('SELECT * FROM planning')])
+ year=request.args.get('year')
+ if year is None:
+  year=2027
+ else:
+  try: year=int(year)
+  except ValueError: abort(400)
+ if not 2020<=year<=2100: abort(400)
+ with db() as c:
+  return jsonify([dict(r) for r in c.execute(
+   'SELECT * FROM planning WHERE year=?',(year,)
+  )])
 def mutate(fn,roles,batch=False,limit=5000):
  u=auth(*roles); rows=request.get_json() if batch else [payload()]
  if not isinstance(rows,list) or len(rows)>limit: abort(400)
@@ -534,7 +548,7 @@ def mutate(fn,roles,batch=False,limit=5000):
  return jsonify(ok=True,count=len(rows))
 def plan(c,d,u):
  from mutations import change_plan
- change_plan(c,d['work'],d['week'],d['count'],d['expected'],u['name'])
+ change_plan(c,d['work'],d['week'],d['count'],d['expected'],u['name'],d.get('year',2027))
 @app.post('/planning')
 def plan_write(): return mutate(plan,('directie','planner'))
 @app.post('/planning/batch')
@@ -567,8 +581,11 @@ def hours_read():
 def week_read(week):
  auth('directie','administratie','planner')
  from hours_chain import week_rows
- if not 1<=week<=52: abort(400)
- with db() as c: return jsonify(week_rows(c,week))
+ from planning_year import valid_week
+ try: year=int(request.args.get('year',2027))
+ except (ValueError,TypeError): abort(400)
+ if not valid_week(year,week): abort(400)
+ with db() as c: return jsonify(week_rows(c,week,year=year))
 @app.post('/hours/submit')
 def hours_submit():
  u=auth('directie','administratie','uitvoerder')
@@ -579,12 +596,14 @@ def hours_submit():
  try:
   if day is not None:
    date.fromisoformat(day)
-   if date.fromisoformat(day).isocalendar().year!=2027: abort(400)
+   if not 2020<=date.fromisoformat(day).isocalendar().year<=2100: abort(400)
    start=end=day
   else:
-   if type(week) is not int or not 1<=week<=52: abort(400)
-   start=date.fromisocalendar(2027,week,1).isoformat()
-   end=date.fromisocalendar(2027,week,7).isoformat()
+   from planning_year import valid_week
+   year=d.get('year',2027)
+   if not valid_week(year,week): abort(400)
+   start=date.fromisocalendar(year,week,1).isoformat()
+   end=date.fromisocalendar(year,week,7).isoformat()
  except ValueError: abort(400)
  with db() as c:
   c.execute('BEGIN IMMEDIATE')
@@ -644,7 +663,8 @@ def week_lock_permission_write():
 @app.get('/week-locks/<int:year>/<int:week>')
 def week_lock_read(year,week):
   u=auth('directie','administratie','planner')
-  if year!=2027 or not 1<=week<=52: abort(400)
+  from planning_year import valid_week
+  if not valid_week(year,week): abort(400)
   from week_lock import can_release
   with db() as c:
    r=c.execute('SELECT * FROM week_locks WHERE year=? AND week=?',(year,week)).fetchone()

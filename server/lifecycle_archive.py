@@ -3,7 +3,7 @@
 import json
 
 MODULES = {
-    'planning': ('work', 'week'),
+    'planning': ('work', 'year', 'week'),
     'assignments': ('person', 'work', 'day'),
     'hours': ('person', 'work', 'day'),
 }
@@ -45,14 +45,24 @@ def install(c):
         ''')
 
 
+def normalize_key(module,row):
+    row=dict(row)
+    if module=='planning':
+        from planning_year import valid_week
+        row.setdefault('year',2027)
+        if not valid_week(row['year'],row['week']):
+            raise ValueError('Ongeldig planjaar of week')
+    return row
+
 def record_key(module, row):
+    row=normalize_key(module,row)
     return json.dumps(
         [row[k] for k in MODULES[module]],
         separators=(',', ':')
     )
 
 def save(c, module, row, actor):
-    snapshot = dict(row)
+    snapshot = normalize_key(module,row)
     key = record_key(module, snapshot)
     return c.execute("""
         INSERT INTO lifecycle_archive
@@ -104,6 +114,7 @@ def guard_active(c,module,row):
         raise RuntimeError('Regel is gearchiveerd; herstel eerst')
 
 def where_key(module,row):
+    row=normalize_key(module,row)
     keys=MODULES[module]
     return (
         ' AND '.join(k+'=?' for k in keys),
@@ -115,8 +126,8 @@ def check_week(c,module,row):
     if module=='planning':
         if c.execute("""
             SELECT 1 FROM week_locks
-            WHERE year=2027 AND week=? AND status='closed'
-        """,(row['week'],)).fetchone():
+            WHERE year=? AND week=? AND status='closed'
+        """,(row.get('year',2027),row['week'])).fetchone():
             raise RuntimeError('Week afgesloten')
     else:
         assert_open(c,row['day'])

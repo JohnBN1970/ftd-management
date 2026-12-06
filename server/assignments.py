@@ -7,7 +7,7 @@ def init_assignments(c):
 def assign(c, person, work, day, planned, expected, actor):
     if type(person) is not int or type(work) is not int or type(expected) is not int or type(planned) not in (int,float) or not math.isfinite(planned) or not 0<=planned<=24: raise ValueError('Ongeldige invoer')
     d=date.fromisoformat(day)
-    if d.isocalendar().year!=2027 or d.isoformat()!=day: raise ValueError('Buiten planjaar')
+    if not 2020<=d.isocalendar().year<=2100 or d.isoformat()!=day: raise ValueError('Buiten planjaar')
     if not c.in_transaction: c.execute('BEGIN IMMEDIATE')
     from lifecycle_archive import guard_active
     guard_active(c,'assignments',{'person':person,'work':work,'day':day})

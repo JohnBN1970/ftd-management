@@ -1,3 +1,4 @@
+from planning_year import valid_week
 from datetime import date
 from flask import abort
 
@@ -30,7 +31,7 @@ def can_release(c,name):
     return bool(r and r[0]==1)
 
 def close_week(c,year,week,actor):
-    if year!=2027 or not 1<=week<=52: raise ValueError('Ongeldige week')
+    if not valid_week(year,week): raise ValueError('Ongeldige week')
     if not c.in_transaction: c.execute('BEGIN IMMEDIATE')
     r=c.execute("SELECT status FROM week_locks WHERE year=? AND week=?",(year,week)).fetchone()
     if r and r[0]=='closed': raise RuntimeError('Week al afgesloten')
@@ -46,7 +47,7 @@ def close_week(c,year,week,actor):
     c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(actor,f'week closed {year}-{week}'))
 
 def release_week(c,year,week,actor,reason):
-    if year!=2027 or not 1<=week<=52 or not isinstance(reason,str) or not reason.strip(): raise ValueError('Reden verplicht')
+    if not valid_week(year,week) or not isinstance(reason,str) or not reason.strip(): raise ValueError('Reden verplicht')
     if not can_release(c,actor): abort(403)
     if not c.in_transaction: c.execute('BEGIN IMMEDIATE')
     start=date.fromisocalendar(year,week,1).isoformat()

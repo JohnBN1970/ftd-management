@@ -5,7 +5,7 @@ class WebTest(unittest.TestCase):
   with app.test_client() as c:
    r=c.get('/')
    self.assertEqual(r.status_code,200)
-   self.assertIn(b'FTD MANAGEMENT 2027',r.data)
+   self.assertIn(b'<title>FTD Management</title>',r.data)
    self.assertIn(b'Factuur aanmaken',r.data)
  def test_health(self):
   with app.test_client() as c:
