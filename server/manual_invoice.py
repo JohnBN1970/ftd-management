@@ -49,8 +49,8 @@ def issue_manual(c, data, actor):
     vat_cents = 0 if vat == "verlegd" else int((Decimal(net)*Decimal(vat)/100).quantize(Decimal("1"),rounding=ROUND_HALF_UP))
     g_cents = int((Decimal(net)*Decimal(g_percent)/100).quantize(Decimal("1"),rounding=ROUND_HALF_UP))
     total = net + vat_cents
-    sequence = c.execute("SELECT COALESCE(MAX(id),0)+1 FROM invoices").fetchone()[0]
-    number = f"{date.today().year}{sequence:03d}"
+    from billing import next_invoice_number
+    number=next_invoice_number(c)
     invoice_type = data.get("type", "overig")
     if invoice_type not in ("regie", "termijn", "overig"):
         raise ValueError("Ongeldig factuurtype")
