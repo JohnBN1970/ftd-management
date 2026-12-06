@@ -5,6 +5,19 @@ import json
 def init_billing(c):
  c.executescript('''CREATE TABLE IF NOT EXISTS billing_settings(work INTEGER PRIMARY KEY REFERENCES works(id), customer TEXT NOT NULL, g_percent INTEGER NOT NULL CHECK(g_percent BETWEEN 0 AND 100), vat TEXT NOT NULL CHECK(vat IN ('verlegd','21','9','0')), term INTEGER NOT NULL CHECK(term BETWEEN 1 AND 365)); CREATE TABLE IF NOT EXISTS invoices(id INTEGER PRIMARY KEY, number TEXT UNIQUE NOT NULL, work INTEGER NOT NULL REFERENCES works(id), issued TEXT NOT NULL, actor TEXT NOT NULL, snapshot TEXT NOT NULL); CREATE TABLE IF NOT EXISTS invoice_hours(hour_id INTEGER PRIMARY KEY REFERENCES hours(id), invoice_id INTEGER NOT NULL REFERENCES invoices(id));''')
 
+def next_invoice_number(c):
+ if not c.in_transaction: c.execute('BEGIN IMMEDIATE')
+ c.execute("CREATE TABLE IF NOT EXISTS invoice_sequences(year INTEGER PRIMARY KEY, last_number INTEGER NOT NULL)")
+ year=date.today().year
+ previous=c.execute('SELECT last_number FROM invoice_sequences WHERE year=?',(year,)).fetchone()
+ seq=previous[0] if previous else 0
+ for (number,) in c.execute('SELECT number FROM invoices WHERE number LIKE ?',(str(year)+'%',)):
+  suffix=number[4:].lstrip('-')
+  if suffix.isascii() and suffix.isdigit(): seq=max(seq,int(suffix))
+ seq+=1
+ c.execute('INSERT INTO invoice_sequences VALUES(?,?) ON CONFLICT(year) DO UPDATE SET last_number=excluded.last_number',(year,seq))
+ return f'{year}-{seq:04d}'
+
 def cents(x):
  return int((Decimal(str(x))*100).quantize(Decimal('1'),rounding=ROUND_HALF_UP))
 
@@ -24,7 +37,7 @@ def issue(c,work,week,actor,expected_ids,year=2027):
   lines.append(dict(id=r[0],day=r[1],hours=r[2],name=r[3],rate_cents=cents(r[4]),amount_cents=cents(Decimal(str(r[2]))*Decimal(str(r[4])))))
  net=sum(r['amount_cents'] for r in lines); vat=0 if s['vat']=='verlegd' else cents(Decimal(net)*Decimal(s['vat'])/10000); gross=net+vat
  g=cents(Decimal(net)*s['g_percent']/10000)
- seq=c.execute('SELECT COALESCE(MAX(id),0)+1 FROM invoices').fetchone()[0]; number=f'{date.today().year}{seq:03d}'
+ number=next_invoice_number(c)
  snap=dict(number=number,customer=s['customer'],week=week,year=year,kind='uren',lines=lines,net_cents=net,vat_cents=vat,total_cents=gross,g_cents=g,regular_cents=gross-g,vat_regime=s['vat'],term=s['term'])
  cur=c.execute('INSERT INTO invoices(number,work,issued,actor,snapshot) VALUES(?,?,?,?,?)',(number,work,str(date.today()),actor,json.dumps(snap)))
  c.executemany('INSERT INTO invoice_hours VALUES(?,?)',[(r['id'],cur.lastrowid) for r in lines]); c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(actor,'factuur '+number)); return snap
