@@ -18,9 +18,9 @@ def number(v):
     return type(v) in (int,float) and math.isfinite(v) and v>=0
 
 def run(db,personnel,planning,apply=False):
-    p=rows(personnel,'Personeel')
-    q=rows(planning,'2027 Planning')
-    if tuple(p[0][:3])!=('Medewerker','Inkoop per uur','Verkoop per uur') or tuple(q[1][:3])!=('Opdrachtgever','Werk','Locatie') or tuple(q[1][4:56])!=tuple(range(1,53)):
+    p=rows(personnel,'Personeel') if personnel is not None else []
+    q=rows(planning,'2027 Planning') if planning is not None else []
+    if (personnel is not None and (not p or tuple(p[0][:3])!=('Medewerker','Inkoop per uur','Verkoop per uur'))) or (planning is not None and (len(q)<2 or tuple(q[1][:3])!=('Opdrachtgever','Werk','Locatie') or tuple(q[1][4:56])!=tuple(range(1,53)))):
         raise ValueError('Unexpected workbook layout')
     c=sqlite3.connect(db)
     c.execute('PRAGMA foreign_keys=ON')
