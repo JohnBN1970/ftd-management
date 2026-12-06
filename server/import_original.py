@@ -55,7 +55,7 @@ def run(db,personnel,planning,apply=False,actor='import'):
             for week,v in enumerate(r[4:56],1):
                 if not clean(v): continue
                 if not number(v) or int(v)!=v: raise ValueError('Invalid staffing value in week '+str(week))
-                cur=c.execute('INSERT OR IGNORE INTO planning(work,week,count) VALUES(?,?,?)',(work,week,int(v)))
+                cur=c.execute('INSERT OR IGNORE INTO planning(work,year,week,count) VALUES(?,?,?,?)',(work,2027,week,int(v)))
                 if cur.rowcount: changes.append(['planning',work,2027,week,int(v)])
                 counts['weeks']+=cur.rowcount
         if apply:
@@ -66,6 +66,32 @@ def run(db,personnel,planning,apply=False,actor='import'):
             c.commit()
         else: c.rollback()
         return counts
+    finally:
+        c.close()
+
+def rollback_import(db, batch, actor):
+    c=sqlite3.connect(db)
+    c.execute('PRAGMA foreign_keys=ON')
+    try:
+        c.execute('BEGIN IMMEDIATE')
+        row=c.execute('SELECT changes,reverted_at FROM import_batches WHERE id=?',(batch,)).fetchone()
+        if not row or row[1]: raise ValueError('Import ontbreekt of is al teruggerold')
+        specs={
+            'people': ('id,name,inkoop,verkoop','id=?',1),
+            'works': ('id,name','id=?',1),
+            'work_source_details': ('work,customer,project,location,category','work=?',1),
+            'planning': ('work,year,week,count','work=? AND year=? AND week=?',3),
+        }
+        for item in reversed(json.loads(row[0])):
+            table,*values=item
+            cols,where,n=specs[table]
+            key=values[:n]
+            current=c.execute(f'SELECT {cols} FROM {table} WHERE {where}',key).fetchone()
+            if current!=tuple(values): raise ValueError('Importrecord is inmiddels gewijzigd')
+            c.execute(f'DELETE FROM {table} WHERE {where}',key)
+        c.execute('UPDATE import_batches SET reverted_at=CURRENT_TIMESTAMP WHERE id=?',(batch,))
+        c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(actor,'rollback import '+str(batch)))
+        c.commit()
     finally:
         c.close()
 
