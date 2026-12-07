@@ -87,6 +87,17 @@
 .rates-panel .rates-matrix tbody tr:nth-child(odd){background:#fff}
 .rates-panel .rates-matrix td:not(:first-child){text-align:right}
 .rates-panel .rates-matrix button{font-size:12px;padding:4px 7px;margin:0}
+.invoice-editor {max-width:900px;margin:16px auto;padding:clamp(16px,4vw,48px);border-radius:2px;box-shadow:0 6px 24px #0001}
+.invoice-paper-heading {grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #a62688;padding-bottom:18px}
+.invoice-paper-heading strong {font-size:26px;color:#a62688}
+.invoice-paper-heading span {font-size:24px;font-weight:700}
+.invoice-editor input,.invoice-editor select {margin:0;border:1px solid #dce1e8;border-radius:4px;background:#fff}
+.invoice-editor input:focus,.invoice-editor select:focus {outline:2px solid #a62688}
+.invoice-editor .invoice-line {border:0;border-bottom:1px solid #ddd;border-radius:0;padding:8px 0}
+.invoice-totals {grid-column:1/-1;justify-self:end;width:min(100%,360px);padding:16px 0}
+.invoice-totals p {display:flex;justify-content:space-between;gap:12px;margin:8px 0}
+.invoice-totals p:last-child {background:#a62688;color:white;padding:12px;font-weight:700}
+.invoice-editor [hidden] {display:none!important}
 </style>
 
 <style>body{margin:0;font:16px system-ui;background:#f5f5f7;color:#222}header{background:#a62688;color:white;padding:20px;font-size:24px;font-weight:bold}main{padding:20px}button,input,select{font:inherit;padding:9px;margin:4px}button{cursor:pointer}nav{background:white;padding:10px}table{border-collapse:collapse;background:white;width:100%}td,th{padding:9px;border-bottom:1px solid #ddd;text-align:left}#data{overflow:auto}#error{color:#a00}form{background:white;padding:15px;margin-bottom:12px}label{display:inline-block}small{color:#555}nav{display:flex;flex-wrap:wrap;gap:6px;align-items:center;border-radius:8px}button{border:1px solid #ddd;border-radius:6px;background:white}button:hover{background:#ead1e5}th{background:#f0e5ee;position:sticky;top:0}td button{font-size:12px;padding:4px}form{border-radius:8px}#data{max-height:70vh}table th:first-child{min-width:160px}.planboard{width:max-content;min-width:100%;border-collapse:separate;border-spacing:0;font-size:13px}.planboard td,.planboard th{min-width:30px;padding:8px 4px;text-align:center;border-bottom:1px solid #ececf0;height:24px}.planboard th:first-child{position:sticky;left:0;z-index:2;min-width:240px;max-width:240px;text-align:left;padding-left:12px;background:#fff;box-shadow:1px 0 #ddd}.planboard tr:first-child th{position:sticky;top:0;z-index:3;background:#f0e5ee}.planboard tr:nth-child(2) th{position:sticky;top:41px;z-index:3;background:#e8d5e5}.planboard tr:first-child th:first-child,.planboard tr:nth-child(2) th:first-child{z-index:4}.planboard td.occupied{background:#e5c4df;color:#672056;font-weight:600}.planboard td.editable{cursor:pointer}.planboard td.editable:hover,.planboard td.editable:focus{outline:2px solid #a62688;outline-offset:-2px;background:#f4e3ef}.planboard td:nth-child(4n+2){border-left:1px solid #dedee4}.hoursmatrix{width:auto;min-width:800px}.hoursmatrix td,.hoursmatrix th{text-align:center;padding:5px}.hoursmatrix th:first-child{text-align:left;min-width:220px;position:sticky;left:0;background:#f0e5ee}.hoursmatrix input{width:64px;text-align:right;padding:6px;border:1px solid #ddd;border-radius:4px}.hoursmatrix input:disabled{background:#e5e5e5}.hoursmatrix tr:nth-child(even){background:#fafafa}</style>
@@ -272,6 +283,8 @@ if(path==='/invoices/new'){
  layout.className='invoice-workspace';
  const f=node('form',undefined,layout);
  f.className='invoice-editor';
+ const paperHeading=node('div',undefined,f);paperHeading.className='invoice-paper-heading';
+ node('strong','FTD Management',paperHeading);node('span','FACTUUR · Concept',paperHeading);
  node('h3','Factuurgegevens',f);
  const type=node('select',undefined,node('label','Soort factuur ',f));
  for(const [value,title] of [['uren','Urenfactuur'],['regie','Regiefactuur'],['termijn','Termijnfactuur'],['overig','Overige factuur']]){const o=node('option',title,type);o.value=value}
@@ -286,11 +299,24 @@ if(path==='/invoices/new'){
  const g=node('input',undefined,node('label','G-rekening % ',f));g.type='number';g.min=0;g.max=100;g.step=1;g.value=0;
  const term=node('input',undefined,node('label','Betaaltermijn (dagen) ',f));term.type='number';term.min=1;term.max=365;term.value=30;
  node('h3','Factuurregels en bedragen',f);const lines=node('div',undefined,f);lines.className='invoice-lines';
- const addLine=()=>{const row=node('div',undefined,lines);row.className='invoice-line';const description=node('input',undefined,row);description.placeholder='Omschrijving';description.required=true;description.maxLength=1000;const amount=node('input',undefined,row);amount.placeholder='Bedrag excl. btw';amount.type='number';amount.step='0.01';amount.min=0;amount.required=type.value!=='uren';description.required=type.value!=='uren';button(row,'Verwijder',()=>{if(lines.children.length>1)row.remove()})};
- addLine();button(f,'Regel toevoegen',addLine);
+ const addLine=()=>{const row=node('div',undefined,lines);row.className='invoice-line';const description=node('input',undefined,row);description.placeholder='Omschrijving';description.required=true;description.maxLength=1000;const amount=node('input',undefined,row);amount.placeholder='Bedrag excl. btw';amount.type='number';amount.step='0.01';amount.min=0;amount.required=type.value!=='uren';description.required=type.value!=='uren';button(row,'Verwijder',()=>{if(lines.children.length>1){row.remove();refreshTotals()}})};
+ addLine();const addButton=button(f,'Regel toevoegen',()=>{addLine();refreshTotals()});
+ const totals=node('div',undefined,f);totals.className='invoice-totals';totals.setAttribute('aria-live','polite');
+ const refreshTotals=()=>{
+  totals.replaceChildren();
+  if(type.value==='uren'){node('p','Bedragen worden bij uitgifte bepaald op basis van goedgekeurde uren.',totals);return}
+  const cents=[...lines.children].reduce((sum,row)=>sum+Math.round((Number(row.children[1].value)||0)*100),0);
+  const tax=Math.round(cents*(vat.value==='verlegd'?0:Number(vat.value))/100);
+  const money=n=>new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(n/100);
+  for(const [label,value] of [['Subtotaal excl. btw',cents],[vat.value==='verlegd'?'Btw verlegd':'Btw '+vat.value+'%',tax],['Totaal incl. btw',cents+tax]]){
+   const line=node('p',undefined,totals);node('span',label,line);node('strong',money(value),line);
+  }
+ };
+ f.addEventListener('input',refreshTotals);
+ f.addEventListener('change',refreshTotals);
  const save=node('button','Factuur maken',f);save.type='submit';
  const sync=()=>{const isHours=type.value==='uren';hourFields.hidden=!isHours;customer.required=!isHours;lines.hidden=isHours;vat.parentElement.hidden=isHours;g.parentElement.hidden=isHours;term.parentElement.hidden=isHours;customer.parentElement.hidden=isHours;week.required=isHours;year.required=isHours;for(const row of lines.children){row.children[0].required=!isHours;row.children[1].required=!isHours}};
- type.onchange=sync;sync();
+ type.onchange=sync;sync();refreshTotals();
  let activeDraft=null;
  const toolbar=node('div',undefined,a);toolbar.className='invoice-draft-toolbar';toolbar.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:12px 0';
  const draftData=()=>({type:type.value,work:+project.value,customer:customer.value,vat:vat.value,g_percent:+g.value,term:+term.value,week:+week.value,year:+year.value,lines:[...lines.children].map(row=>({description:row.children[0].value,amount:row.children[1].value}))});
@@ -298,9 +324,9 @@ if(path==='/invoices/new'){
   activeDraft=d.id??null;type.value=d.type||'overig';project.value=d.work;
   customer.value=d.customer||'';vat.value=d.vat||'21';g.value=d.g_percent??0;term.value=d.term??30;week.value=d.week??1;year.value=d.year??planningYear;
   lines.replaceChildren();for(const line of d.lines||[]){addLine();const row=lines.lastElementChild;row.children[0].value=line.description;row.children[1].value=line.amount}
-  if(!lines.children.length)addLine();sync();
+  if(!lines.children.length)addLine();sync();refreshTotals();
  };
- const resetDraft=()=>{activeDraft=null;f.reset();year.value=new Date().getFullYear();type.value='overig';lines.replaceChildren();addLine();sync()};
+ const resetDraft=()=>{activeDraft=null;f.reset();year.value=new Date().getFullYear();type.value='overig';lines.replaceChildren();addLine();sync();refreshTotals()};
  button(toolbar,'Nieuw',resetDraft);
  button(toolbar,'Bewerken',()=>{if(activeDraft===null)throw Error('Selecteer eerst een concept uit de lijst hieronder');node('p','Concept '+activeDraft+' staat klaar om te bewerken.',a)});
  button(toolbar,'Kopiëren',()=>{activeDraft=null;node('p','Kopie gemaakt als nieuw concept. Klik op Concept opslaan.',a)});
