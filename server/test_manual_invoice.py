@@ -66,6 +66,19 @@ class ManualInvoiceTests(unittest.TestCase):
             self.assertTrue(pdf.startswith(b'%PDF-'))
             self.assertNotIn(b'ftd_margin_cents',pdf)
 
+    def test_visual_pdf_preserves_archived_invoice(self):
+        from documents import archive
+        settings={'name':'Test BV','address':'Teststraat 1','kvk':'123','vat':'NL123',
+                  'email':'test@example.invalid','iban':'NL00TEST','g_iban':'NL00GTEST'}
+        with self.c:
+            result=self.invoice()
+        with patch('documents.company',return_value=settings):
+            first=archive(self.c,result['number'])
+        with patch('documents.render',side_effect=AssertionError('Archived PDF must not be regenerated')):
+            second=archive(self.c,result['number'])
+        self.assertEqual(first,second)
+        self.assertTrue(first[0].startswith(b'%PDF-'))
+
     def test_rejects_invalid_invoice_type(self):
         with self.assertRaises(ValueError):
             with self.c:
