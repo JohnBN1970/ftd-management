@@ -285,6 +285,7 @@ if(path==='/invoices/new'){
  f.className='invoice-editor';
  const paperHeading=node('div',undefined,f);paperHeading.className='invoice-paper-heading';
  node('strong','FTD Management',paperHeading);node('span','FACTUUR · Concept',paperHeading);
+ node('h3','Factuurnummer wordt toegekend bij uitgifte',f);
  node('h3','Factuurgegevens',f);
  const type=node('select',undefined,node('label','Soort factuur ',f));
  for(const [value,title] of [['uren','Urenfactuur'],['regie','Regiefactuur'],['termijn','Termijnfactuur'],['overig','Overige factuur']]){const o=node('option',title,type);o.value=value}
@@ -300,15 +301,17 @@ if(path==='/invoices/new'){
  const term=node('input',undefined,node('label','Betaaltermijn (dagen) ',f));term.type='number';term.min=1;term.max=365;term.value=30;
  node('h3','Factuurregels en bedragen',f);const lines=node('div',undefined,f);lines.className='invoice-lines';
  const addLine=()=>{const row=node('div',undefined,lines);row.className='invoice-line';const description=node('input',undefined,row);description.placeholder='Omschrijving';description.required=true;description.maxLength=1000;const amount=node('input',undefined,row);amount.placeholder='Bedrag excl. btw';amount.type='number';amount.step='0.01';amount.min=0;amount.required=type.value!=='uren';description.required=type.value!=='uren';button(row,'Verwijder',()=>{if(lines.children.length>1){row.remove();refreshTotals()}})};
- addLine();const addButton=button(f,'Regel toevoegen',()=>{addLine();refreshTotals()});
+ addLine();button(f,'Regel toevoegen',()=>{addLine();refreshTotals()});
  const totals=node('div',undefined,f);totals.className='invoice-totals';totals.setAttribute('aria-live','polite');
  const refreshTotals=()=>{
   totals.replaceChildren();
   if(type.value==='uren'){node('p','Bedragen worden bij uitgifte bepaald op basis van goedgekeurde uren.',totals);return}
   const cents=[...lines.children].reduce((sum,row)=>sum+Math.round((Number(row.children[1].value)||0)*100),0);
+  node('small','Indicatieve bedragen; definitieve berekening bij uitgifte.',totals);
   const tax=Math.round(cents*(vat.value==='verlegd'?0:Number(vat.value))/100);
+  const gCents=Math.round(cents*Number(g.value)/100);
   const money=n=>new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(n/100);
-  for(const [label,value] of [['Subtotaal excl. btw',cents],[vat.value==='verlegd'?'Btw verlegd':'Btw '+vat.value+'%',tax],['Totaal incl. btw',cents+tax]]){
+  for(const [label,value] of [['Subtotaal excl. btw',cents],[vat.value==='verlegd'?'Btw verlegd':'Btw '+vat.value+'%',tax],['G-rekening',gCents],['Reguliere rekening',cents+tax-gCents],['Totaal incl. btw',cents+tax]]){
    const line=node('p',undefined,totals);node('span',label,line);node('strong',money(value),line);
   }
  };
