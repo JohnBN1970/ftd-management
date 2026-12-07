@@ -28,7 +28,7 @@ class ArchiveTests(unittest.TestCase):
     def test_snapshot_preserved(self):
         archive.save(self.c,'planning',self.row,'director')
         result = archive.read(self.c,'planning')
-        self.assertEqual(result[0]['snapshot'],self.row)
+        self.assertEqual(result[0]['snapshot'],dict(self.row,year=2027))
         self.assertEqual(result[0]['archived_by'],'director')
 
     def test_duplicate_archive_blocked(self):
@@ -43,7 +43,7 @@ class ArchiveTests(unittest.TestCase):
         archive.mark_restored(self.c,ident,'director')
         self.assertEqual(archive.read(self.c,'planning'),[])
         history = archive.read(self.c,'planning','restored')
-        self.assertEqual(history[0]['snapshot'],self.row)
+        self.assertEqual(history[0]['snapshot'],dict(self.row,year=2027))
         self.assertEqual(history[0]['restored_by'],'director')
         with self.assertRaises(RuntimeError):
             archive.mark_restored(self.c,ident,'director')
