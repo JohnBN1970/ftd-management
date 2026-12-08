@@ -27,7 +27,7 @@ def dashboard(c):
 def action_dashboard(c,today=None):
  today=today or date.today()
  rows=ledger(c,today)
- result=dashboard(c)
+ result={k:sum(r[k] for r in rows) for k in ('net_cents','total_cents','paid_cents','open_cents')} | {'invoice_count':len(rows)}
  result['overdue_cents']=sum(r['open_cents'] for r in rows if r['status']=='vervallen')
  result['overdue_count']=sum(r['status']=='vervallen' for r in rows)
  result['overdue_invoices']=[{k:r[k] for k in ('number','customer','due','open_cents')} for r in rows if r['status']=='vervallen']
@@ -50,3 +50,19 @@ def action_dashboard(c,today=None):
   weeks.append({'week':start.isoformat(),'hours':hours})
  result['weeks']=weeks
  return result
+
+
+def planning_forecast(c,year,hours_per_week=40):
+ from rate_levels import customer_rates
+ rates={r['year']:r['rate_cents'] for r in customer_rates(c)}
+ rate=rates.get(year)
+ plans={r['week']:r['n'] for r in c.execute('SELECT week,SUM(count) AS n FROM planning WHERE year=? GROUP BY week',(year,))}
+ last=date(year,12,28).isocalendar().week
+ periods=[]
+ for first in range(1,last+1,2):
+  end=min(first+1,last)
+  hours=sum(plans.get(w,0)*hours_per_week for w in range(first,end+1))
+  invoice=date.fromisocalendar(year,end,7)
+  periods.append(dict(first=first,last=end,hours=hours,net_cents=round(hours*rate) if rate is not None else None,invoice_date=invoice.isoformat(),expected_date=(invoice+timedelta(days=30)).isoformat()))
+ total=sum(p['hours'] for p in periods)
+ return dict(year=year,rate_cents=rate,hours=total,fte=total/(44*hours_per_week),periods=periods,working_weeks=44,hours_per_week=hours_per_week)
