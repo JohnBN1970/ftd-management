@@ -14,6 +14,27 @@ def amount_cents(value):
         raise ValueError("Ongeldig bedrag")
     return int((number * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
+def line_amount(line):
+    cents = amount_cents(line.get("amount"))
+    keys = ("quantity", "unit", "rate")
+    if not any(k in line for k in keys):
+        return {"amount_cents": cents}
+    if not all(k in line for k in keys):
+        raise ValueError("Onvolledige factuurregel")
+    unit = line["unit"]
+    if not isinstance(unit, str) or not unit.strip() or len(unit)>32:
+        raise ValueError("Ongeldige eenheid")
+    try:
+        quantity = Decimal(str(line["quantity"]))
+        rate = Decimal(str(line["rate"]))
+    except (InvalidOperation, ValueError):
+        raise ValueError("Ongeldig aantal of tarief")
+    if not quantity.is_finite() or not rate.is_finite() or not 0 < quantity <= 1000000 or not 0 <= rate <= 999999999:
+        raise ValueError("Ongeldig aantal of tarief")
+    if amount_cents(quantity * rate) != cents:
+        raise ValueError("Regelbedrag wijkt af")
+    return {"amount_cents": cents, "quantity": str(quantity), "unit": unit.strip(), "rate": str(rate)}
+
 def issue_manual(c, data, actor):
     """Caller owns BEGIN IMMEDIATE and rollback/commit."""
     if not c.in_transaction:
@@ -43,8 +64,7 @@ def issue_manual(c, data, actor):
         description = line.get("description")
         if not isinstance(description, str) or not description.strip() or len(description)>1000:
             raise ValueError("Omschrijving ontbreekt")
-        cents = amount_cents(line.get("amount"))
-        clean.append({"description": description.strip(), "amount_cents": cents})
+        clean.append({"description": description.strip(), **line_amount(line)})
     net = sum(x["amount_cents"] for x in clean)
     vat_cents = 0 if vat == "verlegd" else int((Decimal(net)*Decimal(vat)/100).quantize(Decimal("1"),rounding=ROUND_HALF_UP))
     g_cents = int((Decimal(net)*Decimal(g_percent)/100).quantize(Decimal("1"),rounding=ROUND_HALF_UP))
