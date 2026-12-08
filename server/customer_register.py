@@ -8,7 +8,7 @@ def install(c):
       contact TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '',
       email TEXT NOT NULL DEFAULT '', invoice_email TEXT NOT NULL DEFAULT '',
       kvk TEXT NOT NULL DEFAULT '', vat_number TEXT NOT NULL DEFAULT '',
-      term INTEGER NOT NULL DEFAULT 30 CHECK(term BETWEEN 1 AND 365),
+      term INTEGER NOT NULL DEFAULT 8 CHECK(term BETWEEN 1 AND 365),
       vat TEXT NOT NULL DEFAULT '21' CHECK(vat IN ('21','9','0','verlegd')),
       g_percent INTEGER NOT NULL DEFAULT 0 CHECK(g_percent BETWEEN 0 AND 100),
       archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)),
@@ -46,7 +46,7 @@ def save(c,d,actor):
     values=[d.get(k,'Nederland' if k=='country' else '') for k in FIELDS]
     if any(not isinstance(v,str) or len(v)>500 for v in values) or not values[0].strip():
         raise ValueError('Ongeldige klantgegevens')
-    term,vat,g=d.get('term',30),d.get('vat','21'),d.get('g_percent',0)
+    term,vat,g=d.get('term',8),d.get('vat','21'),d.get('g_percent',0)
     if type(term) is not int or not 1<=term<=365 or vat not in ('21','9','0','verlegd') or type(g) is not int or not 0<=g<=100:
         raise ValueError('Ongeldige factuurinstellingen')
     columns=FIELDS+('term','vat','g_percent')
