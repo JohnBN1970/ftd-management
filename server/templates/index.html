@@ -1297,6 +1297,20 @@ if(path==='/finance/dashboard'){
  bars('Geboekte uren per week',data.weeks.map(x=>[x.week,x.hours]),v=>num(v)+' uur');
  bars('Factuursaldo incl. btw',[['Betaald',data.paid_cents],['Open, niet verlopen',data.open_cents-data.overdue_cents],['Verlopen',data.overdue_cents]],money);
  bars('Urenstatus',[['Geboekt',data.hours_status.open.hours],['Ingediend',data.hours_status.submitted.hours],['Goedgekeurd',data.hours_status.approved.hours]],v=>num(v)+' uur');
+ for(const forecast of data.forecasts){
+ const panel=node('section',undefined,root);panel.className='dashboard-panel';
+ node('h3','Jaarprognose '+forecast.year,panel);
+ node('p',num(forecast.hours)+' geplande uren · '+num(forecast.fte)+' FTE · 44 werkweken × '+forecast.hours_per_week+' uur',panel);
+ if(forecast.rate_cents===null)node('p','Klanttarief ontbreekt. Stel het jaartarief in onder Beheer.',panel);
+ else node('p','Klanttarief '+money(forecast.rate_cents)+'/uur · geplande omzet '+money(forecast.periods.reduce((sum,p)=>sum+p.net_cents,0)),panel);
+ const wrap=node('div',undefined,panel);wrap.className='forecast-table';
+ const table=node('table',undefined,wrap),head=node('tr',undefined,table);
+ for(const name of ['Week','Uren','Verkoop excl. btw','Factuurdatum (prognose)','Ontvangst (+30 dagen)'])node('th',name,head);
+ for(const p of forecast.periods){const tr=node('tr',undefined,table);for(const v of [p.first+'–'+p.last,num(p.hours),p.net_cents===null?'—':money(p.net_cents),p.invoice_date,p.expected_date])node('td',v,tr)}
+ bars('Geplande uren per twee weken '+forecast.year,forecast.periods.map(p=>[p.first+'–'+p.last,p.hours]),v=>num(v)+' uur');
+ if(forecast.rate_cents!==null)bars('Geplande omzet per twee weken '+forecast.year,forecast.periods.map(p=>[p.first+'–'+p.last,p.net_cents]),money);
+ }
+
  return}
 
 if(path==='/works'||path==='/people')return renderRecordList(path.slice(1),label,moduleRights[path.slice(1)],ticket);
