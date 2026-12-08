@@ -1545,7 +1545,7 @@ def import_info():
 @app.post('/import')
 def import_upload():
  u=auth('directie')
- import io,zipfile,hmac,csv
+ import io,zipfile,hmac,csv,json
  from import_original import run, run_separate
  from itsdangerous import URLSafeTimedSerializer,BadSignature
  kind=request.form.get('kind','legacy')
@@ -1567,7 +1567,11 @@ def import_upload():
      if len(z.infolist())>2000 or sum(i.file_size for i in z.infolist())>30*1024*1024: abort(400)
    except zipfile.BadZipFile: abort(400)
   files.append(raw)
- digest=kind+':'+str(csv_source)+':'+str(year)+':'+':'.join(hashlib.sha256(raw).hexdigest() for raw in files)
+ try:
+  mapping=json.loads(request.form.get('mapping','{}'))
+  if not isinstance(mapping,dict) or any(not isinstance(v,str) for v in mapping.values()) or (mapping and not csv_source): abort(400)
+ except ValueError: abort(400)
+ digest=json.dumps(mapping,sort_keys=True)+':'+kind+':'+str(csv_source)+':'+str(year)+':'+':'.join(hashlib.sha256(raw).hexdigest() for raw in files)
  # Bind confirmation to the authenticated session and exact uploaded bytes.
  signer=URLSafeTimedSerializer(tokenhash(),salt='ftd-import-v1')
  apply=request.form.get('apply')=='1'
@@ -1576,7 +1580,7 @@ def import_upload():
    if not hmac.compare_digest(signer.loads(request.form.get('confirmation',''),max_age=600),digest): abort(409)
   except BadSignature: abort(409)
  try:
-  result=run(DB,io.BytesIO(files[0]),io.BytesIO(files[1]),apply) if kind=='legacy' else run_separate(DB,io.BytesIO(files[0]),kind,year,apply,u['name'],csv_source=csv_source)
+  result=run(DB,io.BytesIO(files[0]),io.BytesIO(files[1]),apply) if kind=='legacy' else run_separate(DB,io.BytesIO(files[0]),kind,year,apply,u['name'],csv_source=csv_source,mapping=mapping)
  except (ValueError,KeyError,IndexError,TypeError,sqlite3.IntegrityError,zipfile.BadZipFile,csv.Error):
   return jsonify(error='Bestandsindeling of gegevens ongeldig; niets opgeslagen'),400
  return jsonify(counts=result,applied=apply,confirmation=None if apply else signer.dumps(digest))
