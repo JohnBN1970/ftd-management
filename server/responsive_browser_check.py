@@ -2,9 +2,18 @@
 from threading import Thread
 from werkzeug.serving import make_server
 from playwright.sync_api import sync_playwright
+import tempfile
+from pathlib import Path
+import server as ftd
+from werkzeug.security import generate_password_hash
 from server import app
 
 def main():
+    temp = tempfile.TemporaryDirectory()
+    ftd.DB = str(Path(temp.name) / 'responsive.sqlite')
+    ftd.init()
+    with ftd.db() as conn:
+        conn.execute('INSERT INTO users(name,password,role) VALUES(?,?,?)', ('browser-test', generate_password_hash('local-test-password'), 'directie'))
     server = make_server("127.0.0.1", 0, app)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -40,10 +49,25 @@ def main():
                 assert columns == (1 if width == 390 else 2 if width == 768 else 3)
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 assert not errors, errors
+                page.reload()
+                page.locator('#login input[name=name]').fill('browser-test')
+                page.locator('#login input[name=password]').fill('local-test-password')
+                page.locator('#login button').click()
+                page.locator('#workspace').wait_for(state='visible')
+                for module in ('Klanten','Werken','Medewerkers','Jaarplanning','Uren','Facturatie','Debiteuren','Dashboard','Beheer'):
+                    if width == 390 and not page.locator('#nav').is_visible():
+                        page.locator('#nav-toggle').click()
+                    page.locator('#nav').get_by_role('button', name=module, exact=True).click()
+                    page.wait_for_function("(name) => document.querySelector('#heading').textContent === name", arg=module)
+                    page.wait_for_timeout(300)
+                    assert not page.locator('#error').inner_text(), (module, page.locator('#error').inner_text())
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (module, width)
+                    assert not errors, (module, errors)
                 page.close()
             browser.close()
     finally:
         server.shutdown()
+        temp.cleanup()
 
 if __name__ == "__main__":
     main()
