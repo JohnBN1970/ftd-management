@@ -77,6 +77,9 @@ def issue_manual(c, data, actor):
     snapshot = {"number":number,"customer":customer.strip(),"week":None,"kind":invoice_type,
                 "lines":clean,"net_cents":net,"vat_cents":vat_cents,"total_cents":total,
                 "g_cents":g_cents,"regular_cents":total-g_cents,"vat_regime":vat,"term":term}
+    settings = c.execute("SELECT * FROM billing_settings WHERE work=?", (work,)).fetchone()
+    if settings:
+        snapshot.update({key: settings[key] for key in ("invoice_address", "invoice_postcode", "invoice_city", "invoice_contact", "invoice_email") if key in settings.keys()})
     c.execute("INSERT INTO invoices(number,work,issued,actor,snapshot) VALUES(?,?,?,?,?)",
               (number,work,str(date.today()),actor,json.dumps(snapshot,ensure_ascii=False)))
     c.execute("INSERT INTO audit(actor,action) VALUES(?,?)",(actor,"handmatige factuur "+number))
