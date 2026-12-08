@@ -225,15 +225,13 @@ if(path==='/customers'){
  const render=()=>{list.replaceChildren();for(const c of customers.filter(c=>Boolean(c.archived)===archived.checked&&[c.name,c.city,c.email,String(c.id)].join(' ').toLowerCase().includes(search.value.toLowerCase()))){const row=node('div',undefined,list);node('strong','K'+c.id+' – '+c.name,row);node('span',' | '+c.city+' | '+links.filter(l=>l.customer===c.id).length+' werken ',row);if(!c.archived)button(row,'Bewerken',()=>edit(c));button(row,c.archived?'Herstellen':'Archiveren',async()=>{if(confirm('Klantstatus wijzigen?')){await api('/customers/'+c.id+'/archive',{revision:c.revision,archived:!c.archived});await show(path,label)}});}};
  for(const [k,l] of [['general','Algemeen'],['financial','Financieel'],['contacts','Contactpersonen'],['works','Werken']]){tabButtons[k]=button(tabs,l,()=>switchTab(k));}button(tabs,'Terug naar klanten',()=>closeEditor());
  const contactPanel=node('section',undefined,a);contactPanel.className='customer-panel';
- const showContacts=()=>{contactPanel.replaceChildren();contactPanel.hidden=!selected;if(!selected)return;node('h3','Contactpersonen – '+selected.name,contactPanel);
- const contacts=(data.contacts||[]).filter(c=>c.customer===selected.id);
- const cf=node('form',undefined,contactPanel), inputs={};let active=null;
- for(const [k,l] of Object.entries({name:'Naam',function:'Functie',phone:'Telefoon',mobile:'Mobiel',email:'E-mail'})){inputs[k]=node('input',undefined,node('label',l+' ',cf));inputs[k].maxLength=500;}inputs.name.required=true;
- inputs.role=node('select',undefined,node('label','Contacttype ',cf));for(const [v,l] of [['general','Algemeen'],['project','Project'],['billing','Facturatie']]){const o=node('option',l,inputs.role);o.value=v;}
- const fill=c=>{active=c;for(const [k,v] of Object.entries(inputs))v.value=c?.[k]??(k==='role'?'general':'');};
- button(contactPanel,'Nieuwe contactpersoon',()=>fill(null));
- for(const c of contacts){const row=node('div',undefined,contactPanel);node('span',c.name+' | '+c.email+(c.archived?' (archief)':''),row);if(!c.archived)button(row,'Bewerken',()=>fill(c));button(row,c.archived?'Herstellen':'Archiveren',async()=>{if(confirm('Contactstatus wijzigen?')){await api('/customers/'+selected.id+'/contacts',{...c,archived:!c.archived});await show(path,label)}});}
- const b=node('button','Contactpersoon opslaan',cf);b.type='submit';cf.onsubmit=run(async()=>{const d=Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value]));if(active){d.id=active.id;d.revision=active.revision;}await api('/customers/'+selected.id+'/contacts',d);await show(path,label)});fill(null);};
+ const showContacts=()=>{contactPanel.replaceChildren();contactPanel.hidden=!selected;if(!selected)return;
+ node('h3','Gekoppelde contactpersonen',contactPanel);
+ const contacts=(data.contacts||[]).filter(c=>c.customer===selected.id&&!c.archived);
+ for(const c of contacts){const row=node('div',undefined,contactPanel);node('strong',c.name,row);node('span',' | '+c.function+' | '+c.email,row);}
+ if(!contacts.length)node('p','Geen contactpersonen gekoppeld.',contactPanel);
+ button(contactPanel,'Contactpersonen beheren',()=>show('/contacts','Contactpersonen'));
+ };
  const workPanel=node('section',undefined,a);workPanel.className='customer-panel';
 const showWorks=()=>{
  workPanel.replaceChildren();workPanel.hidden=!selected;
