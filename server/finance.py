@@ -22,3 +22,31 @@ def payment(c,number,reference,day,amount,account,actor):
 
 def dashboard(c):
  rows=ledger(c); return {k:sum(r[k] for r in rows) for k in ('net_cents','total_cents','paid_cents','open_cents')} | {'overdue_cents':sum(r['open_cents'] for r in rows if r['status']=='vervallen'),'invoice_count':len(rows)}
+
+
+def action_dashboard(c,today=None):
+ today=today or date.today()
+ rows=ledger(c,today)
+ result=dashboard(c)
+ result['overdue_cents']=sum(r['open_cents'] for r in rows if r['status']=='vervallen')
+ result['overdue_count']=sum(r['status']=='vervallen' for r in rows)
+ result['overdue_invoices']=[{k:r[k] for k in ('number','customer','due','open_cents')} for r in rows if r['status']=='vervallen']
+ result['hours_status']={k:{'count':0,'hours':0} for k in ('open','submitted','approved')}
+ for r in c.execute('SELECT status,COUNT(*) AS n,COALESCE(SUM(hours),0) AS h FROM hours GROUP BY status'):
+  if r['status'] in result['hours_status']:
+   result['hours_status'][r['status']]={'count':r['n'],'hours':r['h']}
+ months=[]
+ for offset in range(11,-1,-1):
+  index=today.year*12+today.month-1-offset
+  month=f'{index//12:04d}-{index%12+1:02d}'
+  months.append({'month':month,'net_cents':sum(r['net_cents'] for r in rows if r['issued'].startswith(month))})
+ result['months']=months
+ monday=today-timedelta(days=today.weekday())
+ weeks=[]
+ for offset in range(7,-1,-1):
+  start=monday-timedelta(weeks=offset)
+  end=start+timedelta(days=6)
+  hours=c.execute('SELECT COALESCE(SUM(hours),0) FROM hours WHERE day BETWEEN ? AND ?',(str(start),str(end))).fetchone()[0]
+  weeks.append({'week':start.isoformat(),'hours':hours})
+ result['weeks']=weeks
+ return result
