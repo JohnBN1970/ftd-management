@@ -114,5 +114,66 @@ class CustomerChainTest(unittest.TestCase):
         ).fetchone()[0],0)
 
 
+    def test_multiple_contacts(self):
+        from customer_register import save_contact
+        ident=self.customer()
+        a=save_contact(self.c,ident,{
+            "name":"Administratie",
+            "role":"billing",
+            "email":"admin@example.invalid"
+        },"test")
+        b=save_contact(self.c,ident,{
+            "name":"Projectleider",
+            "role":"project"
+        },"test")
+        self.assertNotEqual(a,b)
+        link_work(self.c,1,ident,a,None,"test")
+        row=self.c.execute(
+            "SELECT invoice_contact,invoice_email FROM billing_settings WHERE work=1"
+        ).fetchone()
+        self.assertEqual(tuple(row),("Administratie","admin@example.invalid"))
+
+    def test_customer_update_sync(self):
+        ident=self.customer()
+        link_work(self.c,1,ident,None,None,"test")
+        link_work(self.c,2,ident,None,None,"test")
+        d=dict(self.c.execute(
+            "SELECT * FROM customers WHERE id=?",(ident,)
+        ).fetchone())
+        d["address"]="Nieuw adres 10"
+        d["invoice_email"]="nieuw@example.invalid"
+        save(self.c,d,"test")
+        rows=self.c.execute(
+            "SELECT invoice_address,invoice_email FROM billing_settings ORDER BY work"
+        ).fetchall()
+        self.assertEqual([tuple(r) for r in rows],[
+            ("Nieuw adres 10","nieuw@example.invalid"),
+            ("Nieuw adres 10","nieuw@example.invalid")
+        ])
+
+    def test_foreign_contact_rejected(self):
+        from customer_register import save_contact
+        a=self.customer()
+        b=save(self.c,{"name":"Andere klant"},"test")
+        contact=save_contact(self.c,b,{"name":"Contact B"},"test")
+        with self.assertRaises(ValueError):
+            link_work(self.c,1,a,contact,None,"test")
+
+    def test_rollback_after_link_blocked(self):
+        result=run_separate(
+            self.path,
+            io.BytesIO(b"Bedrijfsnaam;Plaats\nImport BV;Sliedrecht\n"),
+            "customers",apply=True,csv_source=True
+        )
+        ident=self.c.execute("SELECT id FROM customers").fetchone()[0]
+        link_work(self.c,1,ident,None,None,"test")
+        self.c.commit()
+        with self.assertRaises(ValueError):
+            rollback_batch(self.path,result["batch_id"],"test")
+        self.assertEqual(self.c.execute(
+            "SELECT COUNT(*) FROM customers"
+        ).fetchone()[0],1)
+
+
 if __name__=="__main__":
     unittest.main()
