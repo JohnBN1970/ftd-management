@@ -1011,6 +1011,15 @@ if(path==='/import'){
  const mode=node('input',undefined,f);mode.type='hidden';mode.name='kind';mode.value=kind;
  if(kind!=='people'){const l=node('label','Jaar ',f);const y=node('input',undefined,l);y.type='number';y.name='year';y.min=2020;y.max=2100;y.value=2027;y.required=true;}
  const l=node('label',kind==='people'?'Excel (blad Personeel) of CSV ':'Excel (jaarblad Planning) of CSV ',f);const i=node('input',undefined,l);i.type='file';i.accept='.xlsx,.csv';i.name='source';i.required=true;
+ button(el('actions'),'CSV-voorbeeld downloaden',()=>{
+  const year=Number(f.elements.year?.value||2027);
+  if(!Number.isInteger(year)||year<2020||year>2100)throw Error('Ongeldig jaar');
+  const jan1=new Date(Date.UTC(year,0,1)).getUTCDay();
+  const maxWeek=jan1===4||(jan1===3&&new Date(Date.UTC(year,1,29)).getUTCMonth()===1)?53:52;
+  const headers=kind==='people'?['Medewerker','Inkoop per uur','Verkoop per uur']:['Opdrachtgever','Werk','Locatie','Categorie',...(kind==='planning'?Array.from({length:maxWeek},(_,i)=>String(i+1)):[])];
+  const url=URL.createObjectURL(new Blob(['\uFEFF'+headers.join(';')+'\r\n'],{type:'text/csv;charset=utf-8'}));
+  const a=document.createElement('a');a.href=url;a.download='ftd-'+kind+'-'+year+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ });
  const b=node('button','Proefimport uitvoeren',f);b.type='submit';
  f.onsubmit=run(async()=>{b.disabled=true;el('data').replaceChildren();try{
  const body=new FormData(f);
