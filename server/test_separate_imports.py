@@ -50,6 +50,23 @@ class SeparateImports(unittest.TestCase):
         self.assertEqual(self.count('people'),0)
         self.assertEqual(import_history(self.db)[0]['rolled_back'],1)
         self.assertEqual(self.run_import('people')['people'],1)
+    def test_csv_people(self):
+        source=io.BytesIO('Medewerker;Inkoop per uur;Verkoop per uur\nTest;25,50;50,75\n'.encode('utf-8-sig'))
+        result=run_separate(self.db,source,'people',2027,True,'test',csv_source=True)
+        self.assertEqual(result['people'],1)
+        with sqlite3.connect(self.db) as c:
+            self.assertEqual(c.execute('SELECT inkoop,verkoop FROM people').fetchone(),(25.5,50.75))
+        rollback_batch(self.db,result['batch_id'],'test')
+        self.assertEqual(self.count('people'),0)
+    def test_csv_works_and_planning(self):
+        header='Opdrachtgever;Werk;Locatie;Categorie'
+        row='Klant;Werk;Plaats;Montage'
+        run_separate(self.db,io.BytesIO((header+'\n'+row+'\n').encode()),'works',2027,True,'test',csv_source=True)
+        source=io.BytesIO((header+';'+';'.join(map(str,range(1,53)))+'\n'+row+';2'+';'*51+'\n').encode())
+        result=run_separate(self.db,source,'planning',2027,True,'test',csv_source=True)
+        self.assertEqual(result['weeks'],1)
+        rollback_batch(self.db,result['batch_id'],'test')
+        self.assertEqual(self.count('planning'),0)
     def test_duplicate(self):
         self.run_import('people')
         self.assertEqual(self.run_import('people')['existing'],1)
