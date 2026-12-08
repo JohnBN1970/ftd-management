@@ -309,11 +309,26 @@ if(path==='/invoices/new'){
  const linePayload=row=>({description:row.children[0].value,amount:row.children[1].value,quantity:row.children[2].value,unit:row.children[3].value,rate:row.children[4].value});
  addLine();button(f,'Regel toevoegen',()=>{addLine();refreshTotals()});
  const totals=node('div',undefined,f);totals.className='invoice-totals';totals.setAttribute('aria-live','polite');
+ let previewTicket=0;
  const refreshTotals=()=>{
   totals.replaceChildren();
   const today=new Date();const due=new Date(today);due.setDate(due.getDate()+Number(term.value));
   datePreview.textContent='Factuurdatum (bij uitgifte): '+today.toLocaleDateString('nl-NL')+(type.value==='uren'?' | Vervaldatum volgens klantinstellingen':' | Verwachte vervaldatum: '+due.toLocaleDateString('nl-NL'));
-  if(type.value==='uren'){node('p','Bedragen worden bij uitgifte bepaald op basis van goedgekeurde uren.',totals);return}
+  const ticket=++previewTicket;
+  if(type.value==='uren'){
+   node('p','Goedgekeurde uren ophalen…',totals);
+   api('/invoices/hours-preview?work='+encodeURIComponent(project.value)+'&year='+encodeURIComponent(year.value)+'&week='+encodeURIComponent(week.value)).then(data=>{
+    if(ticket!==previewTicket||type.value!=='uren')return;
+    totals.replaceChildren();
+    const money=n=>new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(n/100);
+    const table=node('table',undefined,totals),head=node('tr',undefined,node('thead',undefined,table)),body=node('tbody',undefined,table);
+    for(const label of ['Datum','Medewerker','Uren','Tarief','Bedrag'])node('th',label,head);
+    for(const entry of data.lines){const row=node('tr',undefined,body);for(const value of [entry.day,entry.name,String(entry.hours),money(entry.rate_cents),money(entry.amount_cents)])node('td',value,row);}
+    if(!data.lines.length)node('p','Geen factureerbare uren.',totals);
+    for(const [label,key] of [['Subtotaal excl. btw','net_cents'],['Btw','vat_cents'],['G-rekening','g_cents'],['Reguliere rekening','regular_cents'],['Totaal incl. btw','total_cents']]){const row=node('p',undefined,totals);node('span',label,row);node('strong',money(data[key]),row);}
+   }).catch(()=>{if(ticket===previewTicket){totals.replaceChildren();node('p','Urenvoorcalculatie niet beschikbaar. Controleer week en klantinstellingen.',totals);}});
+   return;
+  }
   const cents=[...lines.children].reduce((sum,row)=>sum+Math.round((Number(row.children[1].value)||0)*100),0);
   node('small','Indicatieve bedragen; definitieve berekening bij uitgifte.',totals);
   const tax=Math.round(cents*(vat.value==='verlegd'?0:Number(vat.value))/100);
