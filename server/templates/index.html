@@ -277,14 +277,17 @@ if(['/planning','/assignments','/hours'].includes(path)){
 }
 
 if(path==='/invoices/new'){
- const a=el('actions'),out=el('data');const [projects,issued,drafts]=await Promise.all([api('/works'),api('/invoices'),api('/invoices/drafts?status=all')]);
+ const a=el('actions'),out=el('data');const [projects,issued,drafts,branding]=await Promise.all([api('/works'),api('/invoices'),api('/invoices/drafts?status=all'),api('/invoices/branding')]);
  if(ticket!==epoch)return;
  const layout=node('div',undefined,a);
  layout.className='invoice-workspace';
  const f=node('form',undefined,layout);
  f.className='invoice-editor';
  const paperHeading=node('div',undefined,f);paperHeading.className='invoice-paper-heading';
- node('strong','FTD Management',paperHeading);node('span','FACTUUR · Concept',paperHeading);
+ const brand=node('div',undefined,paperHeading);brand.style.cssText='display:flex;flex-direction:column;align-items:flex-start;gap:6px';
+ if(branding.logo){const logo=node('img',undefined,brand);logo.src=branding.logo;logo.alt=branding.name;logo.style.cssText='max-width:220px;max-height:120px;object-fit:contain'}
+ else node('strong',branding.name||'FTD Management',brand);
+ node('span','FACTUUR · Concept',paperHeading);
  node('h3','Factuurnummer wordt toegekend bij uitgifte',f);
  node('h3','Factuurgegevens',f);
  const type=node('select',undefined,node('label','Soort factuur ',f));
@@ -317,6 +320,10 @@ if(path==='/invoices/new'){
  };
  f.addEventListener('input',refreshTotals);
  f.addEventListener('change',refreshTotals);
+ const footer=node('div',undefined,f);footer.style.cssText='border-top:2px solid #a62688;margin-top:24px;padding-top:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;font-size:12px;white-space:pre-line';
+ const left=node('div',undefined,footer),right=node('div',undefined,footer);
+ if(branding.available){node('strong',branding.name,left);node('div',branding.address,left);node('div',[branding.phone,branding.email].filter(Boolean).join('\n'),left);node('div',['KvK '+branding.kvk,'BTW '+branding.vat,'IBAN '+branding.iban,'G-rekening '+branding.g_iban].join('\n'),right)}
+ else node('p','Bedrijfsconfiguratie ontbreekt; controleer de instellingen.',left);
  const save=node('button','Factuur maken',f);save.type='submit';
  const sync=()=>{const isHours=type.value==='uren';hourFields.hidden=!isHours;customer.required=!isHours;lines.hidden=isHours;vat.parentElement.hidden=isHours;g.parentElement.hidden=isHours;term.parentElement.hidden=isHours;customer.parentElement.hidden=isHours;week.required=isHours;year.required=isHours;for(const row of lines.children){row.children[0].required=!isHours;row.children[1].required=!isHours}};
  type.onchange=sync;sync();refreshTotals();
