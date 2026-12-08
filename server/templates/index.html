@@ -1322,6 +1322,10 @@ if(path==='/finance/dashboard'){
  plot('Verwachte ontvangsten excl. btw (EUR, +30 dagen)',forecast.periods.map(p=>[p.expected_date.slice(5),p.net_cents===null?null:p.net_cents/100]),v=>money(v*100));
  plot('Werkelijke ontvangsten (EUR)',forecast.periods.map(p=>[p.first+'–'+p.last,p.received_cents/100]),v=>money(v*100));
  plot('Geplande versus geboekte uren',forecast.periods.map(p=>[p.first+'–'+p.last,p.hours]),v=>num(v)+' uur','line',forecast.periods.map(p=>p.actual_hours));
+ const workPanel=node('details',undefined,detailRoot);workPanel.className='dashboard-panel';node('summary','Urenvoortgang per werk',workPanel);
+ const totals=new Map();for(const r of original.work_progress.filter(r=>inPeriod(r.week))){const v=totals.get(r.work)||{name:r.name,planned:0,booked:0,approved:0};for(const k of ['planned','booked','approved'])v[k]+=r[k];totals.set(r.work,v)}
+ if(!totals.size)node('p','Geen werkgegevens beschikbaar',workPanel);
+ else{const wt=node('table',undefined,node('div',undefined,workPanel));wt.parentNode.className='forecast-table';const wh=node('tr',undefined,wt);for(const n of ['Werk','Gepland','Geboekt','Goedgekeurd','Afwijking'])node('th',n,wh);for(const v of totals.values()){const tr=node('tr',undefined,wt);for(const x of [v.name,num(v.planned),num(v.booked),num(v.approved),num(v.booked-v.planned)])node('td',x,tr);if(v.booked>v.planned)tr.className='dashboard-overdue'}}
  const panel=node('details',undefined,detailRoot);panel.className='dashboard-panel';
  node('summary','Jaarprognose details '+forecast.year,panel);
  node('p','Heel jaar: '+num(forecast.hours)+' geplande uren · '+num(forecast.fte)+' FTE · 44 werkweken × '+forecast.hours_per_week+' uur',panel);
