@@ -1178,40 +1178,7 @@ if(path==='/hours'){
 refreshLock();return}
 if(false&&path==='/hours'&&role!=='planner')form([workField,personField,dayField,['hours','Uren','number']],async d=>{const work=+d.work,person=+d.person;await api(path,{work,person,day:d.day,hours:+d.hours,expected:rows.find(r=>r.work===work&&r.person===person&&r.day===d.day)?.hours??null})},'Uren opslaan');
 if(path==='/finance/ledger'&&admin())form([['number','Factuurnummer','text'],['reference','Bankreferentie','text'],dayField,['amount','Bedrag EUR','number'],['account','Rekening','',[{id:'regular',name:'Regulier'},{id:'g',name:'G-rekening'}]]],async d=>{const cents=Math.round(Number(d.amount)*100);if(cents<=0)throw Error('Bedrag moet positief zijn');if(!confirm('Betaling registreren?'))return;await api('/finance/payments',{number:d.number,reference:d.reference,day:d.day,amount_cents:cents,account:d.account})},'Betaling boeken');
-if(path==='/invoices'&&admin())form([
- workField,
- ['year','Jaar','',Array.from({length:81},(_,i)=>({
-  id:2020+i,name:String(2020+i)
- }))],
- ['week','Week','number']
-],async d=>{
- const work=+d.work,year=+d.year,week=+d.week;
- if(!Number.isInteger(year)||year<2020||year>2100||
-    !Number.isInteger(week)||week<1||
-    week>planningWeeks(year))
-  throw Error('Ongeldige jaar-weekcombinatie');
-
- const monday=isoMonday(year,week);
- const start=monday.toISOString().slice(0,10);
- monday.setUTCDate(monday.getUTCDate()+6);
- const end=monday.toISOString().slice(0,10);
-
- const billed=new Set(rows.flatMap(r=>r.lines.map(l=>l.id)));
- const eligible=(await api('/hours')).filter(r=>
-  r.work===work&&r.status==='approved'&&r.hours>0&&
-  r.day>=start&&r.day<=end&&!billed.has(r.id)
- );
-
- if(!eligible.length)
-  throw Error('Geen factureerbare uren');
-
- if(confirm(eligible.reduce((s,r)=>s+r.hours,0)+
-  ' uur definitief factureren voor '+year+
-  ' week '+week+'?'))
-  await api('/invoices',{
-   work,year,week,expected_ids:eligible.map(r=>r.id)
-  });
-},'Factuur aanmaken');
+if(path==='/invoices'&&admin())button(el('actions'),'Factuur aanmaken',()=>show('/invoices/new','Facturatie'));
 if(path==='/billing/settings'&&admin())form([workField,['customer','Klant','text'],["invoice_address","Straat en huisnummer","text"],["invoice_postcode","Postcode","text"],["invoice_city","Plaats","text"],["invoice_contact","Contactpersoon","text"],["invoice_email","Factuur-e-mailadres","text"],['g_percent','G-rekening %','number'],['vat','BTW','',[{id:'verlegd',name:'Verlegd'},{id:'21',name:'21%'},{id:'9',name:'9%'},{id:'0',name:'0%'}]],['term','Betaaltermijn dagen','number']],async d=>{const work=+d.work;await api(path,{work,customer:d.customer,invoice_address:d.invoice_address,invoice_postcode:d.invoice_postcode,invoice_city:d.invoice_city,invoice_contact:d.invoice_contact,invoice_email:d.invoice_email,g_percent:+d.g_percent,vat:d.vat,term:+d.term,expected:rows.find(r=>r.work===work)??null})},'Instellingen opslaan');
 if(path==='/finance/dashboard'){const grid=node('div',undefined,el('data'));grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px';for(const [k,v] of Object.entries(data)){const card=node('section',undefined,grid);card.style.cssText='background:white;border-radius:10px;padding:20px;border-top:4px solid #a62688';node('small',k.replace(/_cents$/,'').replaceAll('_',' '),card);node('h2',k.endsWith('_cents')&&typeof v==='number'?new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(v/100):String(v),card)}return}
 if(path==='/works'||path==='/people')return renderRecordList(path.slice(1),label,moduleRights[path.slice(1)],ticket);
