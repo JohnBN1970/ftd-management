@@ -913,6 +913,16 @@ if(x.status==='draft'&&!x.archived&&role==='directie')button(line,'Goedkeuren',a
 if(path==='/users/manage'){
  const out=el('data'),a=el('actions'),[projects,access,restrictions,staff]=await Promise.all([api('/works'),api('/work-access'),api('/users/rights'),api('/people')]);if(ticket!==epoch)return;
  if(role==='directie'&&screenRights.import!==false){const imports=node('section',undefined,a);node('h3','Gegevensimport',imports);for(const [kind,label] of [['people','Medewerkers importeren'],['works','Werken importeren'],['planning','Planning importeren']])button(imports,label,()=>{selectedImportKind=kind;return show('/import','Beheer · '+label)});}
+ const tariffs=node('section',undefined,a);node('h3','Uniform klanttarief FTD',tariffs);
+ const tariffRows=await api('/finance/customer-rates');if(ticket!==epoch)return;
+ for(const row of tariffRows)node('p',row.year+' — '+(row.rate_cents/100).toLocaleString('nl-NL',{style:'currency',currency:'EUR'})+'/uur · index '+(row.index_basis_points/100)+'%',tariffs);
+ const tf=node('form',undefined,tariffs);
+ function tariffInput(label,value,step){const l=node('label',label,tf),i=node('input',undefined,l);i.type='number';i.step=step;i.value=value;return i}
+ const yr=tariffInput('Tariefjaar',String(new Date().getFullYear()+1),'1');
+ const rate=tariffInput('Vast klanttarief (EUR/uur, leeg bij indexering)','','0.01');
+ const idx=tariffInput('Indexering ten opzichte van vorig jaar (%)','0','0.01');
+ const save=node('button','Jaartarief vastleggen',tf);save.type='submit';
+ tf.onsubmit=run(async e=>{e.preventDefault();if(!confirm('Jaartarief definitief vastleggen?'))return;await api('/finance/customer-rates',{year:Number(yr.value),rate:rate.value===''?null:Number(rate.value),index_percent:Number(idx.value)});await show(path,label)});
  const matrix=node('section',undefined,a);node('h3','Rechtenmatrix per rol en scherm',matrix);node('p','Alleen accounts met een rol krijgen deze rechten. Alle schermvinkjes zijn instelbaar door directie. Let op: bestaande serverrolgrenzen kunnen bepaalde functies nog weigeren; een aangevinkt vakje is dan geen garantie op toegang.',matrix);
  const roles=['administratie','planner','uitvoerder'],screens=[['works','Werken'],['people','Medewerkers'],['planning','Jaarplanning'],['hours','Uren'],['invoices','Facturatie'],['ledger','Debiteuren'],['dashboard','Dashboard'],['import','Gegevensimport'],['manage','Beheer']];
  const matrixData=await api('/roles/screens');if(ticket!==epoch)return;
