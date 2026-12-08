@@ -1496,6 +1496,38 @@ def billing_invoice_issue(kind,source_id):
  except (RuntimeError,sqlite3.IntegrityError): abort(409)
  return jsonify(result),201
 
+@app.get('/contacts')
+def contacts_read():
+ auth('directie','administratie')
+ from customer_register import install
+ with db() as c:
+  install(c)
+  return jsonify(contacts=[dict(r) for r in c.execute('SELECT * FROM contacts ORDER BY name,id')],links=[dict(r) for r in c.execute('SELECT * FROM contact_customer_links')],customers=[dict(r) for r in c.execute('SELECT id,name,archived FROM customers ORDER BY name')])
+
+@app.post('/contacts')
+def contacts_save():
+ u=auth('directie','administratie')
+ from customer_register import save_independent_contact
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   ident=save_independent_contact(c,payload(),u['name'])
+ except (ValueError,TypeError,sqlite3.IntegrityError): abort(409)
+ return jsonify(id=ident)
+
+@app.post('/contacts/link')
+def contacts_link():
+ u=auth('directie','administratie')
+ from customer_register import link_independent_contact
+ d=payload()
+ if type(d.get('contact')) is not int or type(d.get('customer')) is not int: abort(400)
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   link_independent_contact(c,d['contact'],d['customer'],d.get('function',''),d.get('role','general'),u['name'])
+ except (ValueError,TypeError,sqlite3.IntegrityError): abort(409)
+ return jsonify(ok=True)
+
 @app.get('/customers')
 def customers_read():
  auth('directie','administratie')
