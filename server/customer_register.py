@@ -161,6 +161,12 @@ def save_contact(c,customer,d,actor):
             raise ValueError('Ongeldige revisie')
         cur=c.execute('UPDATE customer_contacts SET '+','.join(k+'=?' for k in fields)+',archived=?,revision=revision+1 WHERE id=? AND customer=? AND revision=?',values+[int(d.get('archived',False)),ident,customer,d['revision']])
         if cur.rowcount!=1: raise ValueError('Contactpersoon gewijzigd')
+    install(c)
+    link=c.execute("SELECT contact FROM contact_customer_links WHERE legacy_id=?",(ident,)).fetchone()
+    if link:
+        c.execute("UPDATE contact_customer_links SET function=?,role=? WHERE legacy_id=?",(values[1],values[5],ident))
+        master=c.execute("SELECT * FROM contacts WHERE id=?",(link[0],)).fetchone()
+        save_independent_contact(c,dict(id=master['id'],revision=master['revision'],name=values[0],phone=values[2],mobile=values[3],email=values[4],archived=bool(d.get('archived',False))),actor)
     sync_customer(c,customer)
     c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(actor,f'customer contact save {customer} {ident}'))
     return ident
