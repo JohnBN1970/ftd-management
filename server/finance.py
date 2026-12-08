@@ -68,6 +68,7 @@ def planning_forecast(c,year,hours_per_week=40):
   start=date.fromisocalendar(year,p['first'],1)
   end=date.fromisocalendar(year,p['last'],7)
   actual=c.execute("SELECT COALESCE(SUM(h.hours),0) AS hours, COALESCE(SUM(CASE WHEN h.status='approved' THEN h.hours ELSE 0 END),0) AS approved, COALESCE(SUM(CASE WHEN pe.verkoop IS NULL THEN h.hours ELSE 0 END),0) AS missing, COALESCE(SUM(h.hours*pe.verkoop*100),0) AS cost FROM hours h LEFT JOIN people pe ON pe.id=h.person WHERE h.day BETWEEN ? AND ?",(str(start),str(end))).fetchone()
+  p['received_cents']=c.execute('SELECT COALESCE(SUM(amount_cents),0) FROM payments WHERE day BETWEEN ? AND ?',(str(start),str(end))).fetchone()[0]
   p['actual_hours']=actual['hours']
   p['approved_hours']=actual['approved']
   p['actual_sales_cents']=round(actual['hours']*rate) if rate is not None else None
