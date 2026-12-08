@@ -51,3 +51,19 @@ class FinancialChain(test_api.ApiTest):
             self.assertEqual(row['open_cents'],0)
             self.assertEqual(row['status'],'betaald')
             self.assertEqual(self.client.get('/finance/dashboard',headers=h).json['paid_cents'],38720)
+
+    def test_commercial_hours_invoice(self):
+        with server.db() as c:
+            c.execute("INSERT INTO people VALUES(1,'Synthetic person',20,40)")
+            c.execute("INSERT INTO works VALUES(1,'Synthetic work')")
+            c.execute("INSERT INTO billing_settings(work,customer,g_percent,vat,term) VALUES(1,'Synthetic customer',30,'21',30)")
+            c.execute("INSERT INTO hours(person,work,day,hours,owner,status) VALUES(1,1,'2027-01-04',8,'worker','approved')")
+            from billing import issue
+            result=issue(c,1,1,'director',[1],2027,[dict(description='Montage',quantity='6',unit='uur',rate='50',amount='300')])
+            self.assertEqual(result['net_cents'],30000)
+            self.assertEqual(result['source_hours'][0]['hours'],8)
+            self.assertEqual(result['lines'][0]['description'],'Montage')
+            self.assertNotIn('name',result['lines'][0])
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM invoice_hours').fetchone()[0],1)
+            with self.assertRaises(RuntimeError):
+                issue(c,1,1,'director',[1],2027)
