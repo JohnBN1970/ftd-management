@@ -1020,9 +1020,15 @@ if(path==='/import'){
   const url=URL.createObjectURL(new Blob(['\uFEFF'+headers.join(';')+'\r\n'],{type:'text/csv;charset=utf-8'}));
   const a=document.createElement('a');a.href=url;a.download='ftd-'+kind+'-'+year+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  });
+ const mappingFields=node('fieldset',undefined,f);mappingFields.hidden=true;
+ node('legend','CSV-kolomkoppeling (optioneel)',mappingFields);
+ const fields=kind==='people'?['Medewerker','Inkoop per uur','Verkoop per uur']:['Opdrachtgever','Werk','Locatie','Categorie'];
+ const mappingInputs=fields.map(key=>{const label=node('label',key+' ',mappingFields);const field=node('input',undefined,label);field.value=key;return field});
+ i.onchange=()=>{mappingFields.hidden=!i.files[0]?.name.toLowerCase().endsWith('.csv')};
  const b=node('button','Proefimport uitvoeren',f);b.type='submit';
  f.onsubmit=run(async()=>{b.disabled=true;el('data').replaceChildren();try{
  const body=new FormData(f);
+ if(!mappingFields.hidden)body.set('mapping',JSON.stringify(Object.fromEntries(fields.map((key,index)=>[key,mappingInputs[index].value.trim()]))));
  const upload=async()=>{const r=await fetch('/import',{method:'POST',headers:{Authorization:'Bearer '+token},body,redirect:'error'});if(!r.ok){const d=await r.json().catch(()=>({}));throw Error(d.error||'Import geweigerd: '+r.status)}return r.json()};
  const preview=await upload();const labels={people:'Nieuwe medewerkers',works:'Nieuwe werken',weeks:'Nieuwe weekregels',incomplete_rates:'Overgeslagen: ontbrekende tarieven',existing:'Bestaande regels (niet overschreven)'};
  const output=el('data');for(const [k,v] of Object.entries(preview.counts))node('p',(labels[k]||k)+': '+v,output);
