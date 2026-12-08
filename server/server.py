@@ -1043,8 +1043,8 @@ def finance_ledger():
 @app.get('/finance/dashboard')
 def finance_dashboard():
  auth('directie')
- from finance import dashboard
- with db() as c: return jsonify(dashboard(c))
+ from finance import action_dashboard
+ with db() as c: return jsonify(action_dashboard(c))
 @app.post('/finance/payments')
 def finance_payment():
  u=auth('directie','administratie'); d=payload()
