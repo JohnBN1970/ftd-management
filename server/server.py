@@ -1029,7 +1029,7 @@ def invoice_document(number,kind):
  from documents import archive,draft
  if kind not in ('invoice','weekstaat','email') or not number.isdigit(): abort(404)
  try:
-  with db() as c: data=draft(c,number) if kind=='email' else archive(c,number)[0 if kind=='invoice' else 1]
+  with db() as c: data=draft(c,number,include_weekstaat=request.args.get('weekstaat')=='1') if kind=='email' else archive(c,number)[0 if kind=='invoice' else 1]
  except ValueError: abort(404)
  ext='eml' if kind=='email' else 'pdf'
  return Response(data,mimetype='message/rfc822' if kind=='email' else 'application/pdf',headers={'Content-Disposition':f'attachment; filename="{kind}-{number}.{ext}"'})
