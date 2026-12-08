@@ -76,7 +76,7 @@ FUNCTIONS={
 }
 # Apply the same matrix restrictions to related API routes.
 for screen,operation,extra in (
- ('invoices','view',('invoice_drafts_list','billing_contracts_read','billing_settings_read','invoice_branding')),
+ ('invoices','view',('invoice_drafts_list','billing_contracts_read','billing_settings_read','invoice_branding','invoice_hours_preview')),
  ('invoices','edit',('invoice_drafts_save','invoice_drafts_delete','billing_contracts_write','billing_change_create','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','billing_settings_write')),
  ('hours','view',('week_lock_read','work_hours_report_pdf')),
  ('hours','approve',('week_lock_close',)),
@@ -774,6 +774,16 @@ def complete_invoice_draft(c,ident,number,actor):
    'number':number
   }))
  )
+
+@app.get('/invoices/hours-preview')
+def invoice_hours_preview():
+ auth('directie','administratie')
+ from billing import preview
+ try:
+  work=int(request.args['work']); week=int(request.args['week']); year=int(request.args['year'])
+  with db() as c:
+   return jsonify(preview(c,work,week,year))
+ except (ValueError,TypeError,KeyError,OverflowError): abort(400)
 
 @app.post('/invoices')
 def invoice_issue():
