@@ -1086,7 +1086,7 @@ if(path==='/import'){
   const result=await api('/import/history');
   if(ticket!==epoch)return;
   listing.replaceChildren();
-  const names={people:'Medewerkers',works:'Werken',planning:'Planning'};
+  const names={people:'Medewerkers',works:'Werken',planning:'Planning',customers:'Klanten'};
   const t=node('table',undefined,listing);
   const h=node('tr',undefined,t);
   for(const label of ['Batch','Import','Jaar','Gebruiker','Datum','Status','Actie'])node('th',label,h);
@@ -1104,22 +1104,31 @@ if(path==='/import'){
  });
  const listing=node('div',undefined,history);
  const f=node('form',undefined,el('actions'));
+ const importChoice=node('select',undefined,node('label','Importtype ',f));
+ for(const [value,title] of [['people','Medewerkers'],['works','Werken'],['planning','Planning'],['customers','Klanten']]){
+  node('option',title,importChoice).value=value;
+ }
+ importChoice.value=selectedImportKind;
+ importChoice.onchange=()=>{
+  selectedImportKind=importChoice.value;
+  show('/import','Import');
+ };
  const kind=selectedImportKind;
  const mode=node('input',undefined,f);mode.type='hidden';mode.name='kind';mode.value=kind;
- if(kind!=='people'){const l=node('label','Jaar ',f);const y=node('input',undefined,l);y.type='number';y.name='year';y.min=2020;y.max=2100;y.value=2027;y.required=true;}
- const l=node('label',kind==='people'?'Excel (blad Personeel) of CSV ':'Excel (jaarblad Planning) of CSV ',f);const i=node('input',undefined,l);i.type='file';i.accept='.xlsx,.csv';i.name='source';i.required=true;
+ if(!['people','customers'].includes(kind)){const l=node('label','Jaar ',f);const y=node('input',undefined,l);y.type='number';y.name='year';y.min=2020;y.max=2100;y.value=2027;y.required=true;}
+ const l=node('label',kind==='customers'?'Excel (blad Klanten) of CSV ':kind==='people'?'Excel (blad Personeel) of CSV ':'Excel (jaarblad Planning) of CSV ',f);const i=node('input',undefined,l);i.type='file';i.accept='.xlsx,.csv';i.name='source';i.required=true;
  button(el('actions'),'CSV-voorbeeld downloaden',()=>{
   const year=Number(f.elements.year?.value||2027);
   if(!Number.isInteger(year)||year<2020||year>2100)throw Error('Ongeldig jaar');
   const jan1=new Date(Date.UTC(year,0,1)).getUTCDay();
   const maxWeek=jan1===4||(jan1===3&&new Date(Date.UTC(year,1,29)).getUTCMonth()===1)?53:52;
-  const headers=kind==='people'?['Medewerker','Inkoop per uur','Verkoop per uur']:['Opdrachtgever','Werk','Locatie','Categorie',...(kind==='planning'?Array.from({length:maxWeek},(_,i)=>String(i+1)):[])];
+  const headers=kind==='customers'?['Bedrijfsnaam','Adres','Postcode','Plaats','Land','Contactpersoon','Telefoon','E-mail','Factuur-e-mail','KvK','BTW-nummer']:kind==='people'?['Medewerker','Inkoop per uur','Verkoop per uur']:['Opdrachtgever','Werk','Locatie','Categorie',...(kind==='planning'?Array.from({length:maxWeek},(_,i)=>String(i+1)):[])];
   const url=URL.createObjectURL(new Blob(['\uFEFF'+headers.join(';')+'\r\n'],{type:'text/csv;charset=utf-8'}));
   const a=document.createElement('a');a.href=url;a.download='ftd-'+kind+'-'+year+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  });
  const mappingFields=node('fieldset',undefined,f);mappingFields.hidden=true;
  node('legend','CSV-kolomkoppeling (optioneel)',mappingFields);
- const fields=kind==='people'?['Medewerker','Inkoop per uur','Verkoop per uur']:['Opdrachtgever','Werk','Locatie','Categorie'];
+ const fields=kind==='customers'?['Bedrijfsnaam','Adres','Postcode','Plaats','Land','Contactpersoon','Telefoon','E-mail','Factuur-e-mail','KvK','BTW-nummer']:kind==='people'?['Medewerker','Inkoop per uur','Verkoop per uur']:['Opdrachtgever','Werk','Locatie','Categorie'];
  const mappingInputs=fields.map(key=>{const label=node('label',key+' ',mappingFields);const field=node('input',undefined,label);field.value=key;return field});
  i.onchange=()=>{mappingFields.hidden=!i.files[0]?.name.toLowerCase().endsWith('.csv')};
  const b=node('button','Proefimport uitvoeren',f);b.type='submit';
@@ -1127,7 +1136,7 @@ if(path==='/import'){
  const body=new FormData(f);
  if(!mappingFields.hidden)body.set('mapping',JSON.stringify(Object.fromEntries(fields.map((key,index)=>[key,mappingInputs[index].value.trim()]))));
  const upload=async()=>{const r=await fetch('/import',{method:'POST',headers:{Authorization:'Bearer '+token},body,redirect:'error'});if(!r.ok){const d=await r.json().catch(()=>({}));throw Error(d.error||'Import geweigerd: '+r.status)}return r.json()};
- const preview=await upload();const labels={people:'Nieuwe medewerkers',works:'Nieuwe werken',weeks:'Nieuwe weekregels',incomplete_rates:'Overgeslagen: ontbrekende tarieven',existing:'Bestaande regels (niet overschreven)'};
+ const preview=await upload();const labels={customers:'Nieuwe klanten',people:'Nieuwe medewerkers',works:'Nieuwe werken',weeks:'Nieuwe weekregels',incomplete_rates:'Overgeslagen: ontbrekende tarieven',existing:'Bestaande regels (niet overschreven)'};
  const output=el('data');for(const [k,v] of Object.entries(preview.counts))node('p',(labels[k]||k)+': '+v,output);
  node('p','Proefimport: niets opgeslagen.',output);
  const confirmButton=button(output,'Definitief importeren',async()=>{if(!confirm('Deze bestanden definitief importeren?'))return;confirmButton.disabled=true;try{body.set('apply','1');body.set('confirmation',preview.confirmation);const result=await upload();output.replaceChildren();node('h3','Import voltooid',output);for(const [k,v] of Object.entries(result.counts))node('p',(labels[k]||k)+': '+v,output)}finally{confirmButton.disabled=false}});
