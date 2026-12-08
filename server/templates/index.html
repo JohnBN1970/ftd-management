@@ -336,9 +336,11 @@ if(path==='/invoices/new'){
  type.onchange=sync;sync();applyBillingSettings();
  let activeDraft=null;
  const toolbar=node('div',undefined,a);toolbar.className='invoice-draft-toolbar';toolbar.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:12px 0';
- const draftData=()=>({type:type.value,work:+project.value,customer:customer.value,vat:vat.value,g_percent:+g.value,term:+term.value,week:+week.value,year:+year.value,lines:[...lines.children].map(row=>type.value==='uren'?({description:row.children[0].value,amount:row.children[1].value}):linePayload(row))});
+ const draftData=()=>({billing_address:Object.fromEntries(Object.entries(addressFields).map(([key,field])=>[key,field.value])),type:type.value,work:+project.value,customer:customer.value,vat:vat.value,g_percent:+g.value,term:+term.value,week:+week.value,year:+year.value,lines:[...lines.children].map(row=>type.value==='uren'?({description:row.children[0].value,amount:row.children[1].value}):linePayload(row))});
  const loadDraft=d=>{
   activeDraft=d.id??null;type.value=d.type||'overig';project.value=d.work;
+  const currentAddress=billingSettings.find(b=>Number(b.work)===Number(d.work));for(const [key,field] of Object.entries(addressFields))field.value=currentAddress?.[key]??'';
+  if(d.billing_address&&Object.keys(addressFields).some(key=>d.billing_address[key]!==addressFields[key].value))alert('Factuuradres gewijzigd. Controleer het actuele adres en sla het concept opnieuw op.');
   customer.value=d.customer||'';vat.value=d.vat||'21';g.value=d.g_percent??0;term.value=d.term??30;week.value=d.week??1;year.value=d.year??planningYear;
   lines.replaceChildren();for(const line of d.lines||[]){addLine();const row=lines.lastElementChild;row.children[0].value=line.description;row.children[1].value=line.amount;row.children[2].value=line.quantity??'1';row.children[3].value=line.unit??'st';row.children[4].value=line.rate??line.amount}
   if(!lines.children.length)addLine();sync();refreshTotals();
