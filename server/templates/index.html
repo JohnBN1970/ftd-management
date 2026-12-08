@@ -261,8 +261,8 @@ if(path==='/invoices/new'){
  const f=node('form',undefined,layout);
  f.className='invoice-editor';
  const paperHeading=node('div',undefined,f);paperHeading.className='invoice-paper-heading';
- const brand=node('div',undefined,paperHeading);brand.style.cssText='display:flex;flex-direction:column;align-items:center;gap:6px';
- if(branding.logo){const logo=node('img',undefined,brand);logo.src=branding.logo;logo.alt=branding.name;logo.style.cssText='max-width:220px;max-height:120px;object-fit:contain'}
+ const brand=node('div',undefined,paperHeading);brand.classList.add('invoice-brand');
+ if(branding.logo){const logo=node('img',undefined,brand);logo.src=branding.logo;logo.alt=branding.name;logo.classList.add('invoice-logo')}
  else node('strong',branding.name||'FTD Management',brand);
  node('span','FACTUUR · Concept',paperHeading);
  node('h3','Factuurnummer wordt toegekend bij uitgifte',f);
@@ -310,7 +310,7 @@ const vat=node('select',undefined,node('label','BTW ',f));for(const v of ['21','
  const gToggle=node('input',undefined,node('label','G-rekening gebruiken ',f));gToggle.type='checkbox';const g=node('input',undefined,node('label','G-rekening % ',f));g.type='number';g.min=0;g.max=100;g.step=1;g.value=0;
  const term=node('input',undefined,node('label','Betaaltermijn (dagen) ',f));term.type='number';term.min=1;term.max=365;term.value=30;
  node('h3','Factuurregels en bedragen',f);const lines=node('div',undefined,f);lines.className='invoice-lines';
- const addLine=()=>{const row=node('div',undefined,lines);row.className='invoice-line';row.style.gridTemplateColumns='repeat(auto-fit,minmax(100px,1fr))';const description=node('input',undefined,row);description.placeholder='Omschrijving';description.maxLength=1000;const amount=node('input',undefined,row);amount.placeholder='Regelbedrag';amount.type='number';amount.readOnly=true;amount.step='0.01';const quantity=node('input',undefined,row);quantity.type='number';quantity.min='0.001';quantity.step='0.001';quantity.value='1';quantity.setAttribute('aria-label','Aantal');const unit=node('input',undefined,row);unit.value='st';unit.maxLength=32;unit.setAttribute('aria-label','Eenheid');const rate=node('input',undefined,row);rate.type='number';rate.min=0;rate.step='0.01';rate.setAttribute('aria-label','Tarief');for(const field of [quantity,rate])field.addEventListener('input',()=>{amount.value=(Math.round(Number(quantity.value)*Number(rate.value)*100)/100).toFixed(2)});button(row,'Verwijder',()=>{if(lines.children.length>1){row.remove();refreshTotals()}})};
+ const addLine=()=>{const row=node('div',undefined,lines);row.className='invoice-line';row.classList.add('invoice-line-fields');const description=node('input',undefined,row);description.placeholder='Omschrijving';description.maxLength=1000;const amount=node('input',undefined,row);amount.placeholder='Regelbedrag';amount.type='number';amount.readOnly=true;amount.step='0.01';const quantity=node('input',undefined,row);quantity.type='number';quantity.min='0.001';quantity.step='0.001';quantity.value='1';quantity.setAttribute('aria-label','Aantal');const unit=node('input',undefined,row);unit.value='st';unit.maxLength=32;unit.setAttribute('aria-label','Eenheid');const rate=node('input',undefined,row);rate.type='number';rate.min=0;rate.step='0.01';rate.setAttribute('aria-label','Tarief');for(const field of [quantity,rate])field.addEventListener('input',()=>{amount.value=(Math.round(Number(quantity.value)*Number(rate.value)*100)/100).toFixed(2)});button(row,'Verwijder',()=>{if(lines.children.length>1){row.remove();refreshTotals()}})};
  const linePayload=row=>({description:row.children[0].value,amount:row.children[1].value,quantity:row.children[2].value,unit:row.children[3].value,rate:row.children[4].value});
  addLine();button(f,'Regel toevoegen',()=>{addLine();refreshTotals()});
  const totals=node('div',undefined,f);totals.className='invoice-totals';totals.setAttribute('aria-live','polite');
@@ -333,7 +333,7 @@ const vat=node('select',undefined,node('label','BTW ',f));for(const v of ['21','
  };
  f.addEventListener('input',refreshTotals);
  f.addEventListener('change',refreshTotals);
- const footer=node('div',undefined,f);footer.style.cssText='border-top:2px solid #a62688;margin-top:24px;padding-top:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;font-size:12px;white-space:pre-line';
+ const footer=node('div',undefined,f);footer.classList.add('invoice-footer');
  const left=node('div',undefined,footer),right=node('div',undefined,footer);
  const gFooter=node('div',undefined,right);gFooter.hidden=true;if(branding.available){node('strong',branding.name,left);node('div',branding.address,left);node('div',[branding.phone,branding.email].filter(Boolean).join('\n'),left);node('div',['KvK '+branding.kvk,'BTW '+branding.vat,'IBAN '+branding.iban].join('\n'),right);gFooter.textContent='G-rekening '+branding.g_iban}
  else node('p','Bedrijfsconfiguratie ontbreekt; controleer de instellingen.',left);
@@ -348,7 +348,7 @@ const vat=node('select',undefined,node('label','BTW ',f));for(const v of ['21','
  project.addEventListener('change',applyBillingSettings);
  type.onchange=()=>{sync();loadHours()};for(const field of [project,year,week])field.addEventListener('change',loadHours);sync();applyBillingSettings();
  let activeDraft=null;
- const toolbar=node('div',undefined,a);toolbar.className='invoice-draft-toolbar';toolbar.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:12px 0';
+ const toolbar=node('div',undefined,a);toolbar.className='invoice-draft-toolbar';toolbar.classList.add('draft-toolbar-layout');
  const draftData=()=>({billing_address:Object.fromEntries(Object.entries(addressFields).map(([key,field])=>[key,field.value])),type:type.value,work:+project.value,customer:customer.value,vat:vat.value,g_percent:gToggle.checked?+g.value:0,term:+term.value,week:+week.value,year:+year.value,lines:[...lines.children].map(row=>linePayload(row))});
  const loadDraft=d=>{
   activeDraft=d.id??null;type.value=d.type||'overig';project.value=d.work;
@@ -439,7 +439,7 @@ const vat=node('select',undefined,node('label','BTW ',f));for(const v of ['21','
      loadDraft(d);
     };
 
-    line.style.cursor='pointer';
+    line.classList.add('clickable-row');
 
     button(line,'Kopieren',()=>{
      loadDraft(d);
@@ -625,7 +625,7 @@ if(path==='/billing/contracts'){
  }
  const contractRows=[];
  for(const c of contracts){
-  const section=node('section',undefined,out);section.style.cssText='background:white;padding:12px;margin:12px 0;border-radius:8px';
+  const section=node('section',undefined,out);section.classList.add('content-card');
   node('h3',(projects.find(w=>w.id===c.work)?.name||'Werk '+c.work)+' — '+c.mode,section);
   node('p','Aanneemsom: € '+(c.fixed_price_cents/100).toFixed(2),section);
   contractRows.push([section,c]);
@@ -840,7 +840,7 @@ if(path==='/billing/contracts'){
      if(e.target.closest('button,input,form'))return;
      edit();
     };
-    line.style.cursor='pointer';
+    line.classList.add('clickable-row');
    }
 
    if(canDelete){
@@ -892,7 +892,7 @@ if(path==='/users/manage'){
  const details=node('p','Klik op een schermnaam om de onderliggende functies te openen.',matrix);
  const table=node('table',undefined,matrix),head=node('tr',undefined,table);node('th','Scherm',head);for(const r of roles)node('th',r,head);
  for(const [key,title] of screens){const tr=node('tr',undefined,table),titleCell=node('td',undefined,tr),toggle=node('button','▸ '+title,titleCell);toggle.type='button';
- const subrows=[];for(const [operation,caption] of Object.entries(functionData.labels[key]||{})){const sub=node('tr',undefined,table);sub.hidden=true;subrows.push(sub);const labelCell=node('td','    ↳ '+caption,sub);labelCell.style.paddingLeft='30px';for(const r of roles){const cell=node('td',undefined,sub),check=node('input',undefined,cell);check.type='checkbox';check.checked=!!functionData.rights[r][key][operation];check.disabled=!matrixData[r][key];check.onchange=run(async()=>{check.disabled=true;try{await api('/roles/functions',{role:r,screen:key,function:operation,allowed:check.checked})}catch(err){check.checked=!check.checked;throw err}finally{check.disabled=!matrixData[r][key]}})}}
+ const subrows=[];for(const [operation,caption] of Object.entries(functionData.labels[key]||{})){const sub=node('tr',undefined,table);sub.hidden=true;subrows.push(sub);const labelCell=node('td','    ↳ '+caption,sub);labelCell.classList.add('permission-subrow');for(const r of roles){const cell=node('td',undefined,sub),check=node('input',undefined,cell);check.type='checkbox';check.checked=!!functionData.rights[r][key][operation];check.disabled=!matrixData[r][key];check.onchange=run(async()=>{check.disabled=true;try{await api('/roles/functions',{role:r,screen:key,function:operation,allowed:check.checked})}catch(err){check.checked=!check.checked;throw err}finally{check.disabled=!matrixData[r][key]}})}}
  toggle.onclick=()=>{const open=subrows.some(row=>row.hidden);for(const row of subrows)row.hidden=!open;toggle.textContent=(open?'▾ ':'▸ ')+title};
  functionRows[key]=subrows;
  for(const r of roles){const cell=node('td',undefined,tr),box=node('input',undefined,cell);box.type='checkbox';box.checked=!!matrixData[r][key];box.disabled=false;box.onchange=run(async()=>{box.disabled=true;try{await api('/roles/screens',{role:r,screen:key,allowed:box.checked});matrixData[r][key]=box.checked;for(const sub of functionRows[key]){const index=roles.indexOf(r)+1;sub.children[index].querySelector('input').disabled=!box.checked}}catch(e){box.checked=!box.checked;throw e}finally{box.disabled=false}})}}
@@ -1126,13 +1126,13 @@ if(path==='/hours'){
  const extraPairs=new Map();
  const toggle=button(a,'Toon tarieven & marges',()=>{rateMode=!rateMode;toggle.textContent=rateMode?'Toon uren':'Toon tarieven & marges';draw()});
  const modeSelect=node('select',undefined,a);modeSelect.setAttribute('aria-label','Invoermodus');for(const [v,label] of [['actual','Werkelijke uren invoeren'],['plan','Inzet plannen']]){const o=node('option',label,modeSelect);o.value=v}modeSelect.onchange=()=>{entryMode=modeSelect.value;draw()};
- const legend=node('span',undefined,a);legend.setAttribute('aria-label','Legenda urenafwijking');legend.style.display='inline-flex';legend.style.gap='10px';legend.style.alignItems='center';legend.style.flexWrap='wrap';
+ const legend=node('span',undefined,a);legend.setAttribute('aria-label','Legenda urenafwijking');legend.classList.add('hours-legend');
  for(const [label,color] of [['Overschrijding','#b42318'],['Onder planning','#8a6d00'],['Op schema','#16703a']]){const item=node('span',undefined,legend);item.style.color=color;item.style.fontWeight='bold';node('span','● '+label,item)}
  if(role!=='planner'){
   button(a,'Dag indienen',async()=>{if(dirty||planDirty)throw Error('Sla eerst alle wijzigingen op');const d=prompt('Datum indienen (JJJJ-MM-DD)');if(!d)return;await api('/hours/submit',{day:d});await show('/hours','Uren')});
   button(a,'Week indienen',async()=>{if(dirty||planDirty)throw Error('Sla eerst alle wijzigingen op');const start=isoMonday(planningYear,Number(week.value));const end=new Date(start);end.setUTCDate(end.getUTCDate()+6);const from=start.toISOString().slice(0,10),to=end.toISOString().slice(0,10);const open=rows.filter(r=>r.day>=from&&r.day<=to&&r.status==='open'&&r.owner===accountName);if(!open.length)throw Error('Er zijn geen geregistreerde uren om in te dienen voor week '+week.value+'. Vul eerst de werkelijk gewerkte uren in.');if(!confirm(open.length+' eigen open urenregistratie(s) van week '+week.value+' indienen en vergrendelen?'))return;await api('/hours/submit',{year:planningYear,week:Number(week.value)});await show('/hours','Uren')});
  }
- const approvalActions=node('div',undefined,a);approvalActions.style.display='flex';approvalActions.style.flexWrap='wrap';approvalActions.style.gap='6px';
+ const approvalActions=node('div',undefined,a);approvalActions.classList.add('action-toolbar');
  const refreshApprovals=async()=>{
   approvalActions.replaceChildren();
   if(role!=='directie'&&role!=='administratie')return;
@@ -1223,7 +1223,7 @@ if(path==='/hours'){
  cells.forEach(c=>{c.pi.onchange=()=>saveCell(c,'plan');c.i.onchange=()=>saveCell(c,'actual')});
 
  if(planner()&&lockState.status!=='closed'){
-  const editor=node('div',undefined,out);out.insertBefore(editor,t);editor.style.display='flex';editor.style.gap='6px';editor.style.flexWrap='wrap';
+  const editor=node('div',undefined,out);out.insertBefore(editor,t);editor.classList.add('action-toolbar');
   const personSelect=node('select',undefined,editor);node('option','Medewerker kiezen',personSelect).value='';for(const p of people.filter(x=>!x.archived)){const o=node('option',p.name,personSelect);o.value=p.id}
   const workSelect=node('select',undefined,editor);node('option','Werk kiezen',workSelect).value='';for(const w of works.filter(x=>!x.archived)){const o=node('option',w.name,workSelect);o.value=w.id}if(ws.value)workSelect.value=ws.value;workSelect.onchange=()=>{};
   button(editor,'+ Toevoegen',()=>{if(dirty||planDirty)throw Error('Sla eerst de gewijzigde uren en planning op');const person=+personSelect.value,work=+workSelect.value;if(!person||!work)throw Error('Selecteer medewerker en werk');const key=person+'/'+work;if(pairs.has(key))throw Error('Deze medewerker en dit werk staan al in de matrix');extraPairs.set(key,{person,work,day:days[0]});draw()});
@@ -1241,11 +1241,11 @@ if(false&&path==='/hours'&&role!=='planner')form([workField,personField,dayField
 if(path==='/finance/ledger'&&admin())form([['number','Factuurnummer','text'],['reference','Bankreferentie','text'],dayField,['amount','Bedrag EUR','number'],['account','Rekening','',[{id:'regular',name:'Regulier'},{id:'g',name:'G-rekening'}]]],async d=>{const cents=Math.round(Number(d.amount)*100);if(cents<=0)throw Error('Bedrag moet positief zijn');if(!confirm('Betaling registreren?'))return;await api('/finance/payments',{number:d.number,reference:d.reference,day:d.day,amount_cents:cents,account:d.account})},'Betaling boeken');
 if(path==='/invoices'&&admin())button(el('actions'),'Factuur aanmaken',()=>show('/invoices/new','Facturatie'));
 if(path==='/billing/settings'&&admin())form([workField,['customer','Klant','text'],["invoice_address","Straat en huisnummer","text"],["invoice_postcode","Postcode","text"],["invoice_city","Plaats","text"],["invoice_contact","Contactpersoon","text"],["invoice_email","Factuur-e-mailadres","text"],['g_percent','G-rekening %','number'],['vat','BTW','',[{id:'verlegd',name:'Verlegd'},{id:'21',name:'21%'},{id:'9',name:'9%'},{id:'0',name:'0%'}]],['term','Betaaltermijn dagen','number']],async d=>{const work=+d.work;await api(path,{work,customer:d.customer,invoice_address:d.invoice_address,invoice_postcode:d.invoice_postcode,invoice_city:d.invoice_city,invoice_contact:d.invoice_contact,invoice_email:d.invoice_email,g_percent:+d.g_percent,vat:d.vat,term:+d.term,expected:rows.find(r=>r.work===work)??null})},'Instellingen opslaan');
-if(path==='/finance/dashboard'){const grid=node('div',undefined,el('data'));grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px';for(const [k,v] of Object.entries(data)){const card=node('section',undefined,grid);card.style.cssText='background:white;border-radius:10px;padding:20px;border-top:4px solid #a62688';node('small',k.replace(/_cents$/,'').replaceAll('_',' '),card);node('h2',k.endsWith('_cents')&&typeof v==='number'?new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(v/100):String(v),card)}return}
+if(path==='/finance/dashboard'){const grid=node('div',undefined,el('data'));grid.classList.add('dashboard-grid');for(const [k,v] of Object.entries(data)){const card=node('section',undefined,grid);card.classList.add('dashboard-card');node('small',k.replace(/_cents$/,'').replaceAll('_',' '),card);node('h2',k.endsWith('_cents')&&typeof v==='number'?new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(v/100):String(v),card)}return}
 if(path==='/works'||path==='/people')return renderRecordList(path.slice(1),label,moduleRights[path.slice(1)],ticket);
 if(path==='/planning'){
  const filters=node('div',undefined,el('actions'));
- filters.style.cssText='display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:12px 0';
+ filters.classList.add('filter-toolbar');
 
  node('span','Jaar',filters);
  const yearFilter=node('select',undefined,filters);
