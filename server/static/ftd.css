@@ -168,3 +168,16 @@ button{min-height:44px}
 .filter-toolbar{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:12px 0}
 .invoice-line-fields{grid-template-columns:repeat(auto-fit,minmax(min(100%,100px),1fr))}.invoice-footer{grid-column:1/-1;overflow-wrap:anywhere}.invoice-logo{width:auto;max-width:min(100%,220px)}.clickable-row{cursor:pointer}.permission-subrow{padding-left:30px}.hours-legend{display:inline-flex;gap:10px;align-items:center;flex-wrap:wrap}.action-toolbar{display:flex;gap:6px;flex-wrap:wrap}.dashboard-card{min-width:0;overflow-wrap:anywhere}
 @media(max-width:640px){.invoice-line-fields{grid-template-columns:1fr}.dashboard-grid{grid-template-columns:1fr}.invoice-footer{grid-template-columns:1fr}}
+
+/* Customer workspace */
+.customer-toolbar,.customer-tabs{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 16px}
+.customer-toolbar input:not([type=checkbox]){width:min(100%,340px)}
+.customer-tabs button[aria-pressed=true]{background:#96227e;color:white;border-color:#96227e}
+.customer-editor,.customer-panel{max-width:1000px}
+.customer-editor .customer-fields{grid-template-columns:repeat(12,minmax(0,1fr));gap:16px}
+.customer-fields>label{grid-column:span 6;min-width:0}
+.customer-fields>label[data-field=name],.customer-fields>label[data-field=address]{grid-column:span 12}
+.customer-fields>label[data-field=postcode],.customer-fields>label[data-field=term],.customer-fields>label[data-field=vat],.customer-fields>label[data-field=g_percent]{grid-column:span 3}
+.customer-fields>label[data-field=city]{grid-column:span 9}
+.customer-list:empty::after{content:"Geen klanten gevonden";display:block;padding:16px}
+@media(max-width:640px){.customer-editor .customer-fields{grid-template-columns:minmax(0,1fr)}.customer-fields>label[data-field]{grid-column:1}.customer-tabs button{flex:1 1 42%}}
