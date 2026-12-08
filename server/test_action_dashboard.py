@@ -54,3 +54,11 @@ def test_forecast_and_indexation():
  c.execute("INSERT INTO approved_hour_costs(hour_id,rate_cents,approved_by) VALUES(1,4000,'test')")
  c.execute('UPDATE people SET verkoop=60 WHERE id=1')
  assert planning_forecast(c,2027)['periods'][0]['approved_cost_cents']==32000
+
+
+def test_work_progress():
+ from finance import work_progress
+ c=sqlite3.connect(':memory:')
+ c.row_factory=sqlite3.Row
+ c.executescript("CREATE TABLE works(id INTEGER,name TEXT); CREATE TABLE planning(work INTEGER,year INTEGER,week INTEGER,count REAL); CREATE TABLE hours(work INTEGER,day TEXT,hours REAL,status TEXT); INSERT INTO works VALUES(1,'A'),(2,'B'); INSERT INTO planning VALUES(1,2027,1,2); INSERT INTO hours VALUES(1,'2027-01-04',8,'approved'),(1,'2027-01-05',4,'open'),(2,'2027-01-04',3,'submitted'),(1,'2026-12-01',99,'approved');")
+ assert work_progress(c,2027)==[dict(work=1,name='A',week=1,planned=80,booked=12,approved=8),dict(work=2,name='B',week=1,planned=0,booked=3,approved=0)]

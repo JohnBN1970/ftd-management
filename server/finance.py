@@ -82,3 +82,16 @@ def planning_forecast(c,year,hours_per_week=40):
   p['actual_margin_cents']=p['actual_sales_cents']-p['actual_cost_cents'] if p['actual_sales_cents'] is not None and p['actual_cost_cents'] is not None else None
  total=sum(p['hours'] for p in periods)
  return dict(year=year,rate_cents=rate,hours=total,fte=total/(44*hours_per_week),peak_fte=max(plans.values(),default=0),weekly_capacity=[{'week':w,'fte':plans.get(w,0)} for w in range(1,last+1)],periods=periods,working_weeks=44,hours_per_week=hours_per_week)
+
+
+def work_progress(c,year,hours_per_week=40):
+ start=date.fromisocalendar(year,1,1)
+ end=date.fromisocalendar(year,date(year,12,28).isocalendar().week,7)
+ rows={}
+ for r in c.execute('SELECT work,week,SUM(count) AS n FROM planning WHERE year=? GROUP BY work,week',(year,)):
+  rows.setdefault((r['work'],r['week']),[0,0,0])[0]=r['n']*hours_per_week
+ for r in c.execute("SELECT work,day,SUM(hours) AS n,SUM(CASE WHEN status='approved' THEN hours ELSE 0 END) AS approved FROM hours WHERE day BETWEEN ? AND ? GROUP BY work,day",(str(start),str(end))):
+  v=rows.setdefault((r['work'],date.fromisoformat(r['day']).isocalendar().week),[0,0,0])
+  v[1]+=r['n'];v[2]+=r['approved']
+ names=dict(c.execute('SELECT id,name FROM works'))
+ return [dict(work=w,name=names.get(w,str(w)),week=k,planned=v[0],booked=v[1],approved=v[2]) for (w,k),v in sorted(rows.items())]
