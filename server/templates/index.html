@@ -310,25 +310,13 @@ if(path==='/invoices/new'){
  addLine();button(f,'Regel toevoegen',()=>{addLine();refreshTotals()});
  const totals=node('div',undefined,f);totals.className='invoice-totals';totals.setAttribute('aria-live','polite');
  let previewTicket=0;
+ let hoursSource=null;
+ const loadHours=async()=>{const ticket=++previewTicket;hoursSource=null;if(type.value!=='uren')return;try{const data=await api('/invoices/hours-preview?work='+encodeURIComponent(project.value)+'&year='+encodeURIComponent(year.value)+'&week='+encodeURIComponent(week.value));if(ticket!==previewTicket||type.value!=='uren')return;hoursSource=data;lines.replaceChildren();addLine();const row=lines.lastElementChild;row.children[0].value='Uitgevoerde werkzaamheden – week '+week.value;row.children[2].value=data.total_hours;row.children[3].value='uur';row.children[4].value=data.suggested_rate;row.children[4].dispatchEvent(new Event('input',{bubbles:true}));refreshTotals()}catch(e){hoursSource=null;alert('Urenvoorcalculatie niet beschikbaar.')}};
  const refreshTotals=()=>{
   totals.replaceChildren();
   const today=new Date();const due=new Date(today);due.setDate(due.getDate()+Number(term.value));
   datePreview.textContent='Factuurdatum (bij uitgifte): '+today.toLocaleDateString('nl-NL')+(type.value==='uren'?' | Vervaldatum volgens klantinstellingen':' | Verwachte vervaldatum: '+due.toLocaleDateString('nl-NL'));
-  const ticket=++previewTicket;
-  if(type.value==='uren'){
-   node('p','Goedgekeurde uren ophalen…',totals);
-   api('/invoices/hours-preview?work='+encodeURIComponent(project.value)+'&year='+encodeURIComponent(year.value)+'&week='+encodeURIComponent(week.value)).then(data=>{
-    if(ticket!==previewTicket||type.value!=='uren')return;
-    totals.replaceChildren();
-    const money=n=>new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(n/100);
-    const table=node('table',undefined,totals),head=node('tr',undefined,node('thead',undefined,table)),body=node('tbody',undefined,table);
-    for(const label of ['Datum','Medewerker','Uren','Tarief','Bedrag'])node('th',label,head);
-    for(const entry of data.lines){const row=node('tr',undefined,body);for(const value of [entry.day,entry.name,String(entry.hours),money(entry.rate_cents),money(entry.amount_cents)])node('td',value,row);}
-    if(!data.lines.length)node('p','Geen factureerbare uren.',totals);
-    for(const [label,key] of [['Subtotaal excl. btw','net_cents'],['Btw','vat_cents'],['G-rekening','g_cents'],['Reguliere rekening','regular_cents'],['Totaal incl. btw','total_cents']]){const row=node('p',undefined,totals);node('span',label,row);node('strong',money(data[key]),row);}
-   }).catch(()=>{if(ticket===previewTicket){totals.replaceChildren();node('p','Urenvoorcalculatie niet beschikbaar. Controleer week en klantinstellingen.',totals);}});
-   return;
-  }
+  if(type.value==='uren')node('small','Commercieel factureerbare uren; oorspronkelijke uren blijven intern gekoppeld.',totals);
   const cents=[...lines.children].reduce((sum,row)=>sum+Math.round((Number(row.children[1].value)||0)*100),0);
   node('small','Indicatieve bedragen; definitieve berekening bij uitgifte.',totals);
   const tax=Math.round(cents*(vat.value==='verlegd'?0:Number(vat.value))/100);
@@ -345,13 +333,13 @@ if(path==='/invoices/new'){
  if(branding.available){node('strong',branding.name,left);node('div',branding.address,left);node('div',[branding.phone,branding.email].filter(Boolean).join('\n'),left);node('div',['KvK '+branding.kvk,'BTW '+branding.vat,'IBAN '+branding.iban,'G-rekening '+branding.g_iban].join('\n'),right)}
  else node('p','Bedrijfsconfiguratie ontbreekt; controleer de instellingen.',left);
  const save=node('button','Factuur maken',f);save.type='submit';
- const sync=()=>{const isHours=type.value==='uren';hourFields.hidden=!isHours;customer.required=!isHours;lines.hidden=isHours;vat.parentElement.hidden=isHours;g.parentElement.hidden=isHours;term.parentElement.hidden=isHours;customer.parentElement.hidden=isHours;week.required=isHours;year.required=isHours;for(const row of lines.children){row.children[0].required=!isHours;row.children[1].required=!isHours;for(const field of [row.children[2],row.children[3],row.children[4]])field.required=!isHours}};
+ const sync=()=>{const isHours=type.value==='uren';hourFields.hidden=!isHours;customer.required=!isHours;lines.hidden=false;vat.parentElement.hidden=isHours;g.parentElement.hidden=isHours;term.parentElement.hidden=isHours;customer.parentElement.hidden=isHours;week.required=isHours;year.required=isHours;for(const row of lines.children){row.children[0].required=true;row.children[1].required=true;for(const field of [row.children[2],row.children[3],row.children[4]])field.required=true}};
  const applyBillingSettings=()=>{const settings=billingSettings.find(b=>Number(b.work)===Number(project.value));for(const [key,field] of Object.entries(addressFields))field.value=settings?.[key]??'';if(settings){customer.value=settings.customer;vat.value=settings.vat;g.value=settings.g_percent;term.value=settings.term}else{customer.value='';vat.value='21';g.value=0;term.value=30}refreshTotals()};
  project.addEventListener('change',applyBillingSettings);
- type.onchange=sync;sync();applyBillingSettings();
+ type.onchange=()=>{sync();loadHours()};for(const field of [project,year,week])field.addEventListener('change',loadHours);sync();applyBillingSettings();
  let activeDraft=null;
  const toolbar=node('div',undefined,a);toolbar.className='invoice-draft-toolbar';toolbar.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:12px 0';
- const draftData=()=>({billing_address:Object.fromEntries(Object.entries(addressFields).map(([key,field])=>[key,field.value])),type:type.value,work:+project.value,customer:customer.value,vat:vat.value,g_percent:+g.value,term:+term.value,week:+week.value,year:+year.value,lines:[...lines.children].map(row=>type.value==='uren'?({description:row.children[0].value,amount:row.children[1].value}):linePayload(row))});
+ const draftData=()=>({billing_address:Object.fromEntries(Object.entries(addressFields).map(([key,field])=>[key,field.value])),type:type.value,work:+project.value,customer:customer.value,vat:vat.value,g_percent:+g.value,term:+term.value,week:+week.value,year:+year.value,lines:[...lines.children].map(row=>linePayload(row))});
  const loadDraft=d=>{
   activeDraft=d.id??null;type.value=d.type||'overig';project.value=d.work;
   const currentAddress=billingSettings.find(b=>Number(b.work)===Number(d.work));for(const [key,field] of Object.entries(addressFields))field.value=currentAddress?.[key]??'';
@@ -491,7 +479,7 @@ if(path==='/invoices/new'){
   if(isHours){
    details.push('Jaar: '+year.value);
    details.push('Week: '+week.value);
-   details.push('Bedrag: wordt bepaald op basis van goedgekeurde uren');
+   details.push('Commercieel bedrag excl. btw: '+money([...lines.children].reduce((sum,row)=>sum+Number(row.children[1].value),0)));
   }else{
    const entries=[...lines.children].map(row=>({
     description:row.children[0].value,
@@ -563,10 +551,10 @@ f.onsubmit=run(async e=>{e.preventDefault();if(!confirm(invoiceConfirmation()))r
    work:+project.value,
    year:y,
    week:w,
-   expected_ids:eligible.map(r=>r.id)
+   expected_ids:eligible.map(r=>r.id),commercial_lines:expectedDraft.lines
   });
  }else{
-  const entries=[...lines.children].map(row=>type.value==='uren'?({description:row.children[0].value,amount:row.children[1].value}):linePayload(row));
+  const entries=[...lines.children].map(row=>linePayload(row));
   result=await api('/invoices/manual',{
    ...draftLink,
    type:type.value,
