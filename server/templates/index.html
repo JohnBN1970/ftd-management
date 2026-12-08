@@ -1306,9 +1306,10 @@ if(path==='/finance/dashboard'){
  const x=i=>36+(i+.5)*310/items.length,y=v=>145-120*v/max;
  for(let j=0;j<=4;j++){const v=max*j/4;svg('line',g,{x1:36,x2:346,y1:y(v),y2:y(v),stroke:'#d9dce2'});svg('text',g,{x:32,y:y(v)+3,'text-anchor':'end','font-size':8,fill:'currentColor'}).textContent=Number(v.toPrecision(2)).toLocaleString('nl-NL')}
  const series=(vs,color)=>{if(kind==='line'){let d='',open=false;vs.forEach((v,i)=>{if(v===null){open=false;return}d+=(open?'L':'M')+x(i)+' '+y(v)+' ';open=true;const dot=svg('circle',g,{cx:x(i),cy:y(v),r:2,fill:color});svg('title',dot,{}).textContent=items[i][0]+': '+format(v)});svg('path',g,{d,fill:'none',stroke:color,'stroke-width':2})}else vs.forEach((v,i)=>{if(v===null)return;const w=310/items.length*.7;const b=svg('rect',g,{x:x(i)-w/2,y:y(v),width:w,height:Math.max(0,145-y(v)),fill:color,rx:1});svg('title',b,{}).textContent=items[i][0]+': '+format(v)})};
- series(values,'#a32280');if(second){series(second,'#64748b');node('p','Paars: gepland · grijs: werkelijk',panel).className='chart-legend'}
+ series(values,'#a32280');if(second){series(second,'#64748b');node('p',title.startsWith('Personeels')?'Paars: benodigd · grijs: beschikbaar':'Paars: gepland · grijs: werkelijk',panel).className='chart-legend'}
  items.forEach(([name],i)=>{if(i%Math.ceil(items.length/6)===0)svg('text',g,{x:x(i),y:160,'text-anchor':'middle','font-size':8,fill:'currentColor'}).textContent=name});
  }
+ const scenario=node('label','Beschikbare FTE (scenario) ',el('actions'));const availableInput=node('input',undefined,scenario);availableInput.type='number';availableInput.min='0';availableInput.step='0.1';availableInput.placeholder='FTE';
  const detailRoot=node('div',undefined,root);
  function drawDashboard(){charts.replaceChildren();detailRoot.replaceChildren();
  plot('Factuursaldo incl. btw',[['Betaald',data.paid_cents],['Open',data.open_cents-data.overdue_cents],['Verlopen',data.overdue_cents]],money,'donut');
@@ -1317,12 +1318,13 @@ if(path==='/finance/dashboard'){
  const inPeriod=w=>period.value==='year'||Math.min(4,Math.ceil(w/13))===Number(period.value);
  const forecast={...original,periods:original.periods.filter(p=>inPeriod(p.first)),weekly_capacity:original.weekly_capacity.filter(p=>inPeriod(p.week))};
  plot('Omzetprognose excl. btw (EUR)',forecast.periods.map(p=>[p.first+'–'+p.last,p.net_cents===null?null:p.net_cents/100]),v=>money(v*100),'line',forecast.periods.map(p=>p.actual_sales_cents===null?null:p.actual_sales_cents/100));
- plot('Personeelsbehoefte per week',forecast.weekly_capacity.map(p=>['W'+p.week,p.fte]),v=>num(v)+' FTE');
+ plot('Personeelsbehoefte per week',forecast.weekly_capacity.map(p=>['W'+p.week,p.fte]),v=>num(v)+' FTE','line',availableInput.value!==''&&Number(availableInput.value)>=0?forecast.weekly_capacity.map(()=>Number(availableInput.value)):null);
+ plot('Verwachte ontvangsten excl. btw (EUR, +30 dagen)',forecast.periods.map(p=>[p.expected_date.slice(5),p.net_cents===null?null:p.net_cents/100]),v=>money(v*100));
  plot('Werkelijke ontvangsten (EUR)',forecast.periods.map(p=>[p.first+'–'+p.last,p.received_cents/100]),v=>money(v*100));
  plot('Geplande versus geboekte uren',forecast.periods.map(p=>[p.first+'–'+p.last,p.hours]),v=>num(v)+' uur','line',forecast.periods.map(p=>p.actual_hours));
  const panel=node('details',undefined,detailRoot);panel.className='dashboard-panel';
  node('summary','Jaarprognose details '+forecast.year,panel);
- node('p',num(forecast.hours)+' geplande uren · '+num(forecast.fte)+' FTE · 44 werkweken × '+forecast.hours_per_week+' uur',panel);
+ node('p','Heel jaar: '+num(forecast.hours)+' geplande uren · '+num(forecast.fte)+' FTE · 44 werkweken × '+forecast.hours_per_week+' uur',panel);
  node('p','Piekbezetting: '+num(forecast.peak_fte)+' FTE in één week',panel);
  const capacityLabel=node('label','Beschikbare FTE (scenario)',panel);
  const capacity=node('input',undefined,capacityLabel);capacity.type='number';capacity.min='0';capacity.step='0.1';capacity.placeholder='Vul beschikbare FTE in';
@@ -1338,7 +1340,7 @@ if(path==='/finance/dashboard'){
  node('p','Indicatieve inkoop gebruikt actuele tarieven; vastgelegde inkoop gebruikt goedkeuringsmoment. Ontbrekende historische tarieven worden niet ingevuld.',panel);
  }
  }
- picker.onchange=drawDashboard;period.onchange=drawDashboard;drawDashboard();
+ picker.onchange=drawDashboard;period.onchange=drawDashboard;availableInput.onchange=drawDashboard;drawDashboard();
  return}
 
 if(path==='/works'||path==='/people')return renderRecordList(path.slice(1),label,moduleRights[path.slice(1)],ticket);
