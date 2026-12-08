@@ -54,7 +54,7 @@ def main():
                 page.locator('#login input[name=password]').fill('local-test-password')
                 page.locator('#login button').click()
                 page.locator('#workspace').wait_for(state='visible')
-                for module in ('Klanten','Contactpersonen','Werken','Medewerkers','Jaarplanning','Uren','Facturatie','Debiteuren','Dashboard','Beheer'):
+                for module in ('Klanten','Contactpersonen','Werken','Medewerkers','Jaarplanning','Uren','Facturatie','Debiteuren','Dashboard'):
                     if width == 390 and not page.locator('#nav').is_visible():
                         page.locator('#nav-toggle').click()
                     page.locator('#nav').get_by_role('button', name=module, exact=True).click()
@@ -63,6 +63,14 @@ def main():
                     assert not page.locator('#error').inner_text(), (module, page.locator('#error').inner_text())
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (module, width)
                     assert not errors, (module, errors)
+                assert not page.locator('#nav').get_by_role('button',name='Beheer',exact=True).count()
+                page.locator('#manage-toggle').click()
+                page.wait_for_function("document.querySelector('#heading').textContent === 'Beheer'")
+                page.locator('#profile-toggle').click()
+                assert page.locator('#profile-panel').is_visible()
+                assert page.locator('#profile-name').inner_text() == 'browser-test'
+                page.keyboard.press('Escape')
+                assert not page.locator('#profile-panel').is_visible()
                 for module, action in (('Klanten','Nieuwe klant'),('Contactpersonen','Nieuwe contactpersoon')):
                     if width == 390 and not page.locator('#nav').is_visible():
                         page.locator('#nav-toggle').click()
@@ -78,6 +86,11 @@ def main():
                     page.get_by_role('button',name='Annuleren',exact=True).click()
                     assert not page.locator('#data form:visible').count()
                     assert not errors, errors
+                page.locator('#profile-toggle').click()
+                page.locator('#profile-logout').click()
+                page.locator('#login').wait_for(state='visible')
+                assert not page.locator('#header-tools').is_visible()
+                assert not errors, errors
                 page.close()
             browser.close()
     finally:
