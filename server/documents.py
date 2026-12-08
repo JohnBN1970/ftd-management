@@ -15,7 +15,7 @@ def render(s,issued,weekstaat=False):
  b=io.BytesIO(); styles=getSampleStyleSheet(); p=lambda x:Paragraph(escape(str(x)),styles['Normal'])
  story=[]
  if cfg.get('logo'):
-  logo=Image(str(Path(cfg['logo']))); logo._restrictSize(150,65); story.append(logo)
+  logo=Image(str(Path(cfg['logo']))); logo._restrictSize(150,65); logo.hAlign='CENTER'; story.append(logo)
  story.extend([Paragraph(('Weekstaat' if weekstaat else 'Factuur')+' '+escape(s['number']),styles['Title']),p(s['customer']),p('Datum: '+issued+(' | Week: '+str(s['week']) if s.get('week') is not None else '')),Spacer(1,16)])
  if s.get('kind') in ('termijn','meerwerk','handmatig','regie','overig'):
   rows=[['Omschrijving','Bedrag']]
@@ -37,8 +37,13 @@ def render(s,issued,weekstaat=False):
   story.extend([summary,Spacer(1,12)])
   story.append(p('Vervaldatum: '+str(date.fromisoformat(issued)+timedelta(days=s['term']))))
  def footer(c,d):
-  c.setFont('Helvetica',8); c.drawString(42,35,cfg['name']+' | '+cfg['address']+' | KvK '+cfg['kvk']); c.drawString(42,24,'BTW '+cfg['vat']+' | '+cfg['email']); c.drawRightString(550,24,str(d.page))
- SimpleDocTemplate(b,pagesize=A4,leftMargin=42,rightMargin=42,bottomMargin=60).build(story,onFirstPage=footer,onLaterPages=footer); return b.getvalue()
+  c.setStrokeColor(colors.HexColor('#a62688')); c.line(42,62,A4[0]-42,62)
+  c.setFont('Helvetica',8)
+  c.drawCentredString(A4[0]/2,49,cfg['name']+' | '+cfg['address'])
+  c.drawCentredString(A4[0]/2,38,' | '.join(filter(None,[cfg.get('phone'),cfg['email'],'KvK '+cfg['kvk'],'BTW '+cfg['vat']])))
+  c.drawCentredString(A4[0]/2,27,'IBAN '+cfg['iban']+' | G-rekening '+cfg['g_iban'])
+  c.drawRightString(A4[0]-42,15,str(d.page))
+ SimpleDocTemplate(b,pagesize=A4,leftMargin=42,rightMargin=42,bottomMargin=78).build(story,onFirstPage=footer,onLaterPages=footer); return b.getvalue()
 def archive(c,number):
  c.execute('CREATE TABLE IF NOT EXISTS invoice_documents(number TEXT PRIMARY KEY, invoice BLOB NOT NULL, weekstaat BLOB NOT NULL, invoice_hash TEXT NOT NULL, week_hash TEXT NOT NULL)')
  r=c.execute('SELECT invoice,weekstaat,invoice_hash,week_hash FROM invoice_documents WHERE number=?',(number,)).fetchone()
