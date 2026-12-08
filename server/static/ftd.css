@@ -200,3 +200,5 @@ button{min-height:44px}
 .dashboard-bar-row{display:grid;grid-template-columns:minmax(85px,1fr) minmax(40px,2fr) minmax(80px,1fr);align-items:center;gap:8px;margin:9px 0;font-size:12px}
 .dashboard-bar-row meter{width:100%;height:18px;accent-color:#a62688}
 .dashboard-bar-row strong{text-align:right;overflow-wrap:anywhere}
+
+.forecast-table{overflow-x:auto;max-width:100%}
