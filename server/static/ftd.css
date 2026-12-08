@@ -145,3 +145,14 @@ button{min-height:44px}
 #ftd-guide-box[hidden],#ftd-guide-launch[hidden]{display:none}
 .ftd-guide-target{outline:4px solid #a62688!important;outline-offset:4px;position:relative;z-index:10009;background:#fff!important}
 #ftd-guide-box button{margin:3px}#ftd-guide-box progress{width:100%;accent-color:#a62688}
+
+/* Customer register */
+.customer-list{display:grid;gap:8px;margin:12px 0}
+.customer-list>div,.customer-panel>div{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px;background:white;border:1px solid #ddd;border-radius:8px;overflow-wrap:anywhere}
+.customer-editor .customer-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;border:1px solid #ddd;border-radius:8px;padding:14px;margin:0}
+.customer-fields legend{font-weight:600;padding:0 6px}
+.customer-fields label{display:flex;flex-direction:column;gap:6px;min-width:0}
+.customer-fields input{width:100%;margin:0}
+.customer-panel{background:white;border-radius:8px;padding:14px;margin:12px 0}
+@media(max-width:1024px){.customer-editor .customer-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:640px){.customer-editor .customer-fields{grid-template-columns:minmax(0,1fr)}.customer-list>div>strong,.customer-list>div>span{width:100%}}
