@@ -1545,7 +1545,7 @@ def import_info():
 @app.post('/import')
 def import_upload():
  u=auth('directie')
- import io,zipfile,hmac
+ import io,zipfile,hmac,csv
  from import_original import run, run_separate
  from itsdangerous import URLSafeTimedSerializer,BadSignature
  kind=request.form.get('kind','legacy')
@@ -1553,16 +1553,21 @@ def import_upload():
  try: year=int(request.form.get('year','2027'))
  except ValueError: abort(400)
  files=[]
+ csv_source=False
  for key in (('personnel','planning') if kind=='legacy' else ('source',)):
   f=request.files.get(key)
-  if not f or not f.filename.lower().endswith('.xlsx'): abort(400)
-  raw=f.read()
-  try:
-   with zipfile.ZipFile(io.BytesIO(raw)) as z:
-    if len(z.infolist())>2000 or sum(i.file_size for i in z.infolist())>30*1024*1024: abort(400)
-  except zipfile.BadZipFile: abort(400)
+  if not f: abort(400)
+  csv_source=kind!='legacy' and f.filename.lower().endswith('.csv')
+  if not csv_source and not f.filename.lower().endswith('.xlsx'): abort(400)
+  raw=f.read(10*1024*1024+1)
+  if len(raw)>10*1024*1024: abort(400)
+  if not csv_source:
+   try:
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+     if len(z.infolist())>2000 or sum(i.file_size for i in z.infolist())>30*1024*1024: abort(400)
+   except zipfile.BadZipFile: abort(400)
   files.append(raw)
- digest=kind+':'+str(year)+':'+':'.join(hashlib.sha256(raw).hexdigest() for raw in files)
+ digest=kind+':'+str(csv_source)+':'+str(year)+':'+':'.join(hashlib.sha256(raw).hexdigest() for raw in files)
  # Bind confirmation to the authenticated session and exact uploaded bytes.
  signer=URLSafeTimedSerializer(tokenhash(),salt='ftd-import-v1')
  apply=request.form.get('apply')=='1'
@@ -1571,9 +1576,9 @@ def import_upload():
    if not hmac.compare_digest(signer.loads(request.form.get('confirmation',''),max_age=600),digest): abort(409)
   except BadSignature: abort(409)
  try:
-  result=run(DB,io.BytesIO(files[0]),io.BytesIO(files[1]),apply) if kind=='legacy' else run_separate(DB,io.BytesIO(files[0]),kind,year,apply,u['name'])
- except (ValueError,KeyError,IndexError,TypeError,sqlite3.IntegrityError,zipfile.BadZipFile):
-  return jsonify(error='Excel-indeling of gegevens ongeldig; niets opgeslagen'),400
+  result=run(DB,io.BytesIO(files[0]),io.BytesIO(files[1]),apply) if kind=='legacy' else run_separate(DB,io.BytesIO(files[0]),kind,year,apply,u['name'],csv_source=csv_source)
+ except (ValueError,KeyError,IndexError,TypeError,sqlite3.IntegrityError,zipfile.BadZipFile,csv.Error):
+  return jsonify(error='Bestandsindeling of gegevens ongeldig; niets opgeslagen'),400
  return jsonify(counts=result,applied=apply,confirmation=None if apply else signer.dumps(digest))
 @app.post('/account/display-name')
 def account_display_name():
