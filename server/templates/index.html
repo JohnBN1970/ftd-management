@@ -115,8 +115,9 @@ function button(parent,label,fn){const b=node('button',label,parent);b.type='but
 const admin=()=>['directie','administratie'].includes(role),planner=()=>['directie','planner'].includes(role);
 const menuEndpoint={'/planning':'planning','/assignments':'assignments_read','/hours':'hours_read','/billing/contracts':'billing_contracts_read','/billing/settings':'billing_settings_read','/invoices':'invoice_list','/finance/ledger':'finance_ledger'};
 const screenForPath={'/users/manage':'manage','/import':'import','/works':'works','/people':'people','/planning':'planning','/hours':'hours','/invoices/new':'invoices','/finance/ledger':'ledger','/finance/dashboard':'dashboard'};
-const menus=[['Beheer','/users/manage',()=>role==='directie'],['Gegevensimport','/import',()=>role==='directie'],['Werken','/works',()=>true],['Medewerkers','/people',()=>true],['Jaarplanning','/planning',()=>role!=='uitvoerder'],['Uren','/hours',()=>true],['Facturatie','/invoices/new',admin],['Debiteuren','/finance/ledger',admin],['Dashboard','/finance/dashboard',()=>role==='directie']];
+const menus=[['Beheer','/users/manage',()=>role==='directie'],['Werken','/works',()=>true],['Medewerkers','/people',()=>true],['Jaarplanning','/planning',()=>role!=='uitvoerder'],['Uren','/hours',()=>true],['Facturatie','/invoices/new',admin],['Debiteuren','/finance/ledger',admin],['Dashboard','/finance/dashboard',()=>role==='directie']];
 let moduleRights={};
+let selectedImportKind='people';
 el('login').onsubmit=run(async e=>{const f=e.target;const d=await api('/login',Object.fromEntries(new FormData(f)));token=d.token;role=d.role;accountName=d.account_name;denied=d.denied||[];screenRights=d.screens||{};moduleRights=d.functions||{};f.reset();f.hidden=true;el('workspace').hidden=false;el('nav').replaceChildren();node('strong',(d.display_name||d.account_name)+' · '+role,el('nav'));for(const [label,path,allowed] of menus)if(allowed()&&screenRights[screenForPath[path]]!==false&&!denied.includes(menuEndpoint[path]))button(el('nav'),label,()=>show(path,label));button(el('nav'),'Afmelden',async()=>{try{await api('/logout',{})}finally{token='';epoch++;el('workspace').hidden=true;el('data').replaceChildren();el('actions').replaceChildren();f.hidden=false}});const first=menus.find(([label,path,allowed])=>allowed()&&screenRights[screenForPath[path]]!==false&&!denied.includes(menuEndpoint[path]));if(first)await show(first[1],first[0])});
 function form(fields,submit,label){const f=node('form',undefined,el('actions'));for(const [key,title,type,options] of fields){const l=node('label',title+' ',f);let i;if(options){i=node('select',undefined,l);for(const r of options){const o=node('option',r.name,i);o.value=r.id}}else{i=node('input',undefined,l);i.type=type;if(type==='number')i.step='any'}i.name=key;i.required=true}const b=node('button',label,f);b.type='submit';f.onsubmit=run(async()=>{b.disabled=true;try{await submit(Object.fromEntries(new FormData(f)));await show(current,el('heading').textContent)}finally{b.disabled=false}})}
 const workField=['work','Werk','',[]],personField=['person','Medewerker','',[]],dayField=['day','Datum','date'];
@@ -873,6 +874,7 @@ if(x.status==='draft'&&!x.archived&&role==='directie')button(line,'Goedkeuren',a
 }
 if(path==='/users/manage'){
  const out=el('data'),a=el('actions'),[projects,access,restrictions,staff]=await Promise.all([api('/works'),api('/work-access'),api('/users/rights'),api('/people')]);if(ticket!==epoch)return;
+ if(role==='directie'&&screenRights.import!==false){const imports=node('section',undefined,a);node('h3','Gegevensimport',imports);for(const [kind,label] of [['people','Medewerkers importeren'],['works','Werken importeren'],['planning','Planning importeren']])button(imports,label,()=>{selectedImportKind=kind;return show('/import','Beheer · '+label)});}
  const matrix=node('section',undefined,a);node('h3','Rechtenmatrix per rol en scherm',matrix);node('p','Alleen accounts met een rol krijgen deze rechten. Alle schermvinkjes zijn instelbaar door directie. Let op: bestaande serverrolgrenzen kunnen bepaalde functies nog weigeren; een aangevinkt vakje is dan geen garantie op toegang.',matrix);
  const roles=['administratie','planner','uitvoerder'],screens=[['works','Werken'],['people','Medewerkers'],['planning','Jaarplanning'],['hours','Uren'],['invoices','Facturatie'],['ledger','Debiteuren'],['dashboard','Dashboard'],['import','Gegevensimport'],['manage','Beheer']];
  const matrixData=await api('/roles/screens');if(ticket!==epoch)return;
@@ -980,14 +982,55 @@ if(path==='/users/manage'){
  drawUsers();
  draw();return}
 if(path==='/import'){
+ button(el('actions'),'Terug naar Beheer',()=>show('/users/manage','Beheer'));
 
+ const history=node('section',undefined,el('actions'));
+ button(history,'Importhistorie bekijken',async()=>{
+  const result=await api('/import/history');
+  if(ticket!==epoch)return;
+  listing.replaceChildren();
+  const names={people:'Medewerkers',works:'Werken',planning:'Planning'};
+  const t=node('table',undefined,listing);
+  const h=node('tr',undefined,t);
+  for(const label of ['Batch','Import','Jaar','Gebruiker','Datum','Status','Actie'])node('th',label,h);
+  for(const r of result.batches){
+   const tr=node('tr',undefined,t);
+   for(const v of [r.id,names[r.kind]||r.kind,r.year,r.actor,r.stamp,r.rolled_back?'Teruggerold':'Actief'])node('td',String(v),tr);
+   const cell=node('td',undefined,tr);
+   if(!r.rolled_back)button(cell,'Terugrollen',async()=>{
+    if(!confirm('Importbatch '+r.id+' terugrollen?'))return;
+    await api('/import/rollback',{id:r.id,confirm:true});
+    await show(path,label);
+   });
+  }
+  if(!result.batches.length)node('p','Geen importbatches geregistreerd.',listing);
+ });
+ const listing=node('div',undefined,history);
  const f=node('form',undefined,el('actions'));
- for(const [key,label] of [['personnel','Manuren en facturatie 2027'],['planning','Jaarplanning 2026-2027']]){const l=node('label',label+' ',f);const i=node('input',undefined,l);i.type='file';i.accept='.xlsx';i.name=key;i.required=true}
+ const kind=selectedImportKind;
+ const mode=node('input',undefined,f);mode.type='hidden';mode.name='kind';mode.value=kind;
+ if(kind!=='people'){const l=node('label','Jaar ',f);const y=node('input',undefined,l);y.type='number';y.name='year';y.min=2020;y.max=2100;y.value=2027;y.required=true;}
+ const l=node('label',kind==='people'?'Excel (blad Personeel) of CSV ':'Excel (jaarblad Planning) of CSV ',f);const i=node('input',undefined,l);i.type='file';i.accept='.xlsx,.csv';i.name='source';i.required=true;
+ button(el('actions'),'CSV-voorbeeld downloaden',()=>{
+  const year=Number(f.elements.year?.value||2027);
+  if(!Number.isInteger(year)||year<2020||year>2100)throw Error('Ongeldig jaar');
+  const jan1=new Date(Date.UTC(year,0,1)).getUTCDay();
+  const maxWeek=jan1===4||(jan1===3&&new Date(Date.UTC(year,1,29)).getUTCMonth()===1)?53:52;
+  const headers=kind==='people'?['Medewerker','Inkoop per uur','Verkoop per uur']:['Opdrachtgever','Werk','Locatie','Categorie',...(kind==='planning'?Array.from({length:maxWeek},(_,i)=>String(i+1)):[])];
+  const url=URL.createObjectURL(new Blob(['\uFEFF'+headers.join(';')+'\r\n'],{type:'text/csv;charset=utf-8'}));
+  const a=document.createElement('a');a.href=url;a.download='ftd-'+kind+'-'+year+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ });
+ const mappingFields=node('fieldset',undefined,f);mappingFields.hidden=true;
+ node('legend','CSV-kolomkoppeling (optioneel)',mappingFields);
+ const fields=kind==='people'?['Medewerker','Inkoop per uur','Verkoop per uur']:['Opdrachtgever','Werk','Locatie','Categorie'];
+ const mappingInputs=fields.map(key=>{const label=node('label',key+' ',mappingFields);const field=node('input',undefined,label);field.value=key;return field});
+ i.onchange=()=>{mappingFields.hidden=!i.files[0]?.name.toLowerCase().endsWith('.csv')};
  const b=node('button','Proefimport uitvoeren',f);b.type='submit';
  f.onsubmit=run(async()=>{b.disabled=true;el('data').replaceChildren();try{
  const body=new FormData(f);
+ if(!mappingFields.hidden)body.set('mapping',JSON.stringify(Object.fromEntries(fields.map((key,index)=>[key,mappingInputs[index].value.trim()]))));
  const upload=async()=>{const r=await fetch('/import',{method:'POST',headers:{Authorization:'Bearer '+token},body,redirect:'error'});if(!r.ok){const d=await r.json().catch(()=>({}));throw Error(d.error||'Import geweigerd: '+r.status)}return r.json()};
- const preview=await upload();const labels={people:'Nieuwe medewerkers',works:'Nieuwe werken',weeks:'Nieuwe weekregels',incomplete_rates:'Overgeslagen: ontbrekende tarieven',existing:'Bestaande medewerkers'};
+ const preview=await upload();const labels={people:'Nieuwe medewerkers',works:'Nieuwe werken',weeks:'Nieuwe weekregels',incomplete_rates:'Overgeslagen: ontbrekende tarieven',existing:'Bestaande regels (niet overschreven)'};
  const output=el('data');for(const [k,v] of Object.entries(preview.counts))node('p',(labels[k]||k)+': '+v,output);
  node('p','Proefimport: niets opgeslagen.',output);
  const confirmButton=button(output,'Definitief importeren',async()=>{if(!confirm('Deze bestanden definitief importeren?'))return;confirmButton.disabled=true;try{body.set('apply','1');body.set('confirmation',preview.confirmation);const result=await upload();output.replaceChildren();node('h3','Import voltooid',output);for(const [k,v] of Object.entries(result.counts))node('p',(labels[k]||k)+': '+v,output)}finally{confirmButton.disabled=false}});
