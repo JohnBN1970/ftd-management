@@ -20,8 +20,8 @@ function run(fn){return async e=>{if(e)e.preventDefault();el('error').textConten
 function button(parent,label,fn){const b=node('button',label,parent);b.type='button';b.onclick=run(fn);return b}
 const admin=()=>['directie','administratie'].includes(role),planner=()=>['directie','planner'].includes(role);
 const menuEndpoint={'/planning':'planning','/assignments':'assignments_read','/hours':'hours_read','/billing/contracts':'billing_contracts_read','/billing/settings':'billing_settings_read','/invoices':'invoice_list','/finance/ledger':'finance_ledger'};
-const screenForPath={'/customers':'invoices','/users/manage':'manage','/import':'import','/works':'works','/people':'people','/planning':'planning','/hours':'hours','/invoices/new':'invoices','/finance/ledger':'ledger','/finance/dashboard':'dashboard'};
-const menus=[['Beheer','/users/manage',()=>role==='directie'],['Klanten','/customers',admin],['Werken','/works',()=>true],['Medewerkers','/people',()=>true],['Jaarplanning','/planning',()=>role!=='uitvoerder'],['Uren','/hours',()=>true],['Facturatie','/invoices/new',admin],['Debiteuren','/finance/ledger',admin],['Dashboard','/finance/dashboard',()=>role==='directie']];
+const screenForPath={'/contacts':'invoices','/customers':'invoices','/users/manage':'manage','/import':'import','/works':'works','/people':'people','/planning':'planning','/hours':'hours','/invoices/new':'invoices','/finance/ledger':'ledger','/finance/dashboard':'dashboard'};
+const menus=[['Beheer','/users/manage',()=>role==='directie'],['Klanten','/customers',admin],['Contactpersonen','/contacts',admin],['Werken','/works',()=>true],['Medewerkers','/people',()=>true],['Jaarplanning','/planning',()=>role!=='uitvoerder'],['Uren','/hours',()=>true],['Facturatie','/invoices/new',admin],['Debiteuren','/finance/ledger',admin],['Dashboard','/finance/dashboard',()=>role==='directie']];
 let moduleRights={};
 let selectedImportKind='people';
 el('login').onsubmit=run(async e=>{const f=e.target;const d=await api('/login',Object.fromEntries(new FormData(f)));token=d.token;role=d.role;accountName=d.account_name;denied=d.denied||[];screenRights=d.screens||{};moduleRights=d.functions||{};f.reset();f.hidden=true;el('workspace').hidden=false;el('nav').replaceChildren();node('strong',(d.display_name||d.account_name)+' · '+role,el('nav'));for(const [label,path,allowed] of menus)if(allowed()&&screenRights[screenForPath[path]]!==false&&!denied.includes(menuEndpoint[path]))button(el('nav'),label,()=>show(path,label));button(el('nav'),'Afmelden',async()=>{try{await api('/logout',{})}finally{token='';epoch++;el('workspace').hidden=true;el('data').replaceChildren();el('actions').replaceChildren();f.hidden=false}});const first=menus.find(([label,path,allowed])=>allowed()&&screenRights[screenForPath[path]]!==false&&!denied.includes(menuEndpoint[path]));if(first)await show(first[1],first[0])});
@@ -183,6 +183,30 @@ if(['/planning','/assignments','/hours'].includes(path)){
  if(ticket!==epoch)return;
 }
 
+if(path==='/contacts'){
+ const a=el('data'), toolbar=node('div',undefined,a);toolbar.className='customer-toolbar';
+ const search=node('input',undefined,toolbar);search.placeholder='Zoek contactpersoon';
+ const archived=node('input',undefined,node('label','Archief ',toolbar));archived.type='checkbox';
+ const list=node('div',undefined,a);list.className='customer-list';
+ const editor=node('section',undefined,a);editor.className='customer-panel';editor.hidden=true;
+ const render=()=>{list.replaceChildren();for(const c of data.contacts.filter(c=>Boolean(c.archived)===archived.checked&&[c.name,c.email,c.phone,c.mobile].join(' ').toLowerCase().includes(search.value.toLowerCase()))){
+ const row=node('div',undefined,list);node('strong',c.name,row);node('span',' '+c.email+' | '+c.phone,row);button(row,'Bewerken',()=>edit(c));button(row,c.archived?'Herstellen':'Archiveren',async()=>{if(confirm('Contactstatus wijzigen?')){await api('/contacts',{...c,archived:!c.archived});await show(path,label)}});}};
+ const close=()=>{editor.hidden=true;list.hidden=false;toolbar.hidden=false;};
+ const edit=c=>{editor.replaceChildren();editor.hidden=false;list.hidden=true;toolbar.hidden=true;node('h3',c?'Contactpersoon bewerken':'Nieuwe contactpersoon',editor);
+ const f=node('form',undefined,editor),fields={};
+ for(const [k,l] of Object.entries({name:'Naam',phone:'Telefoon',mobile:'Mobiel',email:'E-mail'})){const v=node('input',undefined,node('label',l,f));v.value=c?.[k]||'';v.maxLength=500;fields[k]=v;}fields.name.required=true;
+ node('button','Opslaan',f).type='submit';button(f,'Annuleren',close);
+ f.onsubmit=run(async()=>{const d=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value]));if(c)Object.assign(d,{id:c.id,revision:c.revision,archived:Boolean(c.archived)});await api('/contacts',d);await show(path,label)});
+ if(!c||c.archived)return;
+ node('h3','Gekoppelde klanten',editor);
+ for(const link of data.links.filter(l=>l.contact===c.id)){const customer=data.customers.find(x=>x.id===link.customer);node('p',(customer?.name||'Klant '+link.customer)+' | '+link.function+' | '+link.role,editor);}
+ const lf=node('form',undefined,editor);const customer=node('select',undefined,node('label','Klant',lf));node('option','Selecteer klant',customer).value='';for(const x of data.customers.filter(x=>!x.archived))node('option',x.name,customer).value=x.id;customer.required=true;
+ const fn=node('input',undefined,node('label','Functie',lf));const role=node('select',undefined,node('label','Rol',lf));for(const [v,l] of [['general','Algemeen'],['project','Project'],['billing','Facturatie']])node('option',l,role).value=v;
+ customer.onchange=()=>{const link=data.links.find(l=>l.contact===c.id&&l.customer===Number(customer.value));fn.value=link?.function||'';role.value=link?.role||'general';};
+ node('button','Koppeling opslaan',lf).type='submit';lf.onsubmit=run(async()=>{await api('/contacts/link',{contact:c.id,customer:Number(customer.value),function:fn.value,role:role.value});await show(path,label)});
+ };
+ search.oninput=render;archived.onchange=render;button(el('actions'),'Nieuwe contactpersoon',()=>edit(null));render();return;
+}
 if(path==='/customers'){
  const customerWorks=await api('/works?status=all');if(ticket!==epoch)return;
  works=customerWorks;
