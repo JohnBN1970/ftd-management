@@ -59,6 +59,68 @@ def run(db,personnel,planning,apply=False):
     finally:
         c.close()
 
+
+def run_separate(db, source, kind, year=2027, apply=False, actor='import'):
+    from planning_year import valid_week
+    if kind not in ('people','works','planning') or not valid_week(year,1):
+        raise ValueError('Invalid import type or year')
+    data=rows(source,'Personeel' if kind=='people' else str(year)+' Planning')
+    if kind=='people':
+        if tuple(data[0][:3])!=('Medewerker','Inkoop per uur','Verkoop per uur'):
+            raise ValueError('Unexpected personnel layout')
+    elif tuple(data[1][:3])!=('Opdrachtgever','Werk','Locatie'):
+        raise ValueError('Unexpected work layout')
+    counts=dict(people=0,works=0,weeks=0,existing=0)
+    c=sqlite3.connect(db)
+    c.execute('PRAGMA foreign_keys=ON')
+    try:
+        c.execute('BEGIN IMMEDIATE')
+        if kind=='people':
+            for r in data[1:]:
+                name=clean(r[0])
+                if not name: continue
+                if not all(number(v) for v in r[1:3]) or len(r)<3:
+                    raise ValueError('Invalid personnel rates')
+                cur=c.execute('INSERT OR IGNORE INTO people(name,inkoop,verkoop) VALUES(?,?,?)',(name,r[1],r[2]))
+                counts['people']+=cur.rowcount
+                counts['existing']+=1-cur.rowcount
+        else:
+            weeks=[]
+            if kind=='planning':
+                for i,v in enumerate(data[1][4:],4):
+                    if type(v)==int and valid_week(year,v):
+                        weeks.append((i,v))
+                if [v for i,v in weeks]!=list(range(1,54 if valid_week(year,53) else 53)):
+                    raise ValueError('Invalid week headers')
+            for r in data[2:]:
+                customer=clean(r[0])
+                if not customer or customer.casefold()=='monteurs nodig': continue
+                project,location,category=map(clean,r[1:4])
+                name=' | '.join(v for v in (customer,project,location) if v)
+                if kind=='works':
+                    cur=c.execute('INSERT OR IGNORE INTO works(name) VALUES(?)',(name,))
+                    counts['works']+=cur.rowcount
+                    counts['existing']+=1-cur.rowcount
+                work=c.execute('SELECT id FROM works WHERE name=?',(name,)).fetchone()
+                if not work: raise ValueError('Unknown work: '+name)
+                if kind=='works':
+                    c.execute('INSERT OR IGNORE INTO work_source_details VALUES(?,?,?,?,?)',(work[0],customer,project,location,category))
+                else:
+                    for i,week in weeks:
+                        v=r[i] if i<len(r) else None
+                        if not clean(v): continue
+                        if not number(v) or int(v)!=v: raise ValueError('Invalid staffing')
+                        cur=c.execute('INSERT OR IGNORE INTO planning(work,year,week,count) VALUES(?,?,?,?)',(work[0],year,week,int(v)))
+                        counts['weeks']+=cur.rowcount
+                        counts['existing']+=1-cur.rowcount
+        if apply:
+            c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(actor,'separate import '+kind))
+            c.commit()
+        else: c.rollback()
+        return counts
+    finally:
+        c.close()
+
 if __name__=='__main__':
     a=argparse.ArgumentParser()
     a.add_argument('--db',required=True)
