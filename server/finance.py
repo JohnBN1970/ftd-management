@@ -22,3 +22,63 @@ def payment(c,number,reference,day,amount,account,actor):
 
 def dashboard(c):
  rows=ledger(c); return {k:sum(r[k] for r in rows) for k in ('net_cents','total_cents','paid_cents','open_cents')} | {'overdue_cents':sum(r['open_cents'] for r in rows if r['status']=='vervallen'),'invoice_count':len(rows)}
+
+
+def action_dashboard(c,today=None):
+ today=today or date.today()
+ rows=ledger(c,today)
+ result={k:sum(r[k] for r in rows) for k in ('net_cents','total_cents','paid_cents','open_cents')} | {'invoice_count':len(rows)}
+ result['overdue_cents']=sum(r['open_cents'] for r in rows if r['status']=='vervallen')
+ result['overdue_count']=sum(r['status']=='vervallen' for r in rows)
+ result['overdue_invoices']=[{k:r[k] for k in ('number','customer','due','open_cents')} for r in rows if r['status']=='vervallen']
+ result['hours_status']={k:{'count':0,'hours':0} for k in ('open','submitted','approved')}
+ for r in c.execute('SELECT status,COUNT(*) AS n,COALESCE(SUM(hours),0) AS h FROM hours GROUP BY status'):
+  if r['status'] in result['hours_status']:
+   result['hours_status'][r['status']]={'count':r['n'],'hours':r['h']}
+ months=[]
+ for offset in range(11,-1,-1):
+  index=today.year*12+today.month-1-offset
+  month=f'{index//12:04d}-{index%12+1:02d}'
+  months.append({'month':month,'net_cents':sum(r['net_cents'] for r in rows if r['issued'].startswith(month))})
+ result['months']=months
+ monday=today-timedelta(days=today.weekday())
+ weeks=[]
+ for offset in range(7,-1,-1):
+  start=monday-timedelta(weeks=offset)
+  end=start+timedelta(days=6)
+  hours=c.execute('SELECT COALESCE(SUM(hours),0) FROM hours WHERE day BETWEEN ? AND ?',(str(start),str(end))).fetchone()[0]
+  weeks.append({'week':start.isoformat(),'hours':hours})
+ result['weeks']=weeks
+ return result
+
+
+def planning_forecast(c,year,hours_per_week=40):
+ c.execute('CREATE TABLE IF NOT EXISTS approved_hour_costs(hour_id INTEGER PRIMARY KEY REFERENCES hours(id) ON DELETE CASCADE, rate_cents INTEGER NOT NULL, approved_by TEXT NOT NULL, approved_at TEXT DEFAULT CURRENT_TIMESTAMP)')
+ from rate_levels import customer_rates
+ rates={r['year']:r['rate_cents'] for r in customer_rates(c)}
+ rate=rates.get(year)
+ plans={r['week']:r['n'] for r in c.execute('SELECT week,SUM(count) AS n FROM planning WHERE year=? GROUP BY week',(year,))}
+ last=date(year,12,28).isocalendar().week
+ periods=[]
+ for first in range(1,last+1,2):
+  end=min(first+1,last)
+  hours=sum(plans.get(w,0)*hours_per_week for w in range(first,end+1))
+  invoice=date.fromisocalendar(year,end,7)
+  periods.append(dict(first=first,last=end,hours=hours,net_cents=round(hours*rate) if rate is not None else None,invoice_date=invoice.isoformat(),expected_date=(invoice+timedelta(days=30)).isoformat()))
+ for p in periods:
+  start=date.fromisocalendar(year,p['first'],1)
+  end=date.fromisocalendar(year,p['last'],7)
+  actual=c.execute("SELECT COALESCE(SUM(h.hours),0) AS hours, COALESCE(SUM(CASE WHEN h.status='approved' THEN h.hours ELSE 0 END),0) AS approved, COALESCE(SUM(CASE WHEN pe.verkoop IS NULL THEN h.hours ELSE 0 END),0) AS missing, COALESCE(SUM(h.hours*pe.verkoop*100),0) AS cost FROM hours h LEFT JOIN people pe ON pe.id=h.person WHERE h.day BETWEEN ? AND ?",(str(start),str(end))).fetchone()
+  p['received_cents']=c.execute('SELECT COALESCE(SUM(amount_cents),0) FROM payments WHERE day BETWEEN ? AND ?',(str(start),str(end))).fetchone()[0]
+  p['received_g_cents']=c.execute("SELECT COALESCE(SUM(amount_cents),0) FROM payments WHERE account='g' AND day BETWEEN ? AND ?",(str(start),str(end))).fetchone()[0]
+  p['received_regular_cents']=p['received_cents']-p['received_g_cents']
+  p['actual_hours']=actual['hours']
+  historic=c.execute("SELECT COALESCE(SUM(h.hours*a.rate_cents),0) AS cost, COALESCE(SUM(CASE WHEN a.rate_cents IS NULL THEN h.hours ELSE 0 END),0) AS missing FROM hours h LEFT JOIN approved_hour_costs a ON a.hour_id=h.id WHERE h.status='approved' AND h.day BETWEEN ? AND ?",(str(start),str(end))).fetchone()
+  p['approved_cost_cents']=round(historic['cost']) if not historic['missing'] else None
+  p['approved_missing_cost_hours']=historic['missing']
+  p['approved_hours']=actual['approved']
+  p['actual_sales_cents']=round(actual['hours']*rate) if rate is not None else None
+  p['actual_cost_cents']=round(actual['cost']) if not actual['missing'] else None
+  p['actual_margin_cents']=p['actual_sales_cents']-p['actual_cost_cents'] if p['actual_sales_cents'] is not None and p['actual_cost_cents'] is not None else None
+ total=sum(p['hours'] for p in periods)
+ return dict(year=year,rate_cents=rate,hours=total,fte=total/(44*hours_per_week),peak_fte=max(plans.values(),default=0),weekly_capacity=[{'week':w,'fte':plans.get(w,0)} for w in range(1,last+1)],periods=periods,working_weeks=44,hours_per_week=hours_per_week)

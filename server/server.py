@@ -394,6 +394,24 @@ def people():
   rights=function_permissions(c,u['role'])['people']
   cols=['id','name']+[k for k in ('inkoop','verkoop') if u['role']!='uitvoerder' and rights[k+'_view']]
   return list_records(c,u,'people',cols)
+@app.get('/finance/customer-rates')
+def customer_rates_read():
+ auth('directie')
+ from rate_levels import customer_rates
+ with db() as c: return jsonify(customer_rates(c))
+
+@app.post('/finance/customer-rates')
+def customer_rates_write():
+ u=auth('directie'); d=payload()
+ from rate_levels import add_customer_rate
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   amount=add_customer_rate(c,d.get('year'),d.get('rate'),d.get('index_percent'),u['name'])
+   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'customer rate year '+str(d.get('year'))))
+ except (ValueError,TypeError,sqlite3.IntegrityError): abort(409)
+ return jsonify(rate_cents=amount)
+
 @app.get('/finance/rates')
 def finance_rates():
  u=auth('directie')
@@ -637,6 +655,8 @@ def hours_release(id):
   assert_open(c,row['day'])
   if c.execute('SELECT 1 FROM invoice_hours WHERE hour_id=?',(id,)).fetchone(): abort(409)
   c.execute("UPDATE hours SET status='open' WHERE id=?",(id,))
+  c.execute('CREATE TABLE IF NOT EXISTS approved_hour_costs(hour_id INTEGER PRIMARY KEY REFERENCES hours(id) ON DELETE CASCADE, rate_cents INTEGER NOT NULL, approved_by TEXT NOT NULL, approved_at TEXT DEFAULT CURRENT_TIMESTAMP)')
+  c.execute('DELETE FROM approved_hour_costs WHERE hour_id=?',(id,))
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f"hours released {id}: {reason.strip()}"))
  return jsonify(ok=True)
 
@@ -646,6 +666,8 @@ def approve(id):
  with db() as c:
   r=c.execute("UPDATE hours SET status='approved' WHERE id=? AND status='submitted' AND owner<>?",(id,u['name']))
   if r.rowcount!=1: abort(409)
+  c.execute('CREATE TABLE IF NOT EXISTS approved_hour_costs(hour_id INTEGER PRIMARY KEY REFERENCES hours(id) ON DELETE CASCADE, rate_cents INTEGER NOT NULL, approved_by TEXT NOT NULL, approved_at TEXT DEFAULT CURRENT_TIMESTAMP)')
+  c.execute("INSERT OR REPLACE INTO approved_hour_costs(hour_id,rate_cents,approved_by) SELECT h.id,CAST(ROUND(p.verkoop*100) AS INTEGER),? FROM hours h JOIN people p ON p.id=h.person WHERE h.id=? AND p.verkoop IS NOT NULL AND p.verkoop>0",(u['name'],id))
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'approved {id}'))
  return jsonify(ok=True)
 @app.post('/week-locks/permissions')
@@ -1043,8 +1065,13 @@ def finance_ledger():
 @app.get('/finance/dashboard')
 def finance_dashboard():
  auth('directie')
- from finance import dashboard
- with db() as c: return jsonify(dashboard(c))
+ from finance import action_dashboard, planning_forecast
+ from datetime import date
+ with db() as c:
+  result=action_dashboard(c)
+  year=date.today().year
+  result['forecasts']=[planning_forecast(c,y) for y in (year,year+1)]
+  return jsonify(result)
 @app.post('/finance/payments')
 def finance_payment():
  u=auth('directie','administratie'); d=payload()

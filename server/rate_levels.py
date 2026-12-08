@@ -33,3 +33,31 @@ def director_rates(c):
    ftd_margin_cents=customer-ftd if ftd is not None and customer is not None else None,
    total_margin_cents=customer-cost if cost is not None and customer is not None else None))
  return result
+
+
+def init_customer_rates(c):
+ c.execute("""CREATE TABLE IF NOT EXISTS customer_hourly_rates(
+ year INTEGER PRIMARY KEY CHECK(year BETWEEN 2020 AND 2100),
+ rate_cents INTEGER NOT NULL CHECK(rate_cents>0),
+ index_basis_points INTEGER NOT NULL DEFAULT 0,
+ actor TEXT NOT NULL)""")
+
+def customer_rates(c):
+ init_customer_rates(c)
+ return [dict(r) for r in c.execute('SELECT * FROM customer_hourly_rates ORDER BY year')]
+
+def add_customer_rate(c,year,rate,index_percent,actor):
+ init_customer_rates(c)
+ if type(year) is not int or not 2020<=year<=2100: raise ValueError('Ongeldig jaar')
+ if rate is None:
+  previous=c.execute('SELECT rate_cents FROM customer_hourly_rates WHERE year=?',(year-1,)).fetchone()
+  if not previous: raise ValueError('Vorig jaartarief ontbreekt')
+  bp=cents(index_percent)
+  if bp>10000: raise ValueError('Indexering maximaal 100 procent')
+  amount=int((Decimal(previous[0])*(10000+bp)/10000).quantize(Decimal('1'),rounding=ROUND_HALF_UP))
+ else:
+  amount=cents(rate)
+  bp=0
+ if amount<=0: raise ValueError('Tarief moet positief zijn')
+ c.execute('INSERT INTO customer_hourly_rates(year,rate_cents,index_basis_points,actor) VALUES(?,?,?,?)',(year,amount,bp,actor))
+ return amount
