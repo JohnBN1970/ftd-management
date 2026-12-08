@@ -1519,6 +1519,25 @@ def billing_settings_write():
    c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'billing settings {work}'))
  except (KeyError,TypeError,sqlite3.IntegrityError): abort(400)
  return jsonify(ok=True)
+@app.get('/import/history')
+def import_batch_history():
+    auth('directie')
+    from import_original import import_history
+    return jsonify(batches=import_history(DB))
+
+@app.post('/import/rollback')
+def import_batch_rollback():
+    u=auth('directie')
+    from import_original import rollback_batch
+    data=request.get_json(silent=True) or {}
+    if type(data.get('id')) is not int or data.get('confirm') is not True:
+        abort(400)
+    try:
+        rollback_batch(DB,data['id'],u['name'])
+    except (ValueError,sqlite3.IntegrityError,sqlite3.OperationalError):
+        return jsonify(error='Terugrol geblokkeerd: batch gewijzigd, gebruikt of niet beschikbaar'),409
+    return jsonify(ok=True)
+
 @app.get('/import')
 def import_info():
  auth('directie')
