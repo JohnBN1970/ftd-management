@@ -394,6 +394,24 @@ def people():
   rights=function_permissions(c,u['role'])['people']
   cols=['id','name']+[k for k in ('inkoop','verkoop') if u['role']!='uitvoerder' and rights[k+'_view']]
   return list_records(c,u,'people',cols)
+@app.get('/finance/customer-rates')
+def customer_rates_read():
+ auth('directie')
+ from rate_levels import customer_rates
+ with db() as c: return jsonify(customer_rates(c))
+
+@app.post('/finance/customer-rates')
+def customer_rates_write():
+ u=auth('directie'); d=payload()
+ from rate_levels import add_customer_rate
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   amount=add_customer_rate(c,d.get('year'),d.get('rate'),d.get('index_percent'),u['name'])
+   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'customer rate year '+str(d.get('year'))))
+ except (ValueError,TypeError,sqlite3.IntegrityError): abort(409)
+ return jsonify(rate_cents=amount)
+
 @app.get('/finance/rates')
 def finance_rates():
  u=auth('directie')
