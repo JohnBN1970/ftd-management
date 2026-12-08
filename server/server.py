@@ -1496,6 +1496,57 @@ def billing_invoice_issue(kind,source_id):
  except (RuntimeError,sqlite3.IntegrityError): abort(409)
  return jsonify(result),201
 
+@app.get('/customers')
+def customers_read():
+ auth('directie','administratie')
+ from customer_register import install
+ with db() as c:
+  install(c)
+  return jsonify(customers=[dict(r) for r in c.execute('SELECT * FROM customers ORDER BY name,id')],links=[dict(r) for r in c.execute('SELECT * FROM customer_works')])
+
+@app.post('/customers')
+def customers_save():
+ u=auth('directie','administratie')
+ from customer_register import install,save
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   install(c)
+   ident=save(c,payload(),u['name'])
+ except (ValueError,TypeError,sqlite3.IntegrityError): abort(409)
+ return jsonify(id=ident)
+
+@app.post('/customers/<int:ident>/archive')
+def customers_archive(ident):
+ u=auth('directie','administratie')
+ from customer_register import install,archive
+ d=payload()
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   install(c)
+   archive(c,ident,d.get('revision'),d.get('archived'),u['name'])
+ except (ValueError,TypeError,sqlite3.IntegrityError): abort(409)
+ return jsonify(ok=True)
+
+@app.post('/customers/link')
+def customers_link():
+ u=auth('directie','administratie')
+ from customer_register import install
+ d=payload()
+ work,customer=d.get('work'),d.get('customer')
+ if type(work) is not int or type(customer) is not int: abort(400)
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  install(c)
+  if not c.execute('SELECT id FROM works WHERE id=?',(work,)).fetchone(): abort(404)
+  if not c.execute('SELECT id FROM customers WHERE id=? AND archived=0',(customer,)).fetchone(): abort(404)
+  old=c.execute('SELECT customer FROM customer_works WHERE work=?',(work,)).fetchone()
+  if (old[0] if old else None)!=d.get('expected'): abort(409)
+  c.execute('INSERT INTO customer_works(work,customer) VALUES(?,?) ON CONFLICT(work) DO UPDATE SET customer=excluded.customer',(work,customer))
+  c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'customer link {customer} work {work}'))
+ return jsonify(ok=True)
+
 @app.get('/billing/settings')
 def billing_settings_read():
  auth('directie','administratie')
