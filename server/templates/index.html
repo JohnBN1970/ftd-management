@@ -581,7 +581,7 @@ f.onsubmit=run(async e=>{e.preventDefault();if(!confirm(invoiceConfirmation()))r
  for(const inv of issued){const tr=node('tr',undefined,table);node('td',inv.number,tr);node('td',inv.customer||'',tr);node('td',typeof inv.total_cents==='number'?(inv.total_cents/100).toFixed(2):'',tr);
  const cell=node('td',undefined,tr);
  for(const [kind,title] of ((inv.kind==='uren'||(inv.kind==null&&inv.week!=null))?[['invoice','Factuur-PDF'],['weekstaat','Weekstaat-PDF']]:[['invoice','Factuur-PDF']]))button(cell,title,async()=>{
-  const res=await fetch('/invoices/'+encodeURIComponent(inv.number)+'/documents/'+kind,{headers:{Authorization:'Bearer '+token},redirect:'error'});
+  const res=await fetch('/invoices/'+encodeURIComponent(inv.number)+'/documents/'+kind+(kind==='email'&&confirm('Weekstaat bijvoegen bij de e-mail?')?'?weekstaat=1':''),{headers:{Authorization:'Bearer '+token},redirect:'error'});
   if(!res.ok)throw Error('Download mislukt');const url=URL.createObjectURL(await res.blob()),link=node('a');
   link.href=url;link.download=kind+'-'+inv.number+'.pdf';link.click();setTimeout(()=>URL.revokeObjectURL(url),3000);
  });
