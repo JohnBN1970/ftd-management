@@ -924,7 +924,8 @@ def invoice_drafts_save():
  clean={key:d[key] for key in ('type','work','customer','lines','vat','g_percent','term','week','year')}
  with db() as c:
   if not c.execute('SELECT 1 FROM works WHERE id=?',(work,)).fetchone(): abort(400)
-  clean['billing_address']=invoice_address_snapshot(c,work)
+  if 'billing_address' in d:
+   clean['billing_address']=invoice_address_snapshot(c,work)
   if d.get('id') is None:
    ident=c.execute('INSERT INTO invoice_drafts(actor,payload) VALUES(?,?)',(u['name'],json.dumps(clean))).lastrowid
   else:
