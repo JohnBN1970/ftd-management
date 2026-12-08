@@ -29,6 +29,64 @@ def install(c):
     if 'contact_id' not in columns:
         c.execute("ALTER TABLE customer_works ADD COLUMN contact_id INTEGER REFERENCES customer_contacts(id)")
 
+    c.execute("""CREATE TABLE IF NOT EXISTS contacts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+      phone TEXT NOT NULL DEFAULT '', mobile TEXT NOT NULL DEFAULT '',
+      email TEXT NOT NULL DEFAULT '', archived INTEGER NOT NULL DEFAULT 0,
+      revision INTEGER NOT NULL DEFAULT 1)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS contact_customer_links (
+      contact INTEGER NOT NULL REFERENCES contacts(id),
+      customer INTEGER NOT NULL REFERENCES customers(id),
+      legacy_id INTEGER UNIQUE REFERENCES customer_contacts(id),
+      function TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT 'general',
+      PRIMARY KEY(contact,customer))""")
+    for row in c.execute("""SELECT * FROM customer_contacts WHERE id NOT IN
+      (SELECT legacy_id FROM contact_customer_links WHERE legacy_id IS NOT NULL)""").fetchall():
+        ident=c.execute("INSERT INTO contacts(name,phone,mobile,email,archived) VALUES(?,?,?,?,?)",
+            tuple(row[k] for k in ('name','phone','mobile','email','archived'))).lastrowid
+        c.execute("INSERT INTO contact_customer_links(contact,customer,legacy_id,function,role) VALUES(?,?,?,?,?)",
+            (ident,row['customer'],row['id'],row['function'],row['role']))
+
+def save_independent_contact(c,d,actor):
+    install(c)
+    fields=('name','phone','mobile','email')
+    values=[d.get(k,'') for k in fields]
+    if any(not isinstance(v,str) or len(v)>500 for v in values) or not values[0].strip():
+        raise ValueError('Ongeldige contactgegevens')
+    ident=d.get('id')
+    if ident is None:
+        ident=c.execute("INSERT INTO contacts(name,phone,mobile,email) VALUES(?,?,?,?)",values).lastrowid
+    else:
+        if type(ident) is not int or type(d.get('revision')) is not int or type(d.get('archived',False)) is not bool:
+            raise ValueError('Ongeldige revisie')
+        if c.execute("UPDATE contacts SET name=?,phone=?,mobile=?,email=?,archived=?,revision=revision+1 WHERE id=? AND revision=?",
+            values+[int(d.get('archived',False)),ident,d['revision']]).rowcount!=1:
+            raise ValueError('Contactpersoon gewijzigd')
+        for link in c.execute("SELECT customer,legacy_id FROM contact_customer_links WHERE contact=?",(ident,)).fetchall():
+            c.execute("UPDATE customer_contacts SET name=?,phone=?,mobile=?,email=?,archived=?,revision=revision+1 WHERE id=?",
+                values+[int(d.get('archived',False)),link['legacy_id']])
+            sync_customer(c,link['customer'])
+    c.execute("INSERT INTO audit(actor,action) VALUES(?,?)",(actor,f'contact save {ident}'))
+    return ident
+
+def link_independent_contact(c,contact,customer,function,role,actor):
+    install(c)
+    row=c.execute("SELECT * FROM contacts WHERE id=? AND archived=0",(contact,)).fetchone()
+    if not row or not c.execute("SELECT id FROM customers WHERE id=? AND archived=0",(customer,)).fetchone():
+        raise ValueError('Contact of klant niet actief')
+    if not isinstance(function,str) or len(function)>500 or role not in ('general','project','billing'):
+        raise ValueError('Ongeldige rol')
+    old=c.execute("SELECT legacy_id FROM contact_customer_links WHERE contact=? AND customer=?",(contact,customer)).fetchone()
+    if old:
+        c.execute("UPDATE customer_contacts SET function=?,role=?,revision=revision+1 WHERE id=?",(function,role,old[0]))
+        c.execute("UPDATE contact_customer_links SET function=?,role=? WHERE contact=? AND customer=?",(function,role,contact,customer))
+    else:
+        legacy=c.execute("INSERT INTO customer_contacts(customer,name,phone,mobile,email,function,role) VALUES(?,?,?,?,?,?,?)",
+            (customer,row['name'],row['phone'],row['mobile'],row['email'],function,role)).lastrowid
+        c.execute("INSERT INTO contact_customer_links(contact,customer,legacy_id,function,role) VALUES(?,?,?,?,?)",
+            (contact,customer,legacy,function,role))
+    c.execute("INSERT INTO audit(actor,action) VALUES(?,?)",(actor,f'contact link {contact} {customer}'))
+
 def link_work(c,work,customer,contact_id,expected,actor):
     install(c)
     if not c.execute("SELECT id FROM works WHERE id=?",(work,)).fetchone():
