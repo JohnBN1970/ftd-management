@@ -655,6 +655,8 @@ def hours_release(id):
   assert_open(c,row['day'])
   if c.execute('SELECT 1 FROM invoice_hours WHERE hour_id=?',(id,)).fetchone(): abort(409)
   c.execute("UPDATE hours SET status='open' WHERE id=?",(id,))
+  c.execute('CREATE TABLE IF NOT EXISTS approved_hour_costs(hour_id INTEGER PRIMARY KEY REFERENCES hours(id) ON DELETE CASCADE, rate_cents INTEGER NOT NULL, approved_by TEXT NOT NULL, approved_at TEXT DEFAULT CURRENT_TIMESTAMP)')
+  c.execute('DELETE FROM approved_hour_costs WHERE hour_id=?',(id,))
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f"hours released {id}: {reason.strip()}"))
  return jsonify(ok=True)
 
