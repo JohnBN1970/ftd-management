@@ -115,7 +115,7 @@ function button(parent,label,fn){const b=node('button',label,parent);b.type='but
 const admin=()=>['directie','administratie'].includes(role),planner=()=>['directie','planner'].includes(role);
 const menuEndpoint={'/planning':'planning','/assignments':'assignments_read','/hours':'hours_read','/billing/contracts':'billing_contracts_read','/billing/settings':'billing_settings_read','/invoices':'invoice_list','/finance/ledger':'finance_ledger'};
 const screenForPath={'/users/manage':'manage','/import':'import','/works':'works','/people':'people','/planning':'planning','/hours':'hours','/invoices/new':'invoices','/finance/ledger':'ledger','/finance/dashboard':'dashboard'};
-const menus=[['Beheer','/users/manage',()=>role==='directie'],['Gegevensimport','/import',()=>role==='directie'],['Werken','/works',()=>true],['Medewerkers','/people',()=>true],['Jaarplanning','/planning',()=>role!=='uitvoerder'],['Uren','/hours',()=>true],['Facturatie','/invoices/new',admin],['Debiteuren','/finance/ledger',admin],['Dashboard','/finance/dashboard',()=>role==='directie']];
+const menus=[['Beheer','/users/manage',()=>role==='directie'],['Werken','/works',()=>true],['Medewerkers','/people',()=>true],['Jaarplanning','/planning',()=>role!=='uitvoerder'],['Uren','/hours',()=>true],['Facturatie','/invoices/new',admin],['Debiteuren','/finance/ledger',admin],['Dashboard','/finance/dashboard',()=>role==='directie']];
 let moduleRights={};
 el('login').onsubmit=run(async e=>{const f=e.target;const d=await api('/login',Object.fromEntries(new FormData(f)));token=d.token;role=d.role;accountName=d.account_name;denied=d.denied||[];screenRights=d.screens||{};moduleRights=d.functions||{};f.reset();f.hidden=true;el('workspace').hidden=false;el('nav').replaceChildren();node('strong',(d.display_name||d.account_name)+' · '+role,el('nav'));for(const [label,path,allowed] of menus)if(allowed()&&screenRights[screenForPath[path]]!==false&&!denied.includes(menuEndpoint[path]))button(el('nav'),label,()=>show(path,label));button(el('nav'),'Afmelden',async()=>{try{await api('/logout',{})}finally{token='';epoch++;el('workspace').hidden=true;el('data').replaceChildren();el('actions').replaceChildren();f.hidden=false}});const first=menus.find(([label,path,allowed])=>allowed()&&screenRights[screenForPath[path]]!==false&&!denied.includes(menuEndpoint[path]));if(first)await show(first[1],first[0])});
 function form(fields,submit,label){const f=node('form',undefined,el('actions'));for(const [key,title,type,options] of fields){const l=node('label',title+' ',f);let i;if(options){i=node('select',undefined,l);for(const r of options){const o=node('option',r.name,i);o.value=r.id}}else{i=node('input',undefined,l);i.type=type;if(type==='number')i.step='any'}i.name=key;i.required=true}const b=node('button',label,f);b.type='submit';f.onsubmit=run(async()=>{b.disabled=true;try{await submit(Object.fromEntries(new FormData(f)));await show(current,el('heading').textContent)}finally{b.disabled=false}})}
@@ -873,6 +873,7 @@ if(x.status==='draft'&&!x.archived&&role==='directie')button(line,'Goedkeuren',a
 }
 if(path==='/users/manage'){
  const out=el('data'),a=el('actions'),[projects,access,restrictions,staff]=await Promise.all([api('/works'),api('/work-access'),api('/users/rights'),api('/people')]);if(ticket!==epoch)return;
+ if(role==='directie'&&screenRights.import!==false){const imports=node('section',undefined,a);node('h3','Gegevensimport',imports);button(imports,'Gegevens importeren',()=>show('/import','Beheer · Gegevensimport'));}
  const matrix=node('section',undefined,a);node('h3','Rechtenmatrix per rol en scherm',matrix);node('p','Alleen accounts met een rol krijgen deze rechten. Alle schermvinkjes zijn instelbaar door directie. Let op: bestaande serverrolgrenzen kunnen bepaalde functies nog weigeren; een aangevinkt vakje is dan geen garantie op toegang.',matrix);
  const roles=['administratie','planner','uitvoerder'],screens=[['works','Werken'],['people','Medewerkers'],['planning','Jaarplanning'],['hours','Uren'],['invoices','Facturatie'],['ledger','Debiteuren'],['dashboard','Dashboard'],['import','Gegevensimport'],['manage','Beheer']];
  const matrixData=await api('/roles/screens');if(ticket!==epoch)return;
@@ -980,6 +981,7 @@ if(path==='/users/manage'){
  drawUsers();
  draw();return}
 if(path==='/import'){
+ button(el('actions'),'Terug naar Beheer',()=>show('/users/manage','Beheer'));
 
  const f=node('form',undefined,el('actions'));
  for(const [key,label] of [['personnel','Manuren en facturatie 2027'],['planning','Jaarplanning 2026-2027']]){const l=node('label',label+' ',f);const i=node('input',undefined,l);i.type='file';i.accept='.xlsx';i.name=key;i.required=true}
