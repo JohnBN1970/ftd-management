@@ -1295,7 +1295,7 @@ if(path==='/finance/dashboard'){
  const picker=node('select',undefined,el('actions'));picker.setAttribute('aria-label','Dashboardjaar');
  for(const f of data.forecasts)node('option',String(f.year),picker).value=String(f.year);
  picker.value=String(new Date().getFullYear());if(!picker.value&&data.forecasts.length)picker.value=String(data.forecasts[0].year);
- const period=node('select',undefined,el('actions'));period.setAttribute('aria-label','Dashboardperiode');for(const [v,n] of [['year','Heel jaar'],['1','Kwartaal 1'],['2','Kwartaal 2'],['3','Kwartaal 3'],['4','Kwartaal 4']])node('option',n,period).value=v;
+ const period=node('select',undefined,el('actions'));period.setAttribute('aria-label','Dashboardperiode');for(const [v,n] of [['year','Heel jaar'],['1','Kwartaal 1'],['2','Kwartaal 2'],['3','Kwartaal 3'],['4','Kwartaal 4'],...Array.from({length:12},(_,i)=>['m'+(i+1),new Date(2026,i,1).toLocaleString('nl-NL',{month:'long'})]),...Array.from({length:53},(_,i)=>['w'+(i+1),'Week '+(i+1)])])node('option',n,period).value=v;
  const svg=(tag,parent,attrs)=>{const e=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));parent.append(e);return e};
  function plot(title,items,format,kind='bar',second=null){
  const panel=node('section',undefined,charts);panel.className='dashboard-panel compact-chart';node('h3',title,panel);
@@ -1315,8 +1315,9 @@ if(path==='/finance/dashboard'){
  plot('Factuursaldo incl. btw',[['Betaald',data.paid_cents],['Open',data.open_cents-data.overdue_cents],['Verlopen',data.overdue_cents]],money,'donut');
  plot('Urenstatus',[['Geboekt',data.hours_status.open.hours],['Ingediend',data.hours_status.submitted.hours],['Goedgekeurd',data.hours_status.approved.hours]],v=>num(v)+' uur','donut');
  for(const original of data.forecasts.filter(f=>String(f.year)===picker.value)){
- const inPeriod=w=>period.value==='year'||Math.min(4,Math.ceil(w/13))===Number(period.value);
- const forecast={...original,periods:original.periods.filter(p=>inPeriod(p.first)),weekly_capacity:original.weekly_capacity.filter(p=>inPeriod(p.week))};
+ const inPeriod=w=>{const v=period.value;if(v==='year')return true;if(v.startsWith('w'))return w===Number(v.slice(1));const d=new Date(Date.UTC(original.year,0,4));d.setUTCDate(d.getUTCDate()-((d.getUTCDay()+6)%7)+3+(w-1)*7);return v.startsWith('m')?d.getUTCMonth()+1===Number(v.slice(1)):Math.floor(d.getUTCMonth()/3)+1===Number(v)};
+ const forecast={...original,periods:original.periods.filter(p=>inPeriod(p.first)||inPeriod(p.last)),weekly_capacity:original.weekly_capacity.filter(p=>inPeriod(p.week))};
+ if(period.value!=='year')node('p','Tweewekelijkse financiële perioden worden volledig getoond als ze de selectie raken; werkuren per werk en capaciteit volgen de geselecteerde ISO-weken.',detailRoot);
  plot('Omzetprognose excl. btw (EUR)',forecast.periods.map(p=>[p.first+'–'+p.last,p.net_cents===null?null:p.net_cents/100]),v=>money(v*100),'line',forecast.periods.map(p=>p.actual_sales_cents===null?null:p.actual_sales_cents/100));
  plot('Personeelsbehoefte per week',forecast.weekly_capacity.map(p=>['W'+p.week,p.fte]),v=>num(v)+' FTE','line',availableInput.value!==''&&Number(availableInput.value)>=0?forecast.weekly_capacity.map(()=>Number(availableInput.value)):null);
  plot('Verwachte ontvangsten excl. btw (EUR, +30 dagen)',forecast.periods.map(p=>[p.expected_date.slice(5),p.net_cents===null?null:p.net_cents/100]),v=>money(v*100));
