@@ -277,7 +277,7 @@ if(['/planning','/assignments','/hours'].includes(path)){
 }
 
 if(path==='/invoices/new'){
- const a=el('actions'),out=el('data');const [projects,issued,drafts,branding]=await Promise.all([api('/works'),api('/invoices'),api('/invoices/drafts?status=all'),api('/invoices/branding')]);
+ const a=el('actions'),out=el('data');const [projects,issued,drafts,branding,billingSettings]=await Promise.all([api('/works'),api('/invoices'),api('/invoices/drafts?status=all'),api('/invoices/branding'),api('/billing/settings')]);
  if(ticket!==epoch)return;
  const layout=node('div',undefined,a);
  layout.className='invoice-workspace';
@@ -330,7 +330,9 @@ if(path==='/invoices/new'){
  else node('p','Bedrijfsconfiguratie ontbreekt; controleer de instellingen.',left);
  const save=node('button','Factuur maken',f);save.type='submit';
  const sync=()=>{const isHours=type.value==='uren';hourFields.hidden=!isHours;customer.required=!isHours;lines.hidden=isHours;vat.parentElement.hidden=isHours;g.parentElement.hidden=isHours;term.parentElement.hidden=isHours;customer.parentElement.hidden=isHours;week.required=isHours;year.required=isHours;for(const row of lines.children){row.children[0].required=!isHours;row.children[1].required=!isHours;for(const field of [row.children[2],row.children[3],row.children[4]])field.required=!isHours}};
- type.onchange=sync;sync();refreshTotals();
+ const applyBillingSettings=()=>{const settings=billingSettings.find(b=>Number(b.work)===Number(project.value));if(settings){customer.value=settings.customer;vat.value=settings.vat;g.value=settings.g_percent;term.value=settings.term}else{customer.value='';vat.value='21';g.value=0;term.value=30}refreshTotals()};
+ project.addEventListener('change',applyBillingSettings);
+ type.onchange=sync;sync();applyBillingSettings();
  let activeDraft=null;
  const toolbar=node('div',undefined,a);toolbar.className='invoice-draft-toolbar';toolbar.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:12px 0';
  const draftData=()=>({type:type.value,work:+project.value,customer:customer.value,vat:vat.value,g_percent:+g.value,term:+term.value,week:+week.value,year:+year.value,lines:[...lines.children].map(row=>type.value==='uren'?({description:row.children[0].value,amount:row.children[1].value}):linePayload(row))});
@@ -340,7 +342,7 @@ if(path==='/invoices/new'){
   lines.replaceChildren();for(const line of d.lines||[]){addLine();const row=lines.lastElementChild;row.children[0].value=line.description;row.children[1].value=line.amount;row.children[2].value=line.quantity??'1';row.children[3].value=line.unit??'st';row.children[4].value=line.rate??line.amount}
   if(!lines.children.length)addLine();sync();refreshTotals();
  };
- const resetDraft=()=>{activeDraft=null;f.reset();year.value=new Date().getFullYear();type.value='overig';lines.replaceChildren();addLine();sync();refreshTotals()};
+ const resetDraft=()=>{activeDraft=null;f.reset();year.value=new Date().getFullYear();type.value='overig';lines.replaceChildren();addLine();sync();applyBillingSettings()};
  button(toolbar,'Nieuw',resetDraft);
  button(toolbar,'Bewerken',()=>{if(activeDraft===null)throw Error('Selecteer eerst een concept uit de lijst hieronder');node('p','Concept '+activeDraft+' staat klaar om te bewerken.',a)});
  button(toolbar,'Kopiëren',()=>{activeDraft=null;node('p','Kopie gemaakt als nieuw concept. Klik op Concept opslaan.',a)});
