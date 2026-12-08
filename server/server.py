@@ -714,6 +714,10 @@ def hours_roster():
 def assignments_batch():
  from assignments import assign
  return mutate(lambda c,d,u:assign(c,d['person'],d['work'],d['day'],d['planned'],d['expected'],u['name']),('directie','planner'),True)
+def invoice_address_snapshot(c,work):
+ row=c.execute('SELECT * FROM billing_settings WHERE work=?',(work,)).fetchone()
+ return {key:row[key] if row else '' for key in ('invoice_address','invoice_postcode','invoice_city','invoice_contact','invoice_email')}
+
 def check_invoice_draft(c,d,actor):
  ident=d.get('draft_id')
  if ident is None:
@@ -733,6 +737,8 @@ def check_invoice_draft(c,d,actor):
   abort(409)
  if saved['work']!=d.get('work'):
   abort(409)
+ if 'billing_address' in saved and saved['billing_address']!=invoice_address_snapshot(c,saved['work']):
+  abort(409,description='Factuuradres gewijzigd; controleer en sla het concept opnieuw op')
 
  if request.path.endswith('/manual'):
   if saved['type']=='uren':
@@ -906,6 +912,7 @@ def invoice_drafts_save():
  clean={key:d[key] for key in ('type','work','customer','lines','vat','g_percent','term','week','year')}
  with db() as c:
   if not c.execute('SELECT 1 FROM works WHERE id=?',(work,)).fetchone(): abort(400)
+  clean['billing_address']=invoice_address_snapshot(c,work)
   if d.get('id') is None:
    ident=c.execute('INSERT INTO invoice_drafts(actor,payload) VALUES(?,?)',(u['name'],json.dumps(clean))).lastrowid
   else:
