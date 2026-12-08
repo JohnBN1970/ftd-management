@@ -33,10 +33,10 @@ def test_forecast_and_indexation():
  init_finance(c)
  c.execute('CREATE TABLE planning(year INTEGER,week INTEGER,count REAL)')
  c.execute('CREATE TABLE people(id INTEGER,verkoop REAL)')
- c.execute('CREATE TABLE hours(person INTEGER,status TEXT,hours REAL,day TEXT)')
+ c.execute('CREATE TABLE hours(id INTEGER PRIMARY KEY,person INTEGER,status TEXT,hours REAL,day TEXT)')
  c.execute('INSERT INTO planning VALUES(2027,1,2)')
  c.execute('INSERT INTO people VALUES(1,40)')
- c.execute("INSERT INTO hours VALUES(1,'approved',8,'2027-01-04')")
+ c.execute("INSERT INTO hours VALUES(1,1,'approved',8,'2027-01-04')")
  assert planning_forecast(c,2027)['periods'][0]['net_cents'] is None
  assert add_customer_rate(c,2026,50,0,'test')==5000
  assert add_customer_rate(c,2027,None,10,'test')==5500
@@ -49,3 +49,8 @@ def test_forecast_and_indexation():
  assert p['actual_cost_cents']==32000
  assert p['actual_margin_cents']==12000
  assert p['expected_date']=='2027-02-16'
+
+ assert p['approved_cost_cents'] is None
+ c.execute("INSERT INTO approved_hour_costs(hour_id,rate_cents,approved_by) VALUES(1,4000,'test')")
+ c.execute('UPDATE people SET verkoop=60 WHERE id=1')
+ assert planning_forecast(c,2027)['periods'][0]['approved_cost_cents']==32000
