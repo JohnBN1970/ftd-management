@@ -41,6 +41,7 @@ def action_dashboard(c,today=None):
   month=f'{index//12:04d}-{index%12+1:02d}'
   months.append({'month':month,'net_cents':sum(r['net_cents'] for r in rows if r['issued'].startswith(month))})
  result['months']=months
+ result['due_receipts']=[{k:r[k] for k in ('number','due','open_cents','regular_open_cents','g_open_cents')} for r in rows if r['status']=='open']
  monday=today-timedelta(days=today.weekday())
  weeks=[]
  for offset in range(7,-1,-1):
