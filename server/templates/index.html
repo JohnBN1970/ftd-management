@@ -311,7 +311,7 @@ if(path==='/invoices/new'){
  const totals=node('div',undefined,f);totals.className='invoice-totals';totals.setAttribute('aria-live','polite');
  let previewTicket=0;
  let hoursSource=null;
- const loadHours=async()=>{const ticket=++previewTicket;hoursSource=null;if(type.value!=='uren')return;try{const data=await api('/invoices/hours-preview?work='+encodeURIComponent(project.value)+'&year='+encodeURIComponent(year.value)+'&week='+encodeURIComponent(week.value));if(ticket!==previewTicket||type.value!=='uren')return;hoursSource=data;lines.replaceChildren();addLine();const row=lines.lastElementChild;row.children[0].value='Uitgevoerde werkzaamheden – week '+week.value;row.children[2].value=data.total_hours;row.children[3].value='uur';row.children[4].value=data.suggested_rate;row.children[4].dispatchEvent(new Event('input',{bubbles:true}));refreshTotals()}catch(e){hoursSource=null;alert('Urenvoorcalculatie niet beschikbaar.')}};
+ const loadHours=async()=>{const ticket=++previewTicket;hoursSource=null;if(type.value!=='uren')return;if([...lines.children].some(row=>row.children[0].value||row.children[4].value)&&!confirm('Bestaande factuurregels vervangen door de uren van het geselecteerde werk en week?'))return;try{const data=await api('/invoices/hours-preview?work='+encodeURIComponent(project.value)+'&year='+encodeURIComponent(year.value)+'&week='+encodeURIComponent(week.value));if(ticket!==previewTicket||type.value!=='uren')return;hoursSource=data;lines.replaceChildren();addLine();const row=lines.lastElementChild;row.children[0].value='Uitgevoerde werkzaamheden – week '+week.value;row.children[2].value=data.total_hours;row.children[3].value='uur';row.children[4].value=data.suggested_rate;row.children[4].dispatchEvent(new Event('input',{bubbles:true}));refreshTotals()}catch(e){hoursSource=null;alert('Urenvoorcalculatie niet beschikbaar.')}};
  const refreshTotals=()=>{
   totals.replaceChildren();
   const today=new Date();const due=new Date(today);due.setDate(due.getDate()+Number(term.value));
@@ -543,8 +543,9 @@ f.onsubmit=run(async e=>{e.preventDefault();if(!confirm(invoiceConfirmation()))r
   const y=+year.value;if(!Number.isInteger(y)||y<2020||y>2100)throw Error('Ongeldig jaar');
   const jan4=new Date(Date.UTC(y,0,4));jan4.setUTCDate(jan4.getUTCDate()-(jan4.getUTCDay()+6)%7+(w-1)*7);
   const start=jan4.toISOString().slice(0,10);jan4.setUTCDate(jan4.getUTCDate()+6);const end=jan4.toISOString().slice(0,10);
-  const billed=new Set(issued.flatMap(r=>(r.lines||[]).filter(l=>l.day&&l.id!=null).map(l=>l.id)));
-  const eligible=(await api('/hours')).filter(r=>r.work===+project.value&&r.status==='approved'&&r.hours>0&&r.day>=start&&r.day<=end&&!billed.has(r.id));
+  const billed=new Set(issued.flatMap(r=>(r.source_hours||r.lines||[]).filter(l=>l.day&&l.id!=null).map(l=>l.id)));
+  const currentPreview=await api('/invoices/hours-preview?work='+encodeURIComponent(project.value)+'&year='+y+'&week='+w);
+  const eligible=currentPreview.lines;
   if(!eligible.length)throw Error('Geen factureerbare uren voor deze week');
   result=await api('/invoices',{
    ...draftLink,
