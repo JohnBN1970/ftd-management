@@ -1,9 +1,10 @@
 name: FTD regression tests
 on:
   push:
-    branches: [feature/financial-field-rights]
+    branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
