@@ -16,6 +16,32 @@ def install(c):
     c.execute("""CREATE TABLE IF NOT EXISTS customer_works (
       work INTEGER PRIMARY KEY REFERENCES works(id) ON DELETE CASCADE,
       customer INTEGER NOT NULL REFERENCES customers(id))""")
+    c.execute("""CREATE TABLE IF NOT EXISTS customer_contacts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      customer INTEGER NOT NULL REFERENCES customers(id),
+      name TEXT NOT NULL, function TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL DEFAULT '', mobile TEXT NOT NULL DEFAULT '',
+      email TEXT NOT NULL DEFAULT '',
+      role TEXT NOT NULL DEFAULT 'general' CHECK(role IN ('general','project','billing')),
+      archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)),
+      revision INTEGER NOT NULL DEFAULT 1)""")
+def save_contact(c,customer,d,actor):
+    if not c.execute('SELECT id FROM customers WHERE id=? AND archived=0',(customer,)).fetchone():
+        raise ValueError('Klant niet actief')
+    fields=('name','function','phone','mobile','email','role')
+    values=[d.get(k,'general' if k=='role' else '') for k in fields]
+    if any(not isinstance(v,str) or len(v)>500 for v in values) or not values[0].strip() or values[-1] not in ('general','project','billing'):
+        raise ValueError('Ongeldige contactgegevens')
+    ident=d.get('id')
+    if ident is None:
+        ident=c.execute('INSERT INTO customer_contacts(customer,'+','.join(fields)+') VALUES(?,?,?,?,?,?,?)',[customer]+values).lastrowid
+    else:
+        if type(ident) is not int or type(d.get('revision')) is not int or type(d.get('archived',False)) is not bool:
+            raise ValueError('Ongeldige revisie')
+        cur=c.execute('UPDATE customer_contacts SET '+','.join(k+'=?' for k in fields)+',archived=?,revision=revision+1 WHERE id=? AND customer=? AND revision=?',values+[int(d.get('archived',False)),ident,customer,d['revision']])
+        if cur.rowcount!=1: raise ValueError('Contactpersoon gewijzigd')
+    c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(actor,f'customer contact save {customer} {ident}'))
+    return ident
 def save(c,d,actor):
     values=[d.get(k,'Nederland' if k=='country' else '') for k in FIELDS]
     if any(not isinstance(v,str) or len(v)>500 for v in values) or not values[0].strip():
