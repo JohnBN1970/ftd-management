@@ -42,8 +42,7 @@ class MultiYearChainTests(unittest.TestCase):
         init_week_locks(self.c)
 
         self.c.execute("""
-            INSERT INTO billing_settings
-            VALUES(1,'Testklant',30,'21',30)
+            INSERT INTO billing_settings(work,customer,g_percent,vat,term) VALUES(1,'Testklant',30,'21',30)
         """)
 
         self.c.commit()

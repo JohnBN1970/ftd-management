@@ -76,7 +76,7 @@ FUNCTIONS={
 }
 # Apply the same matrix restrictions to related API routes.
 for screen,operation,extra in (
- ('invoices','view',('invoice_drafts_list','billing_contracts_read','billing_settings_read','invoice_branding')),
+ ('invoices','view',('invoice_drafts_list','billing_contracts_read','billing_settings_read','invoice_branding','invoice_hours_preview')),
  ('invoices','edit',('invoice_drafts_save','invoice_drafts_delete','billing_contracts_write','billing_change_create','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','billing_settings_write')),
  ('hours','view',('week_lock_read','work_hours_report_pdf')),
  ('hours','approve',('week_lock_close',)),
@@ -714,6 +714,10 @@ def hours_roster():
 def assignments_batch():
  from assignments import assign
  return mutate(lambda c,d,u:assign(c,d['person'],d['work'],d['day'],d['planned'],d['expected'],u['name']),('directie','planner'),True)
+def invoice_address_snapshot(c,work):
+ row=c.execute('SELECT * FROM billing_settings WHERE work=?',(work,)).fetchone()
+ return {key:row[key] if row else '' for key in ('invoice_address','invoice_postcode','invoice_city','invoice_contact','invoice_email')}
+
 def check_invoice_draft(c,d,actor):
  ident=d.get('draft_id')
  if ident is None:
@@ -733,6 +737,8 @@ def check_invoice_draft(c,d,actor):
   abort(409)
  if saved['work']!=d.get('work'):
   abort(409)
+ if 'billing_address' in saved and saved['billing_address']!=invoice_address_snapshot(c,saved['work']):
+  abort(409,description='Factuuradres gewijzigd; controleer en sla het concept opnieuw op')
 
  if request.path.endswith('/manual'):
   if saved['type']=='uren':
@@ -746,6 +752,8 @@ def check_invoice_draft(c,d,actor):
   for key in ('year','week','work'):
    if saved[key]!=d.get(key):
     abort(409)
+  if 'commercial_lines' in d and saved['lines']!=d['commercial_lines']:
+   abort(409)
 
  return ident
 
@@ -769,6 +777,16 @@ def complete_invoice_draft(c,ident,number,actor):
   }))
  )
 
+@app.get('/invoices/hours-preview')
+def invoice_hours_preview():
+ auth('directie','administratie')
+ from billing import preview
+ try:
+  work=int(request.args['work']); week=int(request.args['week']); year=int(request.args['year'])
+  with db() as c:
+   return jsonify(preview(c,work,week,year))
+ except (ValueError,TypeError,KeyError,OverflowError): abort(400)
+
 @app.post('/invoices')
 def invoice_issue():
  u=auth('directie','administratie'); d=payload()
@@ -778,7 +796,7 @@ def invoice_issue():
   with db() as c:
    c.execute('BEGIN IMMEDIATE')
    ident=check_invoice_draft(c,d,u['name'])
-   result=issue(c,d['work'],d['week'],u['name'],d['expected_ids'],d.get('year',2027))
+   result=issue(c,d['work'],d['week'],u['name'],d['expected_ids'],d.get('year',2027),d.get('commercial_lines'))
    archive(c,result['number'])
    complete_invoice_draft(c,ident,result['number'],u['name'])
  except (ValueError,TypeError,KeyError,sqlite3.IntegrityError): abort(400)
@@ -893,11 +911,11 @@ def invoice_drafts_save():
  if not isinstance(lines,list) or len(lines)>100: abort(400)
  for line in lines:
   if not isinstance(line,dict) or not isinstance(line.get('description'),str) or len(line['description'])>1000: abort(400)
-  if line.get('amount') not in ('',None):
+  if line.get('amount') not in ('',None) or any(k in line for k in ('quantity','unit','rate')):
    try:
-    from manual_invoice import amount_cents
-    amount_cents(line.get('amount'))
-   except (ValueError,TypeError): abort(400)
+    from manual_invoice import line_amount
+    line_amount(line)
+   except (ValueError,TypeError,ArithmeticError): abort(400)
  if d.get('vat') not in ('0','9','21','verlegd'): abort(400)
  if type(d.get('g_percent')) is not int or not 0<=d['g_percent']<=100: abort(400)
  if type(d.get('term')) is not int or not 1<=d['term']<=365: abort(400)
@@ -906,6 +924,8 @@ def invoice_drafts_save():
  clean={key:d[key] for key in ('type','work','customer','lines','vat','g_percent','term','week','year')}
  with db() as c:
   if not c.execute('SELECT 1 FROM works WHERE id=?',(work,)).fetchone(): abort(400)
+  if 'billing_address' in d:
+   clean['billing_address']=invoice_address_snapshot(c,work)
   if d.get('id') is None:
    ident=c.execute('INSERT INTO invoice_drafts(actor,payload) VALUES(?,?)',(u['name'],json.dumps(clean))).lastrowid
   else:
@@ -1010,7 +1030,7 @@ def invoice_document(number,kind):
  from documents import archive,draft
  if kind not in ('invoice','weekstaat','email') or not number.isdigit(): abort(404)
  try:
-  with db() as c: data=draft(c,number) if kind=='email' else archive(c,number)[0 if kind=='invoice' else 1]
+  with db() as c: data=draft(c,number,include_weekstaat=request.args.get('weekstaat')=='1') if kind=='email' else archive(c,number)[0 if kind=='invoice' else 1]
  except ValueError: abort(404)
  ext='eml' if kind=='email' else 'pdf'
  return Response(data,mimetype='message/rfc822' if kind=='email' else 'application/pdf',headers={'Content-Disposition':f'attachment; filename="{kind}-{number}.{ext}"'})
@@ -1489,7 +1509,12 @@ def billing_settings_write():
    c.execute('BEGIN IMMEDIATE')
    old=c.execute('SELECT * FROM billing_settings WHERE work=?',(work,)).fetchone()
    if (dict(old) if old else None)!=d.get('expected'): abort(409)
-   c.execute('INSERT INTO billing_settings VALUES(?,?,?,?,?) ON CONFLICT(work) DO UPDATE SET customer=excluded.customer,g_percent=excluded.g_percent,vat=excluded.vat,term=excluded.term',(work,customer.strip(),g,vat,term))
+   c.execute('INSERT INTO billing_settings(work,customer,g_percent,vat,term) VALUES(?,?,?,?,?) ON CONFLICT(work) DO UPDATE SET customer=excluded.customer,g_percent=excluded.g_percent,vat=excluded.vat,term=excluded.term',(work,customer.strip(),g,vat,term))
+   for field in ('invoice_address','invoice_postcode','invoice_city','invoice_contact','invoice_email'):
+    if field in d:
+     value=d[field]
+     if not isinstance(value,str) or len(value)>500: abort(400)
+     c.execute(f'UPDATE billing_settings SET {field}=? WHERE work=?',(value.strip(),work))
    c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'billing settings {work}'))
  except (KeyError,TypeError,sqlite3.IntegrityError): abort(400)
  return jsonify(ok=True)
