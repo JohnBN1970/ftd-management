@@ -921,7 +921,7 @@ if(path==='/users/manage'){
  const yr=tariffInput('Tariefjaar',String(new Date().getFullYear()+1),'1');
  const rate=tariffInput('Vast klanttarief (EUR/uur, leeg bij indexering)','','0.01');
  const idx=tariffInput('Indexering ten opzichte van vorig jaar (%)','0','0.01');
- const save=node('button','Jaartarief vastleggen',tf);save.type='submit';
+ const tariffSave=node('button','Jaartarief vastleggen',tf);tariffSave.type='submit';
  tf.onsubmit=run(async e=>{e.preventDefault();if(!confirm('Jaartarief definitief vastleggen?'))return;await api('/finance/customer-rates',{year:Number(yr.value),rate:rate.value===''?null:Number(rate.value),index_percent:Number(idx.value)});await show(path,label)});
  const matrix=node('section',undefined,a);node('h3','Rechtenmatrix per rol en scherm',matrix);node('p','Alleen accounts met een rol krijgen deze rechten. Alle schermvinkjes zijn instelbaar door directie. Let op: bestaande serverrolgrenzen kunnen bepaalde functies nog weigeren; een aangevinkt vakje is dan geen garantie op toegang.',matrix);
  const roles=['administratie','planner','uitvoerder'],screens=[['works','Werken'],['people','Medewerkers'],['planning','Jaarplanning'],['hours','Uren'],['invoices','Facturatie'],['ledger','Debiteuren'],['dashboard','Dashboard'],['import','Gegevensimport'],['manage','Beheer']];
