@@ -1061,8 +1061,13 @@ def finance_ledger():
 @app.get('/finance/dashboard')
 def finance_dashboard():
  auth('directie')
- from finance import action_dashboard
- with db() as c: return jsonify(action_dashboard(c))
+ from finance import action_dashboard, planning_forecast
+ from datetime import date
+ with db() as c:
+  result=action_dashboard(c)
+  year=date.today().year
+  result['forecasts']=[planning_forecast(c,y) for y in (year,year+1)]
+  return jsonify(result)
 @app.post('/finance/payments')
 def finance_payment():
  u=auth('directie','administratie'); d=payload()
