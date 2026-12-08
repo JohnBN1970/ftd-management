@@ -1489,7 +1489,12 @@ def billing_settings_write():
    c.execute('BEGIN IMMEDIATE')
    old=c.execute('SELECT * FROM billing_settings WHERE work=?',(work,)).fetchone()
    if (dict(old) if old else None)!=d.get('expected'): abort(409)
-   c.execute('INSERT INTO billing_settings VALUES(?,?,?,?,?) ON CONFLICT(work) DO UPDATE SET customer=excluded.customer,g_percent=excluded.g_percent,vat=excluded.vat,term=excluded.term',(work,customer.strip(),g,vat,term))
+   c.execute('INSERT INTO billing_settings(work,customer,g_percent,vat,term) VALUES(?,?,?,?,?) ON CONFLICT(work) DO UPDATE SET customer=excluded.customer,g_percent=excluded.g_percent,vat=excluded.vat,term=excluded.term',(work,customer.strip(),g,vat,term))
+   for field in ('invoice_address','invoice_postcode','invoice_city','invoice_contact','invoice_email'):
+    if field in d:
+     value=d[field]
+     if not isinstance(value,str) or len(value)>500: abort(400)
+     c.execute(f'UPDATE billing_settings SET {field}=? WHERE work=?',(value.strip(),work))
    c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'billing settings {work}'))
  except (KeyError,TypeError,sqlite3.IntegrityError): abort(400)
  return jsonify(ok=True)
