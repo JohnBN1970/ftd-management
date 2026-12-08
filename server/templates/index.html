@@ -1301,6 +1301,8 @@ if(path==='/finance/dashboard'){
  const panel=node('section',undefined,root);panel.className='dashboard-panel';
  node('h3','Jaarprognose '+forecast.year,panel);
  node('p',num(forecast.hours)+' geplande uren · '+num(forecast.fte)+' FTE · 44 werkweken × '+forecast.hours_per_week+' uur',panel);
+ node('p','Piekbezetting: '+num(forecast.peak_fte)+' FTE in één week',panel);
+ bars('Personeelsbehoefte per week '+forecast.year,forecast.weekly_capacity.map(p=>['W'+p.week,p.fte]),v=>num(v)+' FTE');
  if(forecast.rate_cents===null)node('p','Klanttarief ontbreekt. Stel het jaartarief in onder Beheer.',panel);
  else node('p','Klanttarief '+money(forecast.rate_cents)+'/uur · geplande omzet '+money(forecast.periods.reduce((sum,p)=>sum+p.net_cents,0)),panel);
  const wrap=node('div',undefined,panel);wrap.className='forecast-table';
