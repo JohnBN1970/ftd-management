@@ -181,3 +181,14 @@ button{min-height:44px}
 .customer-fields>label[data-field=city]{grid-column:span 9}
 .customer-list:empty::after{content:"Geen klanten gevonden";display:block;padding:16px}
 @media(max-width:640px){.customer-editor .customer-fields{grid-template-columns:minmax(0,1fr)}.customer-fields>label[data-field]{grid-column:1}.customer-tabs button{flex:1 1 42%}}
+
+.app-header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#header-tools{display:flex;align-items:center;gap:8px;flex-shrink:0}
+#header-tools[hidden],#header-tools [hidden]{display:none!important}
+.header-icon{display:grid;place-items:center;width:44px;height:44px;padding:8px;margin:0;border:1px solid #ffffff80;border-radius:8px;background:transparent;color:white}
+.header-icon svg{width:24px;height:24px}
+.header-icon:hover,.header-icon:focus-visible{background:#ffffff26;outline:2px solid white;outline-offset:2px}
+.profile-wrap{position:relative}
+#profile-panel{position:absolute;right:0;top:calc(100% + 8px);z-index:100;display:flex;flex-direction:column;gap:6px;width:210px;max-width:70vw;padding:14px;background:white;color:#222;border:1px solid #ddd;border-radius:8px;box-shadow:0 6px 24px #0002;font-size:14px;font-weight:400;overflow-wrap:anywhere}
+#profile-panel button{margin:6px 0 0;text-align:left}
+@media(max-width:640px){.app-header{padding:12px;font-size:17px;gap:6px}#header-tools{gap:4px}}
