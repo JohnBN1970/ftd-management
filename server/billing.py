@@ -12,6 +12,22 @@ def init_billing(c):
 def cents(x):
  return int((Decimal(str(x))*100).quantize(Decimal('1'),rounding=ROUND_HALF_UP))
 
+def preview(c,work,week,year=2027):
+ if type(year) is not int or not 2020<=year<=2100 or type(week) is not int or not 1<=week<=53: raise ValueError('Ongeldig jaar of week')
+ try:
+  start=date.fromisocalendar(year,week,1); end=date.fromisocalendar(year,week,7)
+ except ValueError: raise ValueError('Ongeldige ISO-week')
+ s=c.execute('SELECT * FROM billing_settings WHERE work=?',(work,)).fetchone()
+ if not s: raise ValueError('Factuurinstellingen ontbreken')
+ rows=c.execute('''SELECT h.id,h.day,h.hours,p.name,p.verkoop FROM hours h JOIN people p ON p.id=h.person WHERE h.work=? AND h.day BETWEEN ? AND ? AND h.status='approved' AND h.hours>0 AND NOT EXISTS(SELECT 1 FROM invoice_hours i WHERE i.hour_id=h.id) ORDER BY h.id''',(work,str(start),str(end))).fetchall()
+ lines=[]
+ for r in rows:
+  if r[4] is None or r[4]<=0: raise ValueError('Verkooptarief ontbreekt')
+  lines.append(dict(id=r[0],day=r[1],hours=r[2],name=r[3],rate_cents=cents(r[4]),amount_cents=cents(Decimal(str(r[2]))*Decimal(str(r[4])))))
+ net=sum(r['amount_cents'] for r in lines); vat=0 if s['vat']=='verlegd' else cents(Decimal(net)*Decimal(s['vat'])/10000); gross=net+vat
+ g=cents(Decimal(net)*s['g_percent']/10000)
+ return dict(lines=lines,net_cents=net,vat_cents=vat,total_cents=gross,g_cents=g,regular_cents=gross-g,customer=s['customer'],term=s['term'],vat_regime=s['vat'])
+
 def issue(c,work,week,actor,expected_ids,year=2027):
  if type(year) is not int or not 2020<=year<=2100 or type(week) is not int or not 1<=week<=53: raise ValueError('Ongeldig jaar of week')
  try:
