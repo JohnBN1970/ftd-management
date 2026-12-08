@@ -192,3 +192,11 @@ button{min-height:44px}
 #profile-panel{position:absolute;right:0;top:calc(100% + 8px);z-index:100;display:flex;flex-direction:column;gap:6px;width:210px;max-width:70vw;padding:14px;background:white;color:#222;border:1px solid #ddd;border-radius:8px;box-shadow:0 6px 24px #0002;font-size:14px;font-weight:400;overflow-wrap:anywhere}
 #profile-panel button{margin:6px 0 0;text-align:left}
 @media(max-width:640px){.app-header{padding:12px;font-size:17px;gap:6px}#header-tools{gap:4px}}
+
+.dashboard-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:16px;margin-top:16px}
+.dashboard-panel{background:white;border:1px solid #ddd;border-radius:12px;padding:16px;margin-top:12px;min-width:0}
+.dashboard-task{display:block;width:100%;text-align:left;margin:6px 0;border:1px solid #e8c48a;border-left:4px solid #c47b15;background:#fff9ef;border-radius:6px}
+.dashboard-overdue{font-size:14px;color:#a52b2b;overflow-wrap:anywhere}
+.dashboard-bar-row{display:grid;grid-template-columns:minmax(85px,1fr) minmax(40px,2fr) minmax(80px,1fr);align-items:center;gap:8px;margin:9px 0;font-size:12px}
+.dashboard-bar-row meter{width:100%;height:18px;accent-color:#a62688}
+.dashboard-bar-row strong{text-align:right;overflow-wrap:anywhere}
