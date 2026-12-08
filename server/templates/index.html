@@ -88,7 +88,7 @@
 .rates-panel .rates-matrix td:not(:first-child){text-align:right}
 .rates-panel .rates-matrix button{font-size:12px;padding:4px 7px;margin:0}
 .invoice-editor {max-width:900px;margin:16px auto;padding:clamp(16px,4vw,48px);border-radius:2px;box-shadow:0 6px 24px #0001}
-.invoice-paper-heading {grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #a62688;padding-bottom:18px}
+.invoice-paper-heading {grid-column:1/-1;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:12px;border-bottom:3px solid #a62688;padding-bottom:18px}
 .invoice-paper-heading strong {font-size:26px;color:#a62688}
 .invoice-paper-heading span {font-size:24px;font-weight:700}
 .invoice-editor input,.invoice-editor select {margin:0;border:1px solid #dce1e8;border-radius:4px;background:#fff}
@@ -284,7 +284,7 @@ if(path==='/invoices/new'){
  const f=node('form',undefined,layout);
  f.className='invoice-editor';
  const paperHeading=node('div',undefined,f);paperHeading.className='invoice-paper-heading';
- const brand=node('div',undefined,paperHeading);brand.style.cssText='display:flex;flex-direction:column;align-items:flex-start;gap:6px';
+ const brand=node('div',undefined,paperHeading);brand.style.cssText='display:flex;flex-direction:column;align-items:center;gap:6px';
  if(branding.logo){const logo=node('img',undefined,brand);logo.src=branding.logo;logo.alt=branding.name;logo.style.cssText='max-width:220px;max-height:120px;object-fit:contain'}
  else node('strong',branding.name||'FTD Management',brand);
  node('span','FACTUUR · Concept',paperHeading);
