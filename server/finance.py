@@ -77,4 +77,4 @@ def planning_forecast(c,year,hours_per_week=40):
   p['actual_cost_cents']=round(actual['cost']) if not actual['missing'] else None
   p['actual_margin_cents']=p['actual_sales_cents']-p['actual_cost_cents'] if p['actual_sales_cents'] is not None and p['actual_cost_cents'] is not None else None
  total=sum(p['hours'] for p in periods)
- return dict(year=year,rate_cents=rate,hours=total,fte=total/(44*hours_per_week),periods=periods,working_weeks=44,hours_per_week=hours_per_week)
+ return dict(year=year,rate_cents=rate,hours=total,fte=total/(44*hours_per_week),peak_fte=max(plans.values(),default=0),weekly_capacity=[{'week':w,'fte':plans.get(w,0)} for w in range(1,last+1)],periods=periods,working_weeks=44,hours_per_week=hours_per_week)
