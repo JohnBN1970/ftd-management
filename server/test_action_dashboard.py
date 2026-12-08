@@ -23,3 +23,28 @@ def test_action_dashboard():
  d=action_dashboard(c,date(2026,12,10))
  assert d['overdue_count']==0
  assert d['hours_status']['submitted']['count']==0
+
+
+def test_forecast_and_indexation():
+ from finance import planning_forecast
+ from rate_levels import add_customer_rate
+ c=sqlite3.connect(':memory:')
+ c.row_factory=sqlite3.Row
+ c.execute('CREATE TABLE planning(year INTEGER,week INTEGER,count REAL)')
+ c.execute('CREATE TABLE people(id INTEGER,verkoop REAL)')
+ c.execute('CREATE TABLE hours(person INTEGER,status TEXT,hours REAL,day TEXT)')
+ c.execute('INSERT INTO planning VALUES(2027,1,2)')
+ c.execute('INSERT INTO people VALUES(1,40)')
+ c.execute("INSERT INTO hours VALUES(1,'approved',8,'2027-01-04')")
+ assert planning_forecast(c,2027)['periods'][0]['net_cents'] is None
+ assert add_customer_rate(c,2026,50,0,'test')==5000
+ assert add_customer_rate(c,2027,None,10,'test')==5500
+ d=planning_forecast(c,2027)
+ assert d['hours']==80
+ assert d['fte']==80/1760
+ p=d['periods'][0]
+ assert p['net_cents']==440000
+ assert p['actual_sales_cents']==44000
+ assert p['actual_cost_cents']==32000
+ assert p['actual_margin_cents']==12000
+ assert p['expected_date']=='2027-02-16'
