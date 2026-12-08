@@ -17,7 +17,7 @@ def render(s,issued,weekstaat=False):
  if cfg.get('logo'):
   logo=Image(str(Path(cfg['logo']))); logo._restrictSize(150,65); logo.hAlign='CENTER'; story.append(logo)
  story.extend([Paragraph(('Weekstaat' if weekstaat else 'Factuur')+' '+escape(s['number']),styles['Title']),p(s['customer']),*[p(value) for value in (s.get('invoice_contact',''),s.get('invoice_address',''),' '.join(filter(None,(s.get('invoice_postcode'),s.get('invoice_city')))),s.get('invoice_email','')) if value],p('Datum: '+issued+(' | Week: '+str(s['week']) if s.get('week') is not None else '')),Spacer(1,16)])
- if s.get('kind') in ('termijn','meerwerk','handmatig','regie','overig'):
+ if s.get('kind') in ('termijn','meerwerk','handmatig','regie','overig') or ('source_hours' in s and not weekstaat):
   detailed=any('quantity' in line for line in s['lines'])
   rows=[['Omschrijving','Aantal','Eenheid','Tarief','Bedrag'] if detailed else ['Omschrijving','Bedrag']]
   for line in s['lines']:
@@ -30,8 +30,9 @@ def render(s,issued,weekstaat=False):
   story.extend([t,Spacer(1,18)])
  else:
   rows=[['Medewerker','Datum','Uren']+([] if weekstaat else ['Tarief','Bedrag'])]
-  for r in s['lines']: rows.append([p(r['name']),r['day'],str(r['hours'])]+([] if weekstaat else [money(r['rate_cents']),money(r['amount_cents'])]))
-  t=Table(rows,repeatRows=1,colWidths=[220,90,65] if weekstaat else [180,80,45,75,75]); t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#a62688')),('TEXTCOLOR',(0,0),(-1,0),colors.white),('VALIGN',(0,0),(-1,-1),'TOP'),('BOTTOMPADDING',(0,0),(-1,-1),8)])); story.extend([t,Spacer(1,18),p('Totaal uren: '+str(sum(r['hours'] for r in s['lines'])))])
+  source=s.get('source_hours',s['lines'])
+  for r in source: rows.append([p(r['name']),r['day'],str(r['hours'])]+([] if weekstaat else [money(r['rate_cents']),money(r['amount_cents'])]))
+  t=Table(rows,repeatRows=1,colWidths=[220,90,65] if weekstaat else [180,80,45,75,75]); t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#a62688')),('TEXTCOLOR',(0,0),(-1,0),colors.white),('VALIGN',(0,0),(-1,-1),'TOP'),('BOTTOMPADDING',(0,0),(-1,-1),8)])); story.extend([t,Spacer(1,18),p('Totaal uren: '+str(sum(r['hours'] for r in source)))])
  if not weekstaat:
   totals=[]
   for label,key in [('Subtotaal excl. btw','net_cents'),('BTW ('+s['vat_regime']+')','vat_cents'),('G-rekening '+cfg['g_iban'],'g_cents'),('Reguliere rekening '+cfg['iban'],'regular_cents'),('Totaal incl. btw','total_cents')]:
