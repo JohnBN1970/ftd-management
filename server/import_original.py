@@ -60,8 +60,114 @@ def run(db,personnel,planning,apply=False):
         c.close()
 
 
+CUSTOMER_HEADERS={
+    "Bedrijfsnaam":"name",
+    "Adres":"address",
+    "Postcode":"postcode",
+    "Plaats":"city",
+    "Land":"country",
+    "Contactpersoon":"contact",
+    "Telefoon":"phone",
+    "E-mail":"email",
+    "Factuur-e-mail":"invoice_email",
+    "KvK":"kvk",
+    "BTW-nummer":"vat_number"
+}
+
+def import_customers(db,source,apply,actor,csv_source,mapping):
+    import csv,json
+    from customer_register import install,save
+    if csv_source:
+        import io
+        raw=source.read().decode("utf-8-sig")
+        dialect=csv.Sniffer().sniff(raw[:8192],delimiters=",;\\t")
+        data=list(csv.reader(io.StringIO(raw),dialect))
+    else:
+        data=rows(source,"Klanten")
+    if not data:
+        raise ValueError("Leeg bestand")
+    headers=[clean(v) for v in data[0]]
+    if len(set(headers))!=len(headers):
+        raise ValueError("Dubbele kolommen")
+    mapping=mapping or {}
+    if set(mapping)-set(CUSTOMER_HEADERS):
+        raise ValueError("Ongeldige mapping")
+    columns={
+        field:headers.index(mapping.get(label,label))
+        for label,field in CUSTOMER_HEADERS.items()
+        if mapping.get(label,label) in headers
+    }
+    if "name" not in columns:
+        raise ValueError("Bedrijfsnaam ontbreekt")
+    if len(set(columns.values()))!=len(columns):
+        raise ValueError("Dubbele mapping")
+    c=sqlite3.connect(db)
+    c.row_factory=sqlite3.Row
+    c.execute("PRAGMA foreign_keys=ON")
+    counts=dict(customers=0,existing=0)
+    try:
+        c.execute("BEGIN IMMEDIATE")
+        install(c)
+        c.execute("""CREATE TABLE IF NOT EXISTS import_batches(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL,year INTEGER NOT NULL,
+            actor TEXT NOT NULL,
+            stamp TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            records TEXT NOT NULL,
+            rolled_back INTEGER NOT NULL DEFAULT 0)""")
+        c.execute("""CREATE TABLE IF NOT EXISTS customer_import_guard(
+            id INTEGER PRIMARY KEY CHECK(id=1),
+            revision INTEGER NOT NULL)""")
+        c.execute("INSERT OR IGNORE INTO customer_import_guard VALUES(1,0)")
+        for table in ("customers","customer_contacts","customer_works"):
+            for action in ("INSERT","UPDATE","DELETE"):
+                c.execute(f"""CREATE TRIGGER IF NOT EXISTS
+                    customer_guard_{table}_{action}
+                    AFTER {action} ON {table}
+                    BEGIN UPDATE customer_import_guard
+                    SET revision=revision+1 WHERE id=1; END""")
+        existing=c.execute("SELECT name,kvk,vat_number FROM customers").fetchall()
+        names={r["name"].strip().casefold() for r in existing}
+        kvks={r["kvk"].strip() for r in existing if r["kvk"].strip()}
+        vats={r["vat_number"].strip().upper() for r in existing if r["vat_number"].strip()}
+        added=[]
+        for row in data[1:]:
+            d={key:clean(row[i]) if i<len(row) else "" for key,i in columns.items()}
+            if not any(d.values()):
+                continue
+            if not d.get("name"):
+                raise ValueError("Bedrijfsnaam ontbreekt")
+            name=d["name"].casefold()
+            kvk=d.get("kvk","")
+            vat=d.get("vat_number","").upper()
+            if name in names or (kvk and kvk in kvks) or (vat and vat in vats):
+                counts["existing"]+=1
+                continue
+            ident=save(c,d,actor)
+            added.append([ident,1])
+            names.add(name)
+            if kvk: kvks.add(kvk)
+            if vat: vats.add(vat)
+            counts["customers"]+=1
+        if apply:
+            revision=c.execute("SELECT revision FROM customer_import_guard WHERE id=1").fetchone()[0]
+            counts["batch_id"]=c.execute(
+                "INSERT INTO import_batches(kind,year,actor,records) VALUES(?,?,?,?)",
+                ("customers",0,actor,json.dumps({"records":added,"revision":revision}))
+            ).lastrowid
+            c.execute("INSERT INTO audit(actor,action) VALUES(?,?)",(actor,"customer import"))
+            c.commit()
+        else:
+            c.rollback()
+        return counts
+    finally:
+        c.close()
+
+
 def run_separate(db, source, kind, year=2027, apply=False, actor='import', csv_source=False, mapping=None):
     import json
+    if kind=="customers":
+        return import_customers(db,source,apply,actor,csv_source,mapping)
     from planning_year import valid_week
     if kind not in ('people','works','planning') or not valid_week(year,1):
         raise ValueError('Invalid import type or year')
@@ -180,6 +286,22 @@ def rollback_batch(db, batch_id, actor):
         kind,raw,_=batch
         journal=json.loads(raw)
         if not isinstance(journal,dict): raise ValueError('Legacy batch cannot be rolled back safely')
+        if kind=="customers":
+            revision=c.execute("SELECT revision FROM customer_import_guard WHERE id=1").fetchone()
+            if not revision or revision[0]!=journal["revision"]:
+                raise ValueError("Klantenbestand gewijzigd")
+            for ident,rev in journal["records"]:
+                if c.execute("SELECT 1 FROM customer_works WHERE customer=?",(ident,)).fetchone():
+                    raise ValueError("Klant gekoppeld aan werk")
+                if c.execute("SELECT 1 FROM customer_contacts WHERE customer=?",(ident,)).fetchone():
+                    raise ValueError("Klant heeft contactpersonen")
+                cur=c.execute("DELETE FROM customers WHERE id=? AND revision=?",(ident,rev))
+                if cur.rowcount!=1:
+                    raise ValueError("Klant gewijzigd")
+            c.execute("UPDATE import_batches SET rolled_back=1 WHERE id=?",(batch_id,))
+            c.execute("INSERT INTO audit(actor,action) VALUES(?,?)",(actor,"customer import rollback "+str(batch_id)))
+            c.commit()
+            return
         revision=c.execute('SELECT revision FROM import_revision_guard WHERE id=1').fetchone()
         if not revision or revision[0]!=journal['revision']:
             raise ValueError('Records changed since import; rollback blocked')

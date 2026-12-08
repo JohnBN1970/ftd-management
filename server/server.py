@@ -76,8 +76,8 @@ FUNCTIONS={
 }
 # Apply the same matrix restrictions to related API routes.
 for screen,operation,extra in (
- ('invoices','view',('invoice_drafts_list','billing_contracts_read','billing_settings_read','invoice_branding','invoice_hours_preview')),
- ('invoices','edit',('invoice_drafts_save','invoice_drafts_delete','billing_contracts_write','billing_change_create','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','billing_settings_write')),
+ ('invoices','view',('invoice_drafts_list','billing_contracts_read','billing_settings_read','invoice_branding','invoice_hours_preview','customers_read')),
+ ('invoices','edit',('invoice_drafts_save','invoice_drafts_delete','billing_contracts_write','billing_change_create','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','billing_settings_write','customers_save','customers_archive','customers_contact_save','customers_link')),
  ('hours','view',('week_lock_read','work_hours_report_pdf')),
  ('hours','approve',('week_lock_close',)),
  ('hours','release',('week_lock_release',)),
@@ -1496,6 +1496,70 @@ def billing_invoice_issue(kind,source_id):
  except (RuntimeError,sqlite3.IntegrityError): abort(409)
  return jsonify(result),201
 
+@app.get('/customers')
+def customers_read():
+ auth('directie','administratie')
+ from customer_register import install
+ with db() as c:
+  install(c)
+  return jsonify(customers=[dict(r) for r in c.execute('SELECT * FROM customers ORDER BY name,id')],links=[dict(r) for r in c.execute('SELECT * FROM customer_works')],contacts=[dict(r) for r in c.execute('SELECT * FROM customer_contacts ORDER BY name,id')])
+
+@app.post('/customers')
+def customers_save():
+ u=auth('directie','administratie')
+ from customer_register import install,save
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   install(c)
+   ident=save(c,payload(),u['name'])
+ except (ValueError,TypeError,sqlite3.IntegrityError): abort(409)
+ return jsonify(id=ident)
+
+@app.post('/customers/<int:ident>/archive')
+def customers_archive(ident):
+ u=auth('directie','administratie')
+ from customer_register import install,archive
+ d=payload()
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   install(c)
+   archive(c,ident,d.get('revision'),d.get('archived'),u['name'])
+ except (ValueError,TypeError,sqlite3.IntegrityError): abort(409)
+ return jsonify(ok=True)
+
+@app.post('/customers/<int:ident>/contacts')
+def customers_contact_save(ident):
+ u=auth('directie','administratie')
+ from customer_register import install,save_contact
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   install(c)
+   contact=save_contact(c,ident,payload(),u['name'])
+ except (ValueError,TypeError,sqlite3.IntegrityError): abort(409)
+ return jsonify(id=contact)
+
+@app.post('/customers/link')
+def customers_link():
+ u=auth('directie','administratie')
+ from customer_register import link_work
+ d=payload()
+ work,customer=d.get('work'),d.get('customer')
+ contact=d.get('contact_id')
+ if type(work) is not int or type(customer) is not int:
+  abort(400)
+ if contact is not None and type(contact) is not int:
+  abort(400)
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   link_work(c,work,customer,contact,d.get('expected'),u['name'])
+ except (ValueError,sqlite3.IntegrityError):
+  abort(409)
+ return jsonify(ok=True)
+
 @app.get('/billing/settings')
 def billing_settings_read():
  auth('directie','administratie')
@@ -1549,7 +1613,7 @@ def import_upload():
  from import_original import run, run_separate
  from itsdangerous import URLSafeTimedSerializer,BadSignature
  kind=request.form.get('kind','legacy')
- if kind not in ('legacy','people','works','planning'): abort(400)
+ if kind not in ('legacy','people','works','planning','customers'): abort(400)
  try: year=int(request.form.get('year','2027'))
  except ValueError: abort(400)
  files=[]
@@ -1656,7 +1720,7 @@ def users_manage():
   c.execute('DELETE FROM sessions WHERE name=?',(name,))
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'account beheer '+name))
  return jsonify(ok=True)
-RESTRICTABLE={'delete_planning_record','delete_assignment_record','delete_hour_record','planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch','hours_read','hours_write','hours_batch','week_read','hours_roster','approve','invoice_issue','manual_invoice_issue','invoice_list','invoice_document','finance_ledger','finance_payment','billing_settings_read','billing_settings_write','billing_contracts_read','billing_contracts_write','billing_change_create','billing_change_approve','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','manage_work'}
+RESTRICTABLE={'customers_save','customers_archive','customers_contact_save','customers_link','delete_planning_record','delete_assignment_record','delete_hour_record','planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch','hours_read','hours_write','hours_batch','week_read','hours_roster','approve','invoice_issue','manual_invoice_issue','invoice_list','invoice_document','finance_ledger','finance_payment','billing_settings_read','billing_settings_write','billing_contracts_read','billing_contracts_write','billing_change_create','billing_change_approve','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','manage_work'}
 RESTRICTABLE.update(
  module+'_lifecycle_'+action
  for module in ('planning','assignments','hours')

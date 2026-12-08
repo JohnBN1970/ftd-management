@@ -45,7 +45,7 @@ def render(s,issued,weekstaat=False):
  def footer(c,d):
   c.setStrokeColor(colors.HexColor('#a62688')); c.line(42,62,A4[0]-42,62)
   c.setFont('Helvetica',8)
-  c.drawCentredString(A4[0]/2,49,cfg['name']+' | '+cfg['address'])
+  c.drawCentredString(A4[0]/2,49,cfg['name']+' | '+', '.join(cfg['address'].splitlines()))
   c.drawCentredString(A4[0]/2,38,' | '.join(filter(None,[cfg.get('phone'),cfg['email'],'KvK '+cfg['kvk'],'BTW '+cfg['vat']])))
   c.drawCentredString(A4[0]/2,27,'IBAN '+cfg['iban']+(' | G-rekening '+cfg['g_iban'] if s.get('g_cents') else ''))
   c.drawRightString(A4[0]-42,15,str(d.page))
@@ -61,5 +61,9 @@ def archive(c,number):
  return r[0],r[1]
 def draft(c,number,include_weekstaat=True):
  a,b=archive(c,number); row=c.execute('SELECT snapshot FROM invoices WHERE number=?',(number,)).fetchone(); contract=json.loads(row[0]).get('kind') in ('termijn','meerwerk','handmatig','regie','overig'); contract=contract or not include_weekstaat; m=EmailMessage(); m['Subject']='FTD factuur '+number; m.set_content('Geachte heer/mevrouw,\n\nBijgaand de factuur'+('.' if contract else ' en bijbehorende weekstaat.')+'\n\nMet vriendelijke groet,\n'+company()['name'])
+ snapshot=json.loads(row[0])
+ recipient=snapshot.get('invoice_email','').strip()
+ if recipient and '\r' not in recipient and '\n' not in recipient:
+  m['To']=recipient
  for name,data in ([('Factuur',a)] if contract else [('Factuur',a),('Weekstaat',b)]): m.add_attachment(data,maintype='application',subtype='pdf',filename=f'{name}-{number}.pdf')
  return m.as_bytes()
