@@ -984,6 +984,28 @@ if(path==='/users/manage'){
 if(path==='/import'){
  button(el('actions'),'Terug naar Beheer',()=>show('/users/manage','Beheer'));
 
+ const history=node('section',undefined,el('actions'));
+ button(history,'Importhistorie bekijken',async()=>{
+  const result=await api('/import/history');
+  if(ticket!==epoch)return;
+  listing.replaceChildren();
+  const names={people:'Medewerkers',works:'Werken',planning:'Planning'};
+  const t=node('table',undefined,listing);
+  const h=node('tr',undefined,t);
+  for(const label of ['Batch','Import','Jaar','Gebruiker','Datum','Status','Actie'])node('th',label,h);
+  for(const r of result.batches){
+   const tr=node('tr',undefined,t);
+   for(const v of [r.id,names[r.kind]||r.kind,r.year,r.actor,r.stamp,r.rolled_back?'Teruggerold':'Actief'])node('td',String(v),tr);
+   const cell=node('td',undefined,tr);
+   if(!r.rolled_back)button(cell,'Terugrollen',async()=>{
+    if(!confirm('Importbatch '+r.id+' terugrollen?'))return;
+    await api('/import/rollback',{id:r.id,confirm:true});
+    await show(path,label);
+   });
+  }
+  if(!result.batches.length)node('p','Geen importbatches geregistreerd.',listing);
+ });
+ const listing=node('div',undefined,history);
  const f=node('form',undefined,el('actions'));
  const kind=selectedImportKind;
  const mode=node('input',undefined,f);mode.type='hidden';mode.name='kind';mode.value=kind;
