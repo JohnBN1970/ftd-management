@@ -16,7 +16,7 @@ def render(s,issued,weekstaat=False):
  story=[]
  if cfg.get('logo'):
   logo=Image(str(Path(cfg['logo']))); logo._restrictSize(150,65); logo.hAlign='CENTER'; story.append(logo)
- story.extend([Paragraph(('Weekstaat' if weekstaat else 'Factuur')+' '+escape(s['number']),styles['Title']),p(s['customer']),p('Datum: '+issued+(' | Week: '+str(s['week']) if s.get('week') is not None else '')),Spacer(1,16)])
+ story.extend([Paragraph(('Weekstaat' if weekstaat else 'Factuur')+' '+escape(s['number']),styles['Title']),p(s['customer']),*[p(value) for value in (s.get('invoice_contact',''),s.get('invoice_address',''),' '.join(filter(None,(s.get('invoice_postcode'),s.get('invoice_city')))),s.get('invoice_email','')) if value],p('Datum: '+issued+(' | Week: '+str(s['week']) if s.get('week') is not None else '')),Spacer(1,16)])
  if s.get('kind') in ('termijn','meerwerk','handmatig','regie','overig'):
   detailed=any('quantity' in line for line in s['lines'])
   rows=[['Omschrijving','Aantal','Eenheid','Tarief','Bedrag'] if detailed else ['Omschrijving','Bedrag']]
