@@ -76,7 +76,7 @@ FUNCTIONS={
 }
 # Apply the same matrix restrictions to related API routes.
 for screen,operation,extra in (
- ('invoices','view',('invoice_drafts_list','billing_contracts_read','billing_settings_read')),
+ ('invoices','view',('invoice_drafts_list','billing_contracts_read','billing_settings_read','invoice_branding')),
  ('invoices','edit',('invoice_drafts_save','invoice_drafts_delete','billing_contracts_write','billing_change_create','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','billing_settings_write')),
  ('hours','view',('week_lock_read','work_hours_report_pdf')),
  ('hours','approve',('week_lock_close',)),
@@ -965,6 +965,29 @@ def invoice_draft_archive(ident):
 @app.post('/invoices/drafts/<int:ident>/restore')
 def invoice_draft_restore(ident):
  return invoice_draft_lifecycle(ident,0)
+
+@app.get('/invoices/branding')
+def invoice_branding():
+ auth('directie','administratie')
+ from company_config import company
+ from pathlib import Path
+ import base64
+ try:
+  cfg=company()
+ except (OSError,ValueError):
+  return jsonify(available=False)
+ result={k:cfg.get(k,'') for k in ('name','address','kvk','vat','email','iban','g_iban','phone')}
+ result['available']=True
+ if cfg.get('logo'):
+  try:
+   path=Path(cfg['logo'])
+   if path.stat().st_size<=1024*1024:
+    raw=path.read_bytes()
+    mime='image/png' if raw.startswith(b'\x89PNG\r\n\x1a\n') else 'image/jpeg' if raw.startswith(b'\xff\xd8\xff') else None
+    if mime: result['logo']='data:'+mime+';base64,'+base64.b64encode(raw).decode('ascii')
+  except OSError:
+   pass
+ return jsonify(result)
 
 @app.get('/invoices')
 def invoice_list():
