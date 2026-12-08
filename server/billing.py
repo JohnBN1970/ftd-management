@@ -5,6 +5,10 @@ import json
 def init_billing(c):
  c.executescript('''CREATE TABLE IF NOT EXISTS billing_settings(work INTEGER PRIMARY KEY REFERENCES works(id), customer TEXT NOT NULL, g_percent INTEGER NOT NULL CHECK(g_percent BETWEEN 0 AND 100), vat TEXT NOT NULL CHECK(vat IN ('verlegd','21','9','0')), term INTEGER NOT NULL CHECK(term BETWEEN 1 AND 365)); CREATE TABLE IF NOT EXISTS invoices(id INTEGER PRIMARY KEY, number TEXT UNIQUE NOT NULL, work INTEGER NOT NULL REFERENCES works(id), issued TEXT NOT NULL, actor TEXT NOT NULL, snapshot TEXT NOT NULL); CREATE TABLE IF NOT EXISTS invoice_hours(hour_id INTEGER PRIMARY KEY REFERENCES hours(id), invoice_id INTEGER NOT NULL REFERENCES invoices(id));''')
 
+ for field in ('invoice_address','invoice_postcode','invoice_city','invoice_contact','invoice_email'):
+  if field not in {row[1] for row in c.execute('PRAGMA table_info(billing_settings)')}:
+   c.execute(f"ALTER TABLE billing_settings ADD COLUMN {field} TEXT NOT NULL DEFAULT ''")
+
 def cents(x):
  return int((Decimal(str(x))*100).quantize(Decimal('1'),rounding=ROUND_HALF_UP))
 
@@ -26,5 +30,6 @@ def issue(c,work,week,actor,expected_ids,year=2027):
  g=cents(Decimal(net)*s['g_percent']/10000)
  seq=c.execute('SELECT COALESCE(MAX(id),0)+1 FROM invoices').fetchone()[0]; number=f'{date.today().year}{seq:03d}'
  snap=dict(number=number,customer=s['customer'],week=week,year=year,kind='uren',lines=lines,net_cents=net,vat_cents=vat,total_cents=gross,g_cents=g,regular_cents=gross-g,vat_regime=s['vat'],term=s['term'])
+ snap.update({key:s[key] for key in ('invoice_address','invoice_postcode','invoice_city','invoice_contact','invoice_email')})
  cur=c.execute('INSERT INTO invoices(number,work,issued,actor,snapshot) VALUES(?,?,?,?,?)',(number,work,str(date.today()),actor,json.dumps(snap)))
  c.executemany('INSERT INTO invoice_hours VALUES(?,?)',[(r['id'],cur.lastrowid) for r in lines]); c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(actor,'factuur '+number)); return snap
