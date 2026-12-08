@@ -50,6 +50,13 @@ class SeparateImports(unittest.TestCase):
         self.assertEqual(self.count('people'),0)
         self.assertEqual(import_history(self.db)[0]['rolled_back'],1)
         self.assertEqual(self.run_import('people')['people'],1)
+    def test_csv_mapping(self):
+        source=io.BytesIO(b'Sell;Name;Buy\n50;Test;25\n')
+        mapping={'Medewerker':'Name','Inkoop per uur':'Buy','Verkoop per uur':'Sell'}
+        result=run_separate(self.db,source,'people',2027,True,'test',csv_source=True,mapping=mapping)
+        self.assertEqual(result['people'],1)
+        with sqlite3.connect(self.db) as c:
+            self.assertEqual(c.execute('SELECT name,inkoop,verkoop FROM people').fetchone(),('Test',25,50))
     def test_csv_people(self):
         source=io.BytesIO('Medewerker;Inkoop per uur;Verkoop per uur\nTest;25,50;50,75\n'.encode('utf-8-sig'))
         result=run_separate(self.db,source,'people',2027,True,'test',csv_source=True)
