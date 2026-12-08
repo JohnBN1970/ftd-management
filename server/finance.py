@@ -53,6 +53,7 @@ def action_dashboard(c,today=None):
 
 
 def planning_forecast(c,year,hours_per_week=40):
+ c.execute('CREATE TABLE IF NOT EXISTS approved_hour_costs(hour_id INTEGER PRIMARY KEY REFERENCES hours(id) ON DELETE CASCADE, rate_cents INTEGER NOT NULL, approved_by TEXT NOT NULL, approved_at TEXT DEFAULT CURRENT_TIMESTAMP)')
  from rate_levels import customer_rates
  rates={r['year']:r['rate_cents'] for r in customer_rates(c)}
  rate=rates.get(year)
@@ -72,6 +73,9 @@ def planning_forecast(c,year,hours_per_week=40):
   p['received_g_cents']=c.execute("SELECT COALESCE(SUM(amount_cents),0) FROM payments WHERE account='g' AND day BETWEEN ? AND ?",(str(start),str(end))).fetchone()[0]
   p['received_regular_cents']=p['received_cents']-p['received_g_cents']
   p['actual_hours']=actual['hours']
+  historic=c.execute("SELECT COALESCE(SUM(h.hours*a.rate_cents),0) AS cost, COALESCE(SUM(CASE WHEN a.rate_cents IS NULL THEN h.hours ELSE 0 END),0) AS missing FROM hours h LEFT JOIN approved_hour_costs a ON a.hour_id=h.id WHERE h.status='approved' AND h.day BETWEEN ? AND ?",(str(start),str(end))).fetchone()
+  p['approved_cost_cents']=round(historic['cost']) if not historic['missing'] else None
+  p['approved_missing_cost_hours']=historic['missing']
   p['approved_hours']=actual['approved']
   p['actual_sales_cents']=round(actual['hours']*rate) if rate is not None else None
   p['actual_cost_cents']=round(actual['cost']) if not actual['missing'] else None
