@@ -77,6 +77,13 @@ def run_separate(db, source, kind, year=2027, apply=False, actor='import'):
     try:
         c.execute('BEGIN IMMEDIATE')
         c.execute("CREATE TABLE IF NOT EXISTS import_batches(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, year INTEGER NOT NULL, actor TEXT NOT NULL, stamp TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, records TEXT NOT NULL, rolled_back INTEGER NOT NULL DEFAULT 0)")
+        from record_controls import install
+        install(c)
+        c.execute("CREATE TABLE IF NOT EXISTS import_revision_guard(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL)")
+        c.execute("INSERT OR IGNORE INTO import_revision_guard VALUES(1,0)")
+        for table in ('people','works','planning','work_source_details','record_state','record_events'):
+            for action in ('INSERT','UPDATE','DELETE'):
+                c.execute(f"CREATE TRIGGER IF NOT EXISTS import_guard_{table}_{action} AFTER {action} ON {table} BEGIN UPDATE import_revision_guard SET revision=revision+1 WHERE id=1; END")
         added=[]
         if kind=='people':
             for r in data[1:]:
@@ -120,7 +127,7 @@ def run_separate(db, source, kind, year=2027, apply=False, actor='import'):
                         counts['weeks']+=cur.rowcount
                         counts['existing']+=1-cur.rowcount
         if apply:
-            batch=c.execute('INSERT INTO import_batches(kind,year,actor,records) VALUES(?,?,?,?)',(kind,year,actor,json.dumps(added))).lastrowid
+            batch=c.execute('INSERT INTO import_batches(kind,year,actor,records) VALUES(?,?,?,?)',(kind,year,actor,json.dumps({'records':added,'revision':c.execute('SELECT revision FROM import_revision_guard WHERE id=1').fetchone()[0]}))).lastrowid
             counts['batch_id']=batch
             c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(actor,'separate import '+kind))
             c.commit()
@@ -145,18 +152,28 @@ def rollback_batch(db, batch_id, actor):
         batch=c.execute('SELECT kind,records,rolled_back FROM import_batches WHERE id=?',(batch_id,)).fetchone()
         if not batch or batch[2]: raise ValueError('Batch unavailable')
         kind,raw,_=batch
-        # Conservative guard: any later audit activity may indicate record reuse.
-        # Rollback is deliberately limited to planning until stable record identity
-        # and lifecycle integration have been verified for people and works.
-        if kind!='planning': raise ValueError('Rollback requires lifecycle verification')
-        records=json.loads(raw)
-        for work,year,week,count in records:
-            current=c.execute('SELECT count FROM planning WHERE work=? AND year=? AND week=?',(work,year,week)).fetchone()
-            if current!=(count,): raise ValueError('Planning changed')
-        # No destructive rollback until revision identity is available.
-        if records: raise ValueError('Rollback requires planning revision verification')
+        journal=json.loads(raw)
+        if not isinstance(journal,dict): raise ValueError('Legacy batch cannot be rolled back safely')
+        revision=c.execute('SELECT revision FROM import_revision_guard WHERE id=1').fetchone()
+        if not revision or revision[0]!=journal['revision']:
+            raise ValueError('Records changed since import; rollback blocked')
+        for record in journal['records']:
+            if kind=='planning':
+                work,year,week,count=record
+                cur=c.execute('DELETE FROM planning WHERE work=? AND year=? AND week=? AND count=?',(work,year,week,count))
+            elif kind=='works':
+                ident,name,*details=record
+                if c.execute("SELECT 1 FROM invoice_drafts WHERE json_extract(payload,'$.work')=?",(ident,)).fetchone():
+                    raise ValueError('Work used in invoice draft')
+                c.execute('DELETE FROM work_source_details WHERE work=?',(ident,))
+                cur=c.execute('DELETE FROM works WHERE id=? AND name=?',(ident,name))
+            elif kind=='people':
+                ident,name,buy,sell=record
+                cur=c.execute('DELETE FROM people WHERE id=? AND name=? AND inkoop=? AND verkoop=?',(ident,name,buy,sell))
+            else: raise ValueError('Unknown batch type')
+            if cur.rowcount!=1: raise ValueError('Imported record changed')
         c.execute('UPDATE import_batches SET rolled_back=1 WHERE id=?',(batch_id,))
-        c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(actor,'empty import rollback '+str(batch_id)))
+        c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(actor,'import rollback '+str(batch_id)))
         c.commit()
     finally:
         c.close()
