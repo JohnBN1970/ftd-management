@@ -20,7 +20,7 @@ class ContractInvoiceIssueTests(unittest.TestCase):
         init_billing(self.c)
         init_contract_billing(self.c)
         init_invoice_links(self.c)
-        self.c.execute("INSERT INTO billing_settings VALUES(1,'Klant',30,'21',30)")
+        self.c.execute("INSERT INTO billing_settings(work,customer,g_percent,vat,term) VALUES(1,'Klant',30,'21',30)")
         self.c.execute("INSERT INTO billing_contracts(work,mode,fixed_price_cents) VALUES(1,'aanneemsom',10001)")
         self.c.execute("""INSERT INTO billing_issued_items(kind,source_id,work,amount_cents,snapshot,issued_by)
           VALUES('termijn',7,1,10001,?,'directie')""",
