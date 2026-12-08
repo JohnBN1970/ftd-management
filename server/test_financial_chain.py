@@ -12,7 +12,7 @@ class FinancialChain(test_api.ApiTest):
         with server.db() as c:
             c.execute("INSERT INTO people VALUES(1,'Synthetic person',20,40)")
             c.execute("INSERT INTO works VALUES(1,'Synthetic work')")
-            c.execute("INSERT INTO billing_settings VALUES(1,'Synthetic customer',30,'21',30)")
+            c.execute("INSERT INTO billing_settings(work,customer,g_percent,vat,term) VALUES(1,'Synthetic customer',30,'21',30)")
             c.execute("INSERT INTO hours(person,work,day,hours,owner,status) VALUES(1,1,'2027-01-04',8,'worker','approved')")
         cfg=Path(self.tmp.name)/'company.json'
         cfg.write_text(json.dumps(dict(name='Test company',address='Test address',kvk='TEST',vat='TEST',email='test@example.invalid',iban='TEST-REGULAR',g_iban='TEST-G')))
