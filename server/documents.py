@@ -61,5 +61,9 @@ def archive(c,number):
  return r[0],r[1]
 def draft(c,number,include_weekstaat=True):
  a,b=archive(c,number); row=c.execute('SELECT snapshot FROM invoices WHERE number=?',(number,)).fetchone(); contract=json.loads(row[0]).get('kind') in ('termijn','meerwerk','handmatig','regie','overig'); contract=contract or not include_weekstaat; m=EmailMessage(); m['Subject']='FTD factuur '+number; m.set_content('Geachte heer/mevrouw,\n\nBijgaand de factuur'+('.' if contract else ' en bijbehorende weekstaat.')+'\n\nMet vriendelijke groet,\n'+company()['name'])
+ snapshot=json.loads(row[0])
+ recipient=snapshot.get('invoice_email','').strip()
+ if recipient and '\r' not in recipient and '\n' not in recipient:
+  m['To']=recipient
  for name,data in ([('Factuur',a)] if contract else [('Factuur',a),('Weekstaat',b)]): m.add_attachment(data,maintype='application',subtype='pdf',filename=f'{name}-{number}.pdf')
  return m.as_bytes()

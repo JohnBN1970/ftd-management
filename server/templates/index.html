@@ -413,7 +413,7 @@ const vat=node('select',undefined,node('label','BTW ',f));for(const v of ['21','
   const cents=[...lines.children].reduce((sum,row)=>sum+Math.round((Number(row.children[1].value)||0)*100),0);
   node('small','Indicatieve bedragen; definitieve berekening bij uitgifte.',totals);
   const tax=Math.round(cents*(vat.value==='verlegd'?0:Number(vat.value))/100);
-  g.parentElement.hidden=!gToggle.checked;g.disabled=!gToggle.checked;gFooter.hidden=!branding.g_iban;const gCents=gToggle.checked?Math.round(cents*Number(g.value)/100):0;
+  g.parentElement.hidden=!gToggle.checked;g.disabled=!gToggle.checked;gFooter.hidden=!gToggle.checked||!branding.g_iban;const gCents=gToggle.checked?Math.round(cents*Number(g.value)/100):0;
   const money=n=>new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(n/100);
   for(const [label,value] of [['Subtotaal excl. btw',cents],[vat.value==='verlegd'?'Btw verlegd':'Btw '+vat.value+'%',tax],...(gToggle.checked?[['G-rekening',gCents],['Reguliere rekening',cents+tax-gCents]]:[]),['Totaal incl. btw',cents+tax]]){
    const line=node('p',undefined,totals);node('span',label,line);node('strong',money(value),line);
