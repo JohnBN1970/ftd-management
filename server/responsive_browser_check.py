@@ -54,7 +54,7 @@ def main():
                 page.locator('#login input[name=password]').fill('local-test-password')
                 page.locator('#login button').click()
                 page.locator('#workspace').wait_for(state='visible')
-                for module in ('Klanten','Werken','Medewerkers','Jaarplanning','Uren','Facturatie','Debiteuren','Dashboard','Beheer'):
+                for module in ('Klanten','Contactpersonen','Werken','Medewerkers','Jaarplanning','Uren','Facturatie','Debiteuren','Dashboard','Beheer'):
                     if width == 390 and not page.locator('#nav').is_visible():
                         page.locator('#nav-toggle').click()
                     page.locator('#nav').get_by_role('button', name=module, exact=True).click()
@@ -63,6 +63,21 @@ def main():
                     assert not page.locator('#error').inner_text(), (module, page.locator('#error').inner_text())
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (module, width)
                     assert not errors, (module, errors)
+                for module, action in (('Klanten','Nieuwe klant'),('Contactpersonen','Nieuwe contactpersoon')):
+                    if width == 390 and not page.locator('#nav').is_visible():
+                        page.locator('#nav-toggle').click()
+                    page.locator('#nav').get_by_role('button', name=module, exact=True).click()
+                    page.locator('#actions').get_by_role('button', name=action, exact=True).wait_for()
+                    assert not page.locator('#data form:visible').count()
+                    page.locator('#actions').get_by_role('button', name=action, exact=True).click()
+                    assert page.locator('#data form:visible').count()==1
+                    if module=='Klanten':
+                        page.get_by_role('button',name='Financieel',exact=True).click()
+                        assert page.get_by_text('Betaaltermijn',exact=True).is_visible()
+                        page.get_by_role('button',name='Algemeen',exact=True).click()
+                    page.get_by_role('button',name='Annuleren',exact=True).click()
+                    assert not page.locator('#data form:visible').count()
+                    assert not errors, errors
                 page.close()
             browser.close()
     finally:
