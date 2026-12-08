@@ -4,6 +4,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      preflight_only:
+        type: boolean
+        default: true
+        description: Check VPS without deploying
 permissions:
   contents: read
 concurrency:
@@ -24,10 +29,30 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: bash -n scripts/ftd-controlled-deploy.sh scripts/ftd-deploy-preflight.sh
+      - run: bash -n scripts/ftd-controlled-deploy.sh && bash -n scripts/ftd-deploy-preflight.sh
+  preflight:
+    if: github.event_name == 'workflow_dispatch' && inputs.preflight_only && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: ftd-production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read-only VPS check
+        env:
+          HOST: ${{ secrets.FTD_DEPLOY_HOST }}
+          USER: ${{ secrets.FTD_DEPLOY_USER }}
+          KEY: ${{ secrets.FTD_DEPLOY_KEY }}
+          HOST_KEY: ${{ secrets.FTD_DEPLOY_HOST_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$HOST" && test -n "$USER" && test -n "$KEY" && test -n "$HOST_KEY"
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$HOST_KEY" > ~/.ssh/known_hosts
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$USER@$HOST" 'bash -s' < scripts/ftd-deploy-preflight.sh
   deploy:
     needs: [javascript, regression, tests, responsive, server, script-check]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.FTD_AUTO_DEPLOY_ENABLED == 'true'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.preflight_only)) && vars.FTD_AUTO_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment: ftd-production
     steps:
