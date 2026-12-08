@@ -1,0 +1,73 @@
+"""Browser smoke test using Flask's actual template and static assets."""
+from threading import Thread
+from werkzeug.serving import make_server
+from playwright.sync_api import sync_playwright
+import tempfile
+from pathlib import Path
+import server as ftd
+from werkzeug.security import generate_password_hash
+from server import app
+
+def main():
+    temp = tempfile.TemporaryDirectory()
+    ftd.DB = str(Path(temp.name) / 'responsive.sqlite')
+    ftd.init()
+    with ftd.db() as conn:
+        conn.execute('INSERT INTO users(name,password,role) VALUES(?,?,?)', ('browser-test', generate_password_hash('local-test-password'), 'directie'))
+    server = make_server("127.0.0.1", 0, app)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            for width in (390, 768, 1440):
+                page = browser.new_page(viewport={"width": width, "height": 900})
+                errors = []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                page.goto(f"http://127.0.0.1:{server.server_port}/")
+                assert page.request.get(f"http://127.0.0.1:{server.server_port}/static/ftd.css").ok
+                assert page.locator("#login").is_visible()
+                # Synthetic workspace fixtures: layout only, no authentication bypass
+                # on the server and no operational data.
+                page.evaluate("""() => {
+                    document.querySelector('#login').hidden = true;
+                    document.querySelector('#workspace').hidden = false;
+                    document.querySelector('#nav').innerHTML = '<strong>Test</strong>' +
+                        '<button type="button">Klanten</button>'.repeat(9);
+                    document.querySelector('#data').innerHTML =
+                        '<form><label>Naam<input></label><label>Adres<input></label><label>Stad<input></label></form>';
+                }""")
+                if width == 390:
+                    assert not page.locator("#nav").is_visible()
+                    page.locator("#nav-toggle").click()
+                    assert page.locator("#nav").is_visible()
+                else:
+                    assert page.locator("#nav").is_visible()
+                columns = page.locator("#data form").evaluate(
+                    "(el) => getComputedStyle(el).gridTemplateColumns.split(' ').length"
+                )
+                assert columns == (1 if width == 390 else 2 if width == 768 else 3)
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                assert not errors, errors
+                page.reload()
+                page.locator('#login input[name=name]').fill('browser-test')
+                page.locator('#login input[name=password]').fill('local-test-password')
+                page.locator('#login button').click()
+                page.locator('#workspace').wait_for(state='visible')
+                for module in ('Klanten','Werken','Medewerkers','Jaarplanning','Uren','Facturatie','Debiteuren','Dashboard','Beheer'):
+                    if width == 390 and not page.locator('#nav').is_visible():
+                        page.locator('#nav-toggle').click()
+                    page.locator('#nav').get_by_role('button', name=module, exact=True).click()
+                    page.wait_for_function("(name) => document.querySelector('#heading').textContent === name", arg=module)
+                    page.wait_for_timeout(300)
+                    assert not page.locator('#error').inner_text(), (module, page.locator('#error').inner_text())
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (module, width)
+                    assert not errors, (module, errors)
+                page.close()
+            browser.close()
+    finally:
+        server.shutdown()
+        temp.cleanup()
+
+if __name__ == "__main__":
+    main()
