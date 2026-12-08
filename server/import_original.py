@@ -60,7 +60,7 @@ def run(db,personnel,planning,apply=False):
         c.close()
 
 
-def run_separate(db, source, kind, year=2027, apply=False, actor='import', csv_source=False):
+def run_separate(db, source, kind, year=2027, apply=False, actor='import', csv_source=False, mapping=None):
     import json
     from planning_year import valid_week
     if kind not in ('people','works','planning') or not valid_week(year,1):
@@ -71,6 +71,14 @@ def run_separate(db, source, kind, year=2027, apply=False, actor='import', csv_s
         dialect=csv.Sniffer().sniff(raw[:8192],delimiters=',;\t')
         data=list(csv.reader(raw.splitlines(),dialect))
         if not data: raise ValueError('Empty CSV')
+        if mapping:
+            expected=['Medewerker','Inkoop per uur','Verkoop per uur'] if kind=='people' else ['Opdrachtgever','Werk','Locatie','Categorie']
+            if not isinstance(mapping,dict) or set(mapping)!=set(expected):
+                raise ValueError('Invalid column mapping')
+            indices=[data[0].index(mapping[key]) for key in expected]
+            if len(set(indices))!=len(indices): raise ValueError('Duplicate column mapping')
+            extra=[i for i in range(len(data[0])) if i not in indices] if kind=='planning' else []
+            data=[expected+[data[0][i] for i in extra]]+[[row[i] if i<len(row) else '' for i in indices+extra] for row in data[1:]]
         if kind=='people':
             for row in data[1:]:
                 for i in range(1,min(3,len(row))):
