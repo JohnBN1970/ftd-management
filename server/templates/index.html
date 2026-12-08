@@ -562,7 +562,7 @@ f.onsubmit=run(async e=>{e.preventDefault();if(!confirm(invoiceConfirmation()))r
    customer:customer.value,
    work:+project.value,
    vat:vat.value,
-   g_percent:+g.value,
+   g_percent:expectedDraft.g_percent,
    term:+term.value,
    lines:entries
   });
