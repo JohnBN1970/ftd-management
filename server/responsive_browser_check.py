@@ -76,6 +76,16 @@ def main():
                 assert page.get_by_text('Geen werkgegevens beschikbaar', exact=True).is_visible()
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 assert not errors, errors
+                # Exercise real chart rendering with synthetic API response data.
+                page.route('**/finance/dashboard', lambda route: route.fulfill(json={
+                    **route.fetch().json(),
+                    'paid_cents': 10000, 'open_cents': 5000, 'overdue_cents': 2000
+                }))
+                page.get_by_role('button', name='Vernieuwen', exact=True).click()
+                page.locator('.compact-chart svg circle').first.wait_for()
+                assert page.locator('.compact-chart svg circle').count() >= 3
+                assert not errors, errors
+                page.unroute('**/finance/dashboard')
                 assert not page.locator('#nav').get_by_role('button',name='Beheer',exact=True).count()
                 page.locator('#manage-toggle').click()
                 page.wait_for_function("document.querySelector('#heading').textContent === 'Beheer'")
