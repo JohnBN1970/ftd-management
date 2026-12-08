@@ -1302,6 +1302,11 @@ if(path==='/finance/dashboard'){
  node('h3','Jaarprognose '+forecast.year,panel);
  node('p',num(forecast.hours)+' geplande uren · '+num(forecast.fte)+' FTE · 44 werkweken × '+forecast.hours_per_week+' uur',panel);
  node('p','Piekbezetting: '+num(forecast.peak_fte)+' FTE in één week',panel);
+ const capacityLabel=node('label','Beschikbare FTE (scenario)',panel);
+ const capacity=node('input',undefined,capacityLabel);capacity.type='number';capacity.min='0';capacity.step='0.1';capacity.placeholder='Vul beschikbare FTE in';
+ const capacityResult=node('p','Vul de beschikbare capaciteit in voor een tekortanalyse.',panel);
+ capacity.oninput=()=>{const available=Number(capacity.value);if(capacity.value===''||!Number.isFinite(available)||available<0){capacityResult.textContent='Vul een geldige capaciteit in.';return}const shortage=forecast.weekly_capacity.filter(w=>w.fte>available);capacityResult.textContent=shortage.length+' weken met tekort · maximaal '+num(Math.max(0,forecast.peak_fte-available))+' FTE extra nodig · jaarcapaciteit '+num(available*44*forecast.hours_per_week)+' uur';};
+
  bars('Personeelsbehoefte per week '+forecast.year,forecast.weekly_capacity.map(p=>['W'+p.week,p.fte]),v=>num(v)+' FTE');
  if(forecast.rate_cents===null)node('p','Klanttarief ontbreekt. Stel het jaartarief in onder Beheer.',panel);
  else node('p','Klanttarief '+money(forecast.rate_cents)+'/uur · geplande omzet '+money(forecast.periods.reduce((sum,p)=>sum+p.net_cents,0)),panel);
