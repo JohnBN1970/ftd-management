@@ -1305,8 +1305,10 @@ if(path==='/finance/dashboard'){
  else node('p','Klanttarief '+money(forecast.rate_cents)+'/uur · geplande omzet '+money(forecast.periods.reduce((sum,p)=>sum+p.net_cents,0)),panel);
  const wrap=node('div',undefined,panel);wrap.className='forecast-table';
  const table=node('table',undefined,wrap),head=node('tr',undefined,table);
- for(const name of ['Week','Uren','Verkoop excl. btw','Factuurdatum (prognose)','Ontvangst (+30 dagen)'])node('th',name,head);
- for(const p of forecast.periods){const tr=node('tr',undefined,table);for(const v of [p.first+'–'+p.last,num(p.hours),p.net_cents===null?'—':money(p.net_cents),p.invoice_date,p.expected_date])node('td',v,tr)}
+ for(const name of ['Week','Geplande uren','Geboekte uren','Goedgekeurd','Geplande omzet','Arbeidsomzet indicatief','Inkoop indicatief','Marge indicatief','Factuurdatum (prognose)','Ontvangst (+30 dagen)'])node('th',name,head);
+ for(const p of forecast.periods){const tr=node('tr',undefined,table);for(const v of [p.first+'–'+p.last,num(p.hours),num(p.actual_hours),num(p.approved_hours),...['net_cents','actual_sales_cents','actual_cost_cents','actual_margin_cents'].map(k=>p[k]===null?'—':money(p[k])),p.invoice_date,p.expected_date])node('td',v,tr)}
+ node('p','Indicatieve arbeidskosten op actuele medewerkerstarieven; geen historische kostprijs of ontvangen betaling.',panel);
+ bars('Geboekte uren per twee weken '+forecast.year,forecast.periods.map(p=>[p.first+'–'+p.last,p.actual_hours]),v=>num(v)+' uur');
  bars('Geplande uren per twee weken '+forecast.year,forecast.periods.map(p=>[p.first+'–'+p.last,p.hours]),v=>num(v)+' uur');
  if(forecast.rate_cents!==null)bars('Geplande omzet per twee weken '+forecast.year,forecast.periods.map(p=>[p.first+'–'+p.last,p.net_cents]),money);
  }
