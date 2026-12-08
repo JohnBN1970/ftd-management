@@ -61,6 +61,7 @@ def run(db,personnel,planning,apply=False):
 
 
 def run_separate(db, source, kind, year=2027, apply=False, actor='import'):
+    import json
     from planning_year import valid_week
     if kind not in ('people','works','planning') or not valid_week(year,1):
         raise ValueError('Invalid import type or year')
@@ -75,6 +76,8 @@ def run_separate(db, source, kind, year=2027, apply=False, actor='import'):
     c.execute('PRAGMA foreign_keys=ON')
     try:
         c.execute('BEGIN IMMEDIATE')
+        c.execute("CREATE TABLE IF NOT EXISTS import_batches(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, year INTEGER NOT NULL, actor TEXT NOT NULL, stamp TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, records TEXT NOT NULL, rolled_back INTEGER NOT NULL DEFAULT 0)")
+        added=[]
         if kind=='people':
             for r in data[1:]:
                 name=clean(r[0])
@@ -82,6 +85,7 @@ def run_separate(db, source, kind, year=2027, apply=False, actor='import'):
                 if not all(number(v) for v in r[1:3]) or len(r)<3:
                     raise ValueError('Invalid personnel rates')
                 cur=c.execute('INSERT OR IGNORE INTO people(name,inkoop,verkoop) VALUES(?,?,?)',(name,r[1],r[2]))
+                if cur.rowcount: added.append([cur.lastrowid,name,r[1],r[2]])
                 counts['people']+=cur.rowcount
                 counts['existing']+=1-cur.rowcount
         else:
@@ -99,21 +103,25 @@ def run_separate(db, source, kind, year=2027, apply=False, actor='import'):
                 name=' | '.join(v for v in (customer,project,location) if v)
                 if kind=='works':
                     cur=c.execute('INSERT OR IGNORE INTO works(name) VALUES(?)',(name,))
+                    if cur.rowcount: added.append([cur.lastrowid,name,customer,project,location,category])
                     counts['works']+=cur.rowcount
                     counts['existing']+=1-cur.rowcount
                 work=c.execute('SELECT id FROM works WHERE name=?',(name,)).fetchone()
                 if not work: raise ValueError('Unknown work: '+name)
                 if kind=='works':
-                    c.execute('INSERT OR IGNORE INTO work_source_details VALUES(?,?,?,?,?)',(work[0],customer,project,location,category))
+                    if cur.rowcount: c.execute('INSERT INTO work_source_details VALUES(?,?,?,?,?)',(work[0],customer,project,location,category))
                 else:
                     for i,week in weeks:
                         v=r[i] if i<len(r) else None
                         if not clean(v): continue
                         if not number(v) or int(v)!=v: raise ValueError('Invalid staffing')
                         cur=c.execute('INSERT OR IGNORE INTO planning(work,year,week,count) VALUES(?,?,?,?)',(work[0],year,week,int(v)))
+                        if cur.rowcount: added.append([work[0],year,week,int(v)])
                         counts['weeks']+=cur.rowcount
                         counts['existing']+=1-cur.rowcount
         if apply:
+            batch=c.execute('INSERT INTO import_batches(kind,year,actor,records) VALUES(?,?,?,?)',(kind,year,actor,json.dumps(added))).lastrowid
+            counts['batch_id']=batch
             c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(actor,'separate import '+kind))
             c.commit()
         else: c.rollback()
