@@ -752,6 +752,7 @@ def check_invoice_draft(c,d,actor):
   for key in ('year','week','work'):
    if saved[key]!=d.get(key):
     abort(409)
+  if 'g_percent' in d and saved['g_percent']!=d['g_percent']: abort(409)
   if 'commercial_lines' in d and saved['lines']!=d['commercial_lines']:
    abort(409)
 
@@ -796,7 +797,7 @@ def invoice_issue():
   with db() as c:
    c.execute('BEGIN IMMEDIATE')
    ident=check_invoice_draft(c,d,u['name'])
-   result=issue(c,d['work'],d['week'],u['name'],d['expected_ids'],d.get('year',2027),d.get('commercial_lines'))
+   result=issue(c,d['work'],d['week'],u['name'],d['expected_ids'],d.get('year',2027),d.get('commercial_lines'),d.get('g_percent'))
    archive(c,result['number'])
    complete_invoice_draft(c,ident,result['number'],u['name'])
  except (ValueError,TypeError,KeyError,sqlite3.IntegrityError): abort(400)

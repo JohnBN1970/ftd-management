@@ -36,6 +36,7 @@ def render(s,issued,weekstaat=False):
  if not weekstaat:
   totals=[]
   for label,key in [('Subtotaal excl. btw','net_cents'),('BTW ('+s['vat_regime']+')','vat_cents'),('G-rekening '+cfg['g_iban'],'g_cents'),('Reguliere rekening '+cfg['iban'],'regular_cents'),('Totaal incl. btw','total_cents')]:
+   if key in ('g_cents','regular_cents') and not s.get('g_cents'): continue
    totals.append([p(label),money(s[key])])
   summary=Table(totals,colWidths=[245,110],hAlign='RIGHT')
   summary.setStyle(TableStyle([('VALIGN',(0,0),(-1,-1),'TOP'),('ALIGN',(1,0),(1,-1),'RIGHT'),('LINEBELOW',(0,0),(-1,-2),0.4,colors.HexColor('#dddddd')),('BACKGROUND',(0,-1),(-1,-1),colors.HexColor('#f0e5ee')),('FONTNAME',(1,-1),(1,-1),'Helvetica-Bold'),('TOPPADDING',(0,0),(-1,-1),7),('BOTTOMPADDING',(0,0),(-1,-1),7)]))
@@ -46,7 +47,7 @@ def render(s,issued,weekstaat=False):
   c.setFont('Helvetica',8)
   c.drawCentredString(A4[0]/2,49,cfg['name']+' | '+cfg['address'])
   c.drawCentredString(A4[0]/2,38,' | '.join(filter(None,[cfg.get('phone'),cfg['email'],'KvK '+cfg['kvk'],'BTW '+cfg['vat']])))
-  c.drawCentredString(A4[0]/2,27,'IBAN '+cfg['iban']+' | G-rekening '+cfg['g_iban'])
+  c.drawCentredString(A4[0]/2,27,'IBAN '+cfg['iban']+(' | G-rekening '+cfg['g_iban'] if s.get('g_cents') else ''))
   c.drawRightString(A4[0]-42,15,str(d.page))
  SimpleDocTemplate(b,pagesize=A4,leftMargin=42,rightMargin=42,bottomMargin=78).build(story,onFirstPage=footer,onLaterPages=footer); return b.getvalue()
 def archive(c,number):

@@ -30,7 +30,7 @@ def preview(c,work,week,year=2027):
  suggested_rate=str((Decimal(net)/100/total_hours).quantize(Decimal('0.01'),rounding=ROUND_HALF_UP)) if total_hours else '0.00'
  return dict(total_hours=str(total_hours),suggested_rate=suggested_rate,lines=lines,net_cents=net,vat_cents=vat,total_cents=gross,g_cents=g,regular_cents=gross-g,customer=s['customer'],term=s['term'],vat_regime=s['vat'])
 
-def issue(c,work,week,actor,expected_ids,year=2027,commercial_lines=None):
+def issue(c,work,week,actor,expected_ids,year=2027,commercial_lines=None,g_percent=None):
  if type(year) is not int or not 2020<=year<=2100 or type(week) is not int or not 1<=week<=53: raise ValueError('Ongeldig jaar of week')
  try:
   start=date.fromisocalendar(year,week,1); end=date.fromisocalendar(year,week,7)
@@ -54,7 +54,8 @@ def issue(c,work,week,actor,expected_ids,year=2027,commercial_lines=None):
    if not isinstance(description,str) or not description.strip() or len(description)>1000: raise ValueError('Omschrijving ontbreekt')
    lines.append(dict(description=description.strip(),**line_amount(line)))
  net=sum(r['amount_cents'] for r in lines); vat=0 if s['vat']=='verlegd' else cents(Decimal(net)*Decimal(s['vat'])/10000); gross=net+vat
- g=cents(Decimal(net)*s['g_percent']/10000)
+ if g_percent is not None and (type(g_percent) is not int or not 0<=g_percent<=100): raise ValueError('Ongeldig G-rekeningpercentage')
+ g=cents(Decimal(net)*(s['g_percent'] if g_percent is None else g_percent)/10000)
  seq=c.execute('SELECT COALESCE(MAX(id),0)+1 FROM invoices').fetchone()[0]; number=f'{date.today().year}{seq:03d}'
  snap=dict(number=number,customer=s['customer'],week=week,year=year,kind='uren',lines=lines,net_cents=net,vat_cents=vat,total_cents=gross,g_cents=g,regular_cents=gross-g,vat_regime=s['vat'],term=s['term'])
  if commercial_lines is not None:
