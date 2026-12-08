@@ -30,7 +30,7 @@ def preview(c,work,week,year=2027):
  suggested_rate=str((Decimal(net)/100/total_hours).quantize(Decimal('0.01'),rounding=ROUND_HALF_UP)) if total_hours else '0.00'
  return dict(total_hours=str(total_hours),suggested_rate=suggested_rate,lines=lines,net_cents=net,vat_cents=vat,total_cents=gross,g_cents=g,regular_cents=gross-g,customer=s['customer'],term=s['term'],vat_regime=s['vat'])
 
-def issue(c,work,week,actor,expected_ids,year=2027):
+def issue(c,work,week,actor,expected_ids,year=2027,commercial_lines=None):
  if type(year) is not int or not 2020<=year<=2100 or type(week) is not int or not 1<=week<=53: raise ValueError('Ongeldig jaar of week')
  try:
   start=date.fromisocalendar(year,week,1); end=date.fromisocalendar(year,week,7)
@@ -44,10 +44,22 @@ def issue(c,work,week,actor,expected_ids,year=2027):
  for r in rows:
   if r[4] is None or r[4]<=0: raise ValueError('Verkooptarief ontbreekt')
   lines.append(dict(id=r[0],day=r[1],hours=r[2],name=r[3],rate_cents=cents(r[4]),amount_cents=cents(Decimal(str(r[2]))*Decimal(str(r[4])))))
+ source_lines=lines
+ if commercial_lines is not None:
+  from manual_invoice import line_amount
+  if not isinstance(commercial_lines,list) or not 1<=len(commercial_lines)<=100: raise ValueError('Factuurregels ontbreken')
+  lines=[]
+  for line in commercial_lines:
+   description=line.get('description')
+   if not isinstance(description,str) or not description.strip() or len(description)>1000: raise ValueError('Omschrijving ontbreekt')
+   lines.append(dict(description=description.strip(),**line_amount(line)))
  net=sum(r['amount_cents'] for r in lines); vat=0 if s['vat']=='verlegd' else cents(Decimal(net)*Decimal(s['vat'])/10000); gross=net+vat
  g=cents(Decimal(net)*s['g_percent']/10000)
  seq=c.execute('SELECT COALESCE(MAX(id),0)+1 FROM invoices').fetchone()[0]; number=f'{date.today().year}{seq:03d}'
  snap=dict(number=number,customer=s['customer'],week=week,year=year,kind='uren',lines=lines,net_cents=net,vat_cents=vat,total_cents=gross,g_cents=g,regular_cents=gross-g,vat_regime=s['vat'],term=s['term'])
+ if commercial_lines is not None:
+  snap['source_hours']=source_lines
+  snap['approved_hours']=str(sum((Decimal(str(r['hours'])) for r in source_lines),Decimal(0)))
  snap.update({key:s[key] for key in ('invoice_address','invoice_postcode','invoice_city','invoice_contact','invoice_email')})
  cur=c.execute('INSERT INTO invoices(number,work,issued,actor,snapshot) VALUES(?,?,?,?,?)',(number,work,str(date.today()),actor,json.dumps(snap)))
- c.executemany('INSERT INTO invoice_hours VALUES(?,?)',[(r['id'],cur.lastrowid) for r in lines]); c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(actor,'factuur '+number)); return snap
+ c.executemany('INSERT INTO invoice_hours VALUES(?,?)',[(r['id'],cur.lastrowid) for r in source_lines]); c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(actor,'factuur '+number)); return snap
