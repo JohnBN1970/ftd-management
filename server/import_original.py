@@ -129,6 +129,38 @@ def run_separate(db, source, kind, year=2027, apply=False, actor='import'):
     finally:
         c.close()
 
+
+def import_history(db):
+    with sqlite3.connect(db) as c:
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE name='import_batches' AND type='table'").fetchone():
+            return []
+        return [dict(zip(('id','kind','year','actor','stamp','rolled_back'),r)) for r in c.execute('SELECT id,kind,year,actor,stamp,rolled_back FROM import_batches ORDER BY id DESC')]
+
+def rollback_batch(db, batch_id, actor):
+    import json
+    c=sqlite3.connect(db)
+    c.execute('PRAGMA foreign_keys=ON')
+    try:
+        c.execute('BEGIN IMMEDIATE')
+        batch=c.execute('SELECT kind,records,rolled_back FROM import_batches WHERE id=?',(batch_id,)).fetchone()
+        if not batch or batch[2]: raise ValueError('Batch unavailable')
+        kind,raw,_=batch
+        # Conservative guard: any later audit activity may indicate record reuse.
+        # Rollback is deliberately limited to planning until stable record identity
+        # and lifecycle integration have been verified for people and works.
+        if kind!='planning': raise ValueError('Rollback requires lifecycle verification')
+        records=json.loads(raw)
+        for work,year,week,count in records:
+            current=c.execute('SELECT count FROM planning WHERE work=? AND year=? AND week=?',(work,year,week)).fetchone()
+            if current!=(count,): raise ValueError('Planning changed')
+        # No destructive rollback until revision identity is available.
+        if records: raise ValueError('Rollback requires planning revision verification')
+        c.execute('UPDATE import_batches SET rolled_back=1 WHERE id=?',(batch_id,))
+        c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(actor,'empty import rollback '+str(batch_id)))
+        c.commit()
+    finally:
+        c.close()
+
 if __name__=='__main__':
     a=argparse.ArgumentParser()
     a.add_argument('--db',required=True)
