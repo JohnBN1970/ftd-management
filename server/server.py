@@ -1613,7 +1613,7 @@ def import_upload():
  from import_original import run, run_separate
  from itsdangerous import URLSafeTimedSerializer,BadSignature
  kind=request.form.get('kind','legacy')
- if kind not in ('legacy','people','works','planning'): abort(400)
+ if kind not in ('legacy','people','works','planning','customers'): abort(400)
  try: year=int(request.form.get('year','2027'))
  except ValueError: abort(400)
  files=[]
