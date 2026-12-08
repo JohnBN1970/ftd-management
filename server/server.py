@@ -1502,7 +1502,7 @@ def customers_read():
  from customer_register import install
  with db() as c:
   install(c)
-  return jsonify(customers=[dict(r) for r in c.execute('SELECT * FROM customers ORDER BY name,id')],links=[dict(r) for r in c.execute('SELECT * FROM customer_works')])
+  return jsonify(customers=[dict(r) for r in c.execute('SELECT * FROM customers ORDER BY name,id')],links=[dict(r) for r in c.execute('SELECT * FROM customer_works')],contacts=[dict(r) for r in c.execute('SELECT * FROM customer_contacts ORDER BY name,id')])
 
 @app.post('/customers')
 def customers_save():
@@ -1528,6 +1528,18 @@ def customers_archive(ident):
    archive(c,ident,d.get('revision'),d.get('archived'),u['name'])
  except (ValueError,TypeError,sqlite3.IntegrityError): abort(409)
  return jsonify(ok=True)
+
+@app.post('/customers/<int:ident>/contacts')
+def customers_contact_save(ident):
+ u=auth('directie','administratie')
+ from customer_register import install,save_contact
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   install(c)
+   contact=save_contact(c,ident,payload(),u['name'])
+ except (ValueError,TypeError,sqlite3.IntegrityError): abort(409)
+ return jsonify(id=contact)
 
 @app.post('/customers/link')
 def customers_link():
