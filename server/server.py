@@ -893,11 +893,11 @@ def invoice_drafts_save():
  if not isinstance(lines,list) or len(lines)>100: abort(400)
  for line in lines:
   if not isinstance(line,dict) or not isinstance(line.get('description'),str) or len(line['description'])>1000: abort(400)
-  if line.get('amount') not in ('',None):
+  if line.get('amount') not in ('',None) or any(k in line for k in ('quantity','unit','rate')):
    try:
-    from manual_invoice import amount_cents
-    amount_cents(line.get('amount'))
-   except (ValueError,TypeError): abort(400)
+    from manual_invoice import line_amount
+    line_amount(line)
+   except (ValueError,TypeError,ArithmeticError): abort(400)
  if d.get('vat') not in ('0','9','21','verlegd'): abort(400)
  if type(d.get('g_percent')) is not int or not 0<=d['g_percent']<=100: abort(400)
  if type(d.get('term')) is not int or not 1<=d['term']<=365: abort(400)
