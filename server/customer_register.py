@@ -25,6 +25,42 @@ def install(c):
       role TEXT NOT NULL DEFAULT 'general' CHECK(role IN ('general','project','billing')),
       archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)),
       revision INTEGER NOT NULL DEFAULT 1)""")
+    columns={r[1] for r in c.execute("PRAGMA table_info(customer_works)")}
+    if 'contact_id' not in columns:
+        c.execute("ALTER TABLE customer_works ADD COLUMN contact_id INTEGER REFERENCES customer_contacts(id)")
+
+def link_work(c,work,customer,contact_id,expected,actor):
+    install(c)
+    if not c.execute("SELECT id FROM works WHERE id=?",(work,)).fetchone():
+        raise ValueError("Werk ontbreekt")
+    row=c.execute("SELECT * FROM customers WHERE id=? AND archived=0",(customer,)).fetchone()
+    if not row:
+        raise ValueError("Klant ontbreekt of is gearchiveerd")
+    old=c.execute("SELECT customer FROM customer_works WHERE work=?",(work,)).fetchone()
+    if (old[0] if old else None)!=expected:
+        raise ValueError("Koppeling gewijzigd")
+    contact=None
+    if contact_id is not None:
+        contact=c.execute("SELECT * FROM customer_contacts WHERE id=? AND customer=? AND archived=0",(contact_id,customer)).fetchone()
+        if not contact:
+            raise ValueError("Ongeldige contactpersoon")
+    c.execute("""INSERT INTO customer_works(work,customer,contact_id)
+        VALUES(?,?,?) ON CONFLICT(work) DO UPDATE SET
+        customer=excluded.customer,contact_id=excluded.contact_id""",
+        (work,customer,contact_id))
+    c.execute("""INSERT INTO billing_settings(work,customer,g_percent,vat,term)
+        VALUES(?,?,?,?,?) ON CONFLICT(work) DO UPDATE SET
+        customer=excluded.customer""",
+        (work,row['name'],row['g_percent'],row['vat'],row['term']))
+    email=(contact['email'] if contact else '') or row['invoice_email'] or row['email']
+    c.execute("""UPDATE billing_settings SET
+        invoice_address=?,invoice_postcode=?,invoice_city=?,
+        invoice_contact=?,invoice_email=? WHERE work=?""",
+        (row['address'],row['postcode'],row['city'],
+         contact['name'] if contact else row['contact'],email,work))
+    c.execute("INSERT INTO audit(actor,action) VALUES(?,?)",
+        (actor,f"customer link {customer} work {work} contact {contact_id}"))
+
 def save_contact(c,customer,d,actor):
     if not c.execute('SELECT id FROM customers WHERE id=? AND archived=0',(customer,)).fetchone():
         raise ValueError('Klant niet actief')

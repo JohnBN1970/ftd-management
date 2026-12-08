@@ -45,7 +45,7 @@ def render(s,issued,weekstaat=False):
  def footer(c,d):
   c.setStrokeColor(colors.HexColor('#a62688')); c.line(42,62,A4[0]-42,62)
   c.setFont('Helvetica',8)
-  c.drawCentredString(A4[0]/2,49,cfg['name']+' | '+cfg['address'])
+  c.drawCentredString(A4[0]/2,49,cfg['name']+' | '+', '.join(cfg['address'].splitlines()))
   c.drawCentredString(A4[0]/2,38,' | '.join(filter(None,[cfg.get('phone'),cfg['email'],'KvK '+cfg['kvk'],'BTW '+cfg['vat']])))
   c.drawCentredString(A4[0]/2,27,'IBAN '+cfg['iban']+(' | G-rekening '+cfg['g_iban'] if s.get('g_cents') else ''))
   c.drawRightString(A4[0]-42,15,str(d.page))

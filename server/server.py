@@ -76,8 +76,8 @@ FUNCTIONS={
 }
 # Apply the same matrix restrictions to related API routes.
 for screen,operation,extra in (
- ('invoices','view',('invoice_drafts_list','billing_contracts_read','billing_settings_read','invoice_branding','invoice_hours_preview')),
- ('invoices','edit',('invoice_drafts_save','invoice_drafts_delete','billing_contracts_write','billing_change_create','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','billing_settings_write')),
+ ('invoices','view',('invoice_drafts_list','billing_contracts_read','billing_settings_read','invoice_branding','invoice_hours_preview','customers_read')),
+ ('invoices','edit',('invoice_drafts_save','invoice_drafts_delete','billing_contracts_write','billing_change_create','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','billing_settings_write','customers_save','customers_archive','customers_contact_save','customers_link')),
  ('hours','view',('week_lock_read','work_hours_report_pdf')),
  ('hours','approve',('week_lock_close',)),
  ('hours','release',('week_lock_release',)),
@@ -1544,19 +1544,20 @@ def customers_contact_save(ident):
 @app.post('/customers/link')
 def customers_link():
  u=auth('directie','administratie')
- from customer_register import install
+ from customer_register import link_work
  d=payload()
  work,customer=d.get('work'),d.get('customer')
- if type(work) is not int or type(customer) is not int: abort(400)
- with db() as c:
-  c.execute('BEGIN IMMEDIATE')
-  install(c)
-  if not c.execute('SELECT id FROM works WHERE id=?',(work,)).fetchone(): abort(404)
-  if not c.execute('SELECT id FROM customers WHERE id=? AND archived=0',(customer,)).fetchone(): abort(404)
-  old=c.execute('SELECT customer FROM customer_works WHERE work=?',(work,)).fetchone()
-  if (old[0] if old else None)!=d.get('expected'): abort(409)
-  c.execute('INSERT INTO customer_works(work,customer) VALUES(?,?) ON CONFLICT(work) DO UPDATE SET customer=excluded.customer',(work,customer))
-  c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'customer link {customer} work {work}'))
+ contact=d.get('contact_id')
+ if type(work) is not int or type(customer) is not int:
+  abort(400)
+ if contact is not None and type(contact) is not int:
+  abort(400)
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   link_work(c,work,customer,contact,d.get('expected'),u['name'])
+ except (ValueError,sqlite3.IntegrityError):
+  abort(409)
  return jsonify(ok=True)
 
 @app.get('/billing/settings')

@@ -42,6 +42,14 @@ def issue_reserved(c, kind, source_id, actor):
         lines=[dict(description=source.get("label",source.get("description","")),
                     amount_cents=net)],net_cents=net,vat_cents=vat,total_cents=total,
         g_cents=g,regular_cents=total-g,vat_regime=settings["vat"],term=settings["term"])
+    snapshot.update({
+        key:settings[key]
+        for key in (
+            "invoice_address","invoice_postcode",
+            "invoice_city","invoice_contact","invoice_email"
+        )
+        if key in settings.keys()
+    })
     cur=c.execute("""INSERT INTO invoices(number,work,issued,actor,snapshot)
                      VALUES(?,?,?,?,?)""",
                   (number,row["work"],str(date.today()),actor,json.dumps(snapshot)))
