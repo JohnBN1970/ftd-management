@@ -22,14 +22,19 @@ def render(s,issued,weekstaat=False):
   for line in s['lines']:
    rows.append([p(line['description']),money(line['amount_cents'])])
   t=Table(rows,repeatRows=1,colWidths=[350,145])
-  t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#BD2393')),('TEXTCOLOR',(0,0),(-1,0),colors.white),('VALIGN',(0,0),(-1,-1),'TOP'),('BOTTOMPADDING',(0,0),(-1,-1),8)]))
+  t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#a62688')),('TEXTCOLOR',(0,0),(-1,0),colors.white),('VALIGN',(0,0),(-1,-1),'TOP'),('BOTTOMPADDING',(0,0),(-1,-1),8)]))
   story.extend([t,Spacer(1,18)])
  else:
   rows=[['Medewerker','Datum','Uren']+([] if weekstaat else ['Tarief','Bedrag'])]
   for r in s['lines']: rows.append([p(r['name']),r['day'],str(r['hours'])]+([] if weekstaat else [money(r['rate_cents']),money(r['amount_cents'])]))
-  t=Table(rows,repeatRows=1,colWidths=[220,90,65] if weekstaat else [180,80,45,75,75]); t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#BD2393')),('TEXTCOLOR',(0,0),(-1,0),colors.white),('VALIGN',(0,0),(-1,-1),'TOP'),('BOTTOMPADDING',(0,0),(-1,-1),8)])); story.extend([t,Spacer(1,18),p('Totaal uren: '+str(sum(r['hours'] for r in s['lines'])))])
+  t=Table(rows,repeatRows=1,colWidths=[220,90,65] if weekstaat else [180,80,45,75,75]); t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#a62688')),('TEXTCOLOR',(0,0),(-1,0),colors.white),('VALIGN',(0,0),(-1,-1),'TOP'),('BOTTOMPADDING',(0,0),(-1,-1),8)])); story.extend([t,Spacer(1,18),p('Totaal uren: '+str(sum(r['hours'] for r in s['lines'])))])
  if not weekstaat:
-  for label,key in [('Excl. btw','net_cents'),('BTW ('+s['vat_regime']+')','vat_cents'),('Totaal','total_cents'),('G-rekening '+cfg['g_iban'],'g_cents'),('Reguliere rekening '+cfg['iban'],'regular_cents')]: story.append(p(label+': '+money(s[key])))
+  totals=[]
+  for label,key in [('Subtotaal excl. btw','net_cents'),('BTW ('+s['vat_regime']+')','vat_cents'),('G-rekening '+cfg['g_iban'],'g_cents'),('Reguliere rekening '+cfg['iban'],'regular_cents'),('Totaal incl. btw','total_cents')]:
+   totals.append([p(label),money(s[key])])
+  summary=Table(totals,colWidths=[245,110],hAlign='RIGHT')
+  summary.setStyle(TableStyle([('VALIGN',(0,0),(-1,-1),'TOP'),('ALIGN',(1,0),(1,-1),'RIGHT'),('LINEBELOW',(0,0),(-1,-2),0.4,colors.HexColor('#dddddd')),('BACKGROUND',(0,-1),(-1,-1),colors.HexColor('#f0e5ee')),('FONTNAME',(1,-1),(1,-1),'Helvetica-Bold'),('TOPPADDING',(0,0),(-1,-1),7),('BOTTOMPADDING',(0,0),(-1,-1),7)]))
+  story.extend([summary,Spacer(1,12)])
   story.append(p('Vervaldatum: '+str(date.fromisoformat(issued)+timedelta(days=s['term']))))
  def footer(c,d):
   c.setFont('Helvetica',8); c.drawString(42,35,cfg['name']+' | '+cfg['address']+' | KvK '+cfg['kvk']); c.drawString(42,24,'BTW '+cfg['vat']+' | '+cfg['email']); c.drawRightString(550,24,str(d.page))
