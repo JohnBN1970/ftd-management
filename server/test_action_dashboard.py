@@ -30,6 +30,7 @@ def test_forecast_and_indexation():
  from rate_levels import add_customer_rate
  c=sqlite3.connect(':memory:')
  c.row_factory=sqlite3.Row
+ init_finance(c)
  c.execute('CREATE TABLE planning(year INTEGER,week INTEGER,count REAL)')
  c.execute('CREATE TABLE people(id INTEGER,verkoop REAL)')
  c.execute('CREATE TABLE hours(person INTEGER,status TEXT,hours REAL,day TEXT)')
