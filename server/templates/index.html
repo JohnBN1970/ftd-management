@@ -285,8 +285,18 @@ if(path==='/customers'){
  let selected=null;const fields={};
  const labels={name:'Bedrijfsnaam',address:'Straat en huisnummer',postcode:'Postcode',city:'Plaats',country:'Land',contact:'Contactpersoon',phone:'Telefoon',email:'Algemeen e-mailadres',invoice_email:'Factuur-e-mailadres',kvk:'KvK',vat_number:'Btw-nummer',term:'Betaaltermijn',vat:'Btw-regime',g_percent:'G-rekening %'};
  for(const [key,label] of Object.entries(labels)){const input=node('input',undefined,node('label',label+' ',form));input.maxLength=500;fields[key]=input;if(['term','g_percent'].includes(key))input.type='number';if(key==='name')input.required=true;}
- const edit=c=>{selected=c;for(const [k,input] of Object.entries(fields))input.value=c?.[k]??({country:'Nederland',term:30,vat:'21',g_percent:0}[k]??'');};
+ const edit=c=>{selected=c;showContacts();for(const [k,input] of Object.entries(fields))input.value=c?.[k]??({country:'Nederland',term:30,vat:'21',g_percent:0}[k]??'');};
  const render=()=>{list.replaceChildren();for(const c of customers.filter(c=>Boolean(c.archived)===archived.checked&&[c.name,c.city,c.email,String(c.id)].join(' ').toLowerCase().includes(search.value.toLowerCase()))){const row=node('div',undefined,list);node('strong','K'+c.id+' – '+c.name,row);node('span',' | '+c.city+' | '+links.filter(l=>l.customer===c.id).length+' werken ',row);if(!c.archived)button(row,'Bewerken',()=>edit(c));button(row,c.archived?'Herstellen':'Archiveren',async()=>{if(confirm('Klantstatus wijzigen?')){await api('/customers/'+c.id+'/archive',{revision:c.revision,archived:!c.archived});await show(path,label)}});}};
+ const contactPanel=node('section',undefined,a);
+ const showContacts=()=>{contactPanel.replaceChildren();if(!selected)return;node('h3','Contactpersonen – '+selected.name,contactPanel);
+ const contacts=(data.contacts||[]).filter(c=>c.customer===selected.id);
+ const cf=node('form',undefined,contactPanel), inputs={};let active=null;
+ for(const [k,l] of Object.entries({name:'Naam',function:'Functie',phone:'Telefoon',mobile:'Mobiel',email:'E-mail'})){inputs[k]=node('input',undefined,node('label',l+' ',cf));inputs[k].maxLength=500;}inputs.name.required=true;
+ inputs.role=node('select',undefined,node('label','Contacttype ',cf));for(const [v,l] of [['general','Algemeen'],['project','Project'],['billing','Facturatie']]){const o=node('option',l,inputs.role);o.value=v;}
+ const fill=c=>{active=c;for(const [k,v] of Object.entries(inputs))v.value=c?.[k]??(k==='role'?'general':'');};
+ button(contactPanel,'Nieuwe contactpersoon',()=>fill(null));
+ for(const c of contacts){const row=node('div',undefined,contactPanel);node('span',c.name+' | '+c.email+(c.archived?' (archief)':''),row);if(!c.archived)button(row,'Bewerken',()=>fill(c));button(row,c.archived?'Herstellen':'Archiveren',async()=>{if(confirm('Contactstatus wijzigen?')){await api('/customers/'+selected.id+'/contacts',{...c,archived:!c.archived});await show(path,label)}});}
+ const b=node('button','Contactpersoon opslaan',cf);b.type='submit';cf.onsubmit=run(async()=>{const d=Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value]));if(active){d.id=active.id;d.revision=active.revision;}await api('/customers/'+selected.id+'/contacts',d);await show(path,label)});fill(null);};
  search.oninput=render;archived.onchange=render;button(el('actions'),'Nieuwe klant',()=>edit(null));edit(null);render();
  const save=node('button','Klant opslaan',form);save.type='submit';form.onsubmit=run(async()=>{const d=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,['term','g_percent'].includes(k)?Number(v.value):v.value]));if(selected){d.id=selected.id;d.revision=selected.revision;}await api('/customers',d);await show(path,label)});
  return;
@@ -349,7 +359,7 @@ if(path==='/invoices/new'){
  else node('p','Bedrijfsconfiguratie ontbreekt; controleer de instellingen.',left);
  const save=node('button','Factuur maken',f);save.type='submit';
  const sync=()=>{const isHours=type.value==='uren';hourFields.hidden=!isHours;customer.required=!isHours;lines.hidden=false;vat.parentElement.hidden=isHours;g.parentElement.hidden=!gToggle.checked;term.parentElement.hidden=isHours;customer.parentElement.hidden=isHours;week.required=isHours;year.required=isHours;for(const row of lines.children){row.children[0].required=true;row.children[1].required=true;for(const field of [row.children[2],row.children[3],row.children[4]])field.required=true}};
- const applyBillingSettings=()=>{const settings=billingSettings.find(b=>Number(b.work)===Number(project.value));for(const [key,field] of Object.entries(addressFields))field.value=settings?.[key]??'';if(settings){customer.value=settings.customer;vat.value=settings.vat;g.value=settings.g_percent;term.value=settings.term}else{customer.value='';vat.value='21';g.value=0;term.value=30}refreshTotals()};
+ const applyBillingSettings=()=>{const settings=billingSettings.find(b=>Number(b.work)===Number(project.value));for(const [key,field] of Object.entries(addressFields))field.value=settings?.[key]??'';if(settings){customer.value=settings.customer;vat.value=settings.vat;g.value=settings.g_percent;gToggle.checked=Number(g.value)>0;term.value=settings.term}else{customer.value='';vat.value='21';g.value=0;gToggle.checked=false;term.value=30}refreshTotals()};
  project.addEventListener('change',applyBillingSettings);
  type.onchange=()=>{sync();loadHours()};for(const field of [project,year,week])field.addEventListener('change',loadHours);sync();applyBillingSettings();
  let activeDraft=null;
