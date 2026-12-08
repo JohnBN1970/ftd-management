@@ -34,6 +34,9 @@ class FinancialChain(test_api.ApiTest):
                 self.assertEqual(r.data,self.client.get(base+kind,headers=h).data)
             r=self.client.get(base+'email',headers=h)
             self.assertEqual(r.status_code,200)
+            self.assertEqual(len(list(BytesParser(policy=policy.default).parsebytes(r.data).iter_attachments())),1)
+            r=self.client.get(base+'email?weekstaat=1',headers=h)
+            self.assertEqual(r.status_code,200)
             self.assertEqual(len(list(BytesParser(policy=policy.default).parsebytes(r.data).iter_attachments())),2)
             with server.db() as c:
                 a,b,ah,bh=c.execute('SELECT invoice,weekstaat,invoice_hash,week_hash FROM invoice_documents').fetchone()
