@@ -18,10 +18,14 @@ def render(s,issued,weekstaat=False):
   logo=Image(str(Path(cfg['logo']))); logo._restrictSize(150,65); logo.hAlign='CENTER'; story.append(logo)
  story.extend([Paragraph(('Weekstaat' if weekstaat else 'Factuur')+' '+escape(s['number']),styles['Title']),p(s['customer']),p('Datum: '+issued+(' | Week: '+str(s['week']) if s.get('week') is not None else '')),Spacer(1,16)])
  if s.get('kind') in ('termijn','meerwerk','handmatig','regie','overig'):
-  rows=[['Omschrijving','Bedrag']]
+  detailed=any('quantity' in line for line in s['lines'])
+  rows=[['Omschrijving','Aantal','Eenheid','Tarief','Bedrag'] if detailed else ['Omschrijving','Bedrag']]
   for line in s['lines']:
-   rows.append([p(line['description']),money(line['amount_cents'])])
-  t=Table(rows,repeatRows=1,colWidths=[350,145])
+   if detailed:
+    rows.append([p(line['description']),p(line.get('quantity','1')),p(line.get('unit','st')),p(line.get('rate',str(line['amount_cents']/100))),money(line['amount_cents'])])
+   else:
+    rows.append([p(line['description']),money(line['amount_cents'])])
+  t=Table(rows,repeatRows=1,colWidths=[225,55,60,75,80] if detailed else [350,145])
   t.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#a62688')),('TEXTCOLOR',(0,0),(-1,0),colors.white),('VALIGN',(0,0),(-1,-1),'TOP'),('BOTTOMPADDING',(0,0),(-1,-1),8)]))
   story.extend([t,Spacer(1,18)])
  else:
