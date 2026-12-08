@@ -290,6 +290,7 @@ if(path==='/invoices/new'){
  node('span','FACTUUR · Concept',paperHeading);
  node('h3','Factuurnummer wordt toegekend bij uitgifte',f);
  node('h3','Factuurgegevens',f);
+ const datePreview=node('p','',f);datePreview.setAttribute('aria-live','polite');
  const type=node('select',undefined,node('label','Soort factuur ',f));
  for(const [value,title] of [['uren','Urenfactuur'],['regie','Regiefactuur'],['termijn','Termijnfactuur'],['overig','Overige factuur']]){const o=node('option',title,type);o.value=value}
  const hourFields=node('div',undefined,f);
@@ -308,6 +309,8 @@ if(path==='/invoices/new'){
  const totals=node('div',undefined,f);totals.className='invoice-totals';totals.setAttribute('aria-live','polite');
  const refreshTotals=()=>{
   totals.replaceChildren();
+  const today=new Date();const due=new Date(today);due.setDate(due.getDate()+Number(term.value));
+  datePreview.textContent='Factuurdatum (bij uitgifte): '+today.toLocaleDateString('nl-NL')+(type.value==='uren'?' | Vervaldatum volgens klantinstellingen':' | Verwachte vervaldatum: '+due.toLocaleDateString('nl-NL'));
   if(type.value==='uren'){node('p','Bedragen worden bij uitgifte bepaald op basis van goedgekeurde uren.',totals);return}
   const cents=[...lines.children].reduce((sum,row)=>sum+Math.round((Number(row.children[1].value)||0)*100),0);
   node('small','Indicatieve bedragen; definitieve berekening bij uitgifte.',totals);
