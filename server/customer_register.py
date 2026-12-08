@@ -61,6 +61,33 @@ def link_work(c,work,customer,contact_id,expected,actor):
     c.execute("INSERT INTO audit(actor,action) VALUES(?,?)",
         (actor,f"customer link {customer} work {work} contact {contact_id}"))
 
+def sync_customer(c,customer):
+    row=c.execute(
+        "SELECT * FROM customers WHERE id=? AND archived=0",
+        (customer,)
+    ).fetchone()
+    if not row:
+        return
+    links=c.execute(
+        "SELECT work,contact_id FROM customer_works WHERE customer=?",
+        (customer,)
+    ).fetchall()
+    for link in links:
+        contact=None
+        if link['contact_id'] is not None:
+            contact=c.execute(
+                "SELECT * FROM customer_contacts WHERE id=? AND customer=? AND archived=0",
+                (link['contact_id'],customer)
+            ).fetchone()
+        email=(contact['email'] if contact else '') or row['invoice_email'] or row['email']
+        c.execute("""UPDATE billing_settings SET
+            customer=?,invoice_address=?,invoice_postcode=?,
+            invoice_city=?,invoice_contact=?,invoice_email=?
+            WHERE work=?""",
+            (row['name'],row['address'],row['postcode'],
+             row['city'],contact['name'] if contact else row['contact'],
+             email,link['work']))
+
 def save_contact(c,customer,d,actor):
     if not c.execute('SELECT id FROM customers WHERE id=? AND archived=0',(customer,)).fetchone():
         raise ValueError('Klant niet actief')
@@ -76,6 +103,7 @@ def save_contact(c,customer,d,actor):
             raise ValueError('Ongeldige revisie')
         cur=c.execute('UPDATE customer_contacts SET '+','.join(k+'=?' for k in fields)+',archived=?,revision=revision+1 WHERE id=? AND customer=? AND revision=?',values+[int(d.get('archived',False)),ident,customer,d['revision']])
         if cur.rowcount!=1: raise ValueError('Contactpersoon gewijzigd')
+    sync_customer(c,customer)
     c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(actor,f'customer contact save {customer} {ident}'))
     return ident
 def save(c,d,actor):
@@ -95,6 +123,7 @@ def save(c,d,actor):
             raise ValueError('Ongeldige revisie')
         cur=c.execute('UPDATE customers SET '+','.join(k+'=?' for k in columns)+',revision=revision+1 WHERE id=? AND revision=? AND archived=0',values+[ident,d['revision']])
         if cur.rowcount!=1: raise ValueError('Klant gewijzigd of gearchiveerd')
+    sync_customer(c,ident)
     c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(actor,f'customer save {ident}'))
     return ident
 def archive(c,ident,revision,archived,actor):
