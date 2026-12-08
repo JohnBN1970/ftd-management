@@ -64,5 +64,14 @@ def planning_forecast(c,year,hours_per_week=40):
   hours=sum(plans.get(w,0)*hours_per_week for w in range(first,end+1))
   invoice=date.fromisocalendar(year,end,7)
   periods.append(dict(first=first,last=end,hours=hours,net_cents=round(hours*rate) if rate is not None else None,invoice_date=invoice.isoformat(),expected_date=(invoice+timedelta(days=30)).isoformat()))
+ for p in periods:
+  start=date.fromisocalendar(year,p['first'],1)
+  end=date.fromisocalendar(year,p['last'],7)
+  actual=c.execute("SELECT COALESCE(SUM(h.hours),0) AS hours, COALESCE(SUM(CASE WHEN h.status='approved' THEN h.hours ELSE 0 END),0) AS approved, COALESCE(SUM(CASE WHEN pe.verkoop IS NULL THEN h.hours ELSE 0 END),0) AS missing, COALESCE(SUM(h.hours*pe.verkoop*100),0) AS cost FROM hours h LEFT JOIN people pe ON pe.id=h.person WHERE h.day BETWEEN ? AND ?",(str(start),str(end))).fetchone()
+  p['actual_hours']=actual['hours']
+  p['approved_hours']=actual['approved']
+  p['actual_sales_cents']=round(actual['hours']*rate) if rate is not None else None
+  p['actual_cost_cents']=round(actual['cost']) if not actual['missing'] else None
+  p['actual_margin_cents']=p['actual_sales_cents']-p['actual_cost_cents'] if p['actual_sales_cents'] is not None and p['actual_cost_cents'] is not None else None
  total=sum(p['hours'] for p in periods)
  return dict(year=year,rate_cents=rate,hours=total,fte=total/(44*hours_per_week),periods=periods,working_weeks=44,hours_per_week=hours_per_week)
