@@ -60,12 +60,30 @@ def run(db,personnel,planning,apply=False):
         c.close()
 
 
-def run_separate(db, source, kind, year=2027, apply=False, actor='import'):
+def run_separate(db, source, kind, year=2027, apply=False, actor='import', csv_source=False):
     import json
     from planning_year import valid_week
     if kind not in ('people','works','planning') or not valid_week(year,1):
         raise ValueError('Invalid import type or year')
-    data=rows(source,'Personeel' if kind=='people' else str(year)+' Planning')
+    if csv_source:
+        import csv
+        raw=source.read().decode('utf-8-sig')
+        dialect=csv.Sniffer().sniff(raw[:8192],delimiters=',;\t')
+        data=list(csv.reader(raw.splitlines(),dialect))
+        if not data: raise ValueError('Empty CSV')
+        if kind=='people':
+            for row in data[1:]:
+                for i in range(1,min(3,len(row))):
+                    row[i]=float(row[i].replace(',','.'))
+        else:
+            for i,v in enumerate(data[0][4:],4):
+                if v.strip().isdigit(): data[0][i]=int(v)
+            for row in data[1:]:
+                for i in range(4,len(row)):
+                    if row[i].strip(): row[i]=float(row[i].replace(',','.'))
+            data.insert(0,[])
+    else:
+        data=rows(source,'Personeel' if kind=='people' else str(year)+' Planning')
     if kind=='people':
         if tuple(data[0][:3])!=('Medewerker','Inkoop per uur','Verkoop per uur'):
             raise ValueError('Unexpected personnel layout')
