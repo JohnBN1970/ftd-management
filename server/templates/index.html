@@ -183,7 +183,7 @@ function planningWeeks(year){
  new Date(Date.UTC(year,0,1)).getUTCDay()===4 ? 53 : 52;
 }
 
-async function show(path,label){const ticket=++epoch;const data=['/invoices/new','/works','/people'].includes(path)?[]:await api(path==='/planning'?path+'?year='+planningYear:path);const lists= ['/planning','/assignments','/hours','/invoices','/billing/settings'].includes(path)?await Promise.all([api('/works?status=all'),api('/people?status=all')]):[[],[]];if(ticket!==epoch)return;current=path;rows=Array.isArray(data)?data:[data];[works,people]=lists;el('heading').textContent=label;el('actions').replaceChildren();el('data').replaceChildren();workField[3]=works;personField[3]=people;
+async function show(path,label){const ticket=++epoch;const data=['/invoices/new','/works','/people'].includes(path)?[]:await api(path==='/planning'?path+'?year='+planningYear:path);const lists= ['/planning','/assignments','/hours','/invoices','/billing/settings'].includes(path)?await Promise.all([api('/works?status=all'),api(role==='uitvoerder'&&path==='/hours'?'/hours/people?status=all':'/people?status=all')]):[[],[]];if(ticket!==epoch)return;current=path;rows=Array.isArray(data)?data:[data];[works,people]=lists;el('heading').textContent=label;el('actions').replaceChildren();el('data').replaceChildren();workField[3]=works;personField[3]=people;
 if(['/planning','/assignments','/hours'].includes(path)){
  await operationalArchivePanel(path,label,rows,ticket);
  if(ticket!==epoch)return;
