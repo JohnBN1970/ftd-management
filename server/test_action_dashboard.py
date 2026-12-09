@@ -13,6 +13,9 @@ def test_action_dashboard():
  c.execute('INSERT INTO invoices VALUES(1,?,?,?,?)',('2026001',1,'2026-12-01',snapshot))
  c.executemany('INSERT INTO hours VALUES(?,?,?)',[('open',4,'2026-12-08'),('submitted',8,'2026-12-08'),('approved',6,'2026-12-08')])
  d=action_dashboard(c,date(2026,12,10))
+ assert d['due_receipts']==[]
+ upcoming=action_dashboard(c,date(2026,12,8))
+ assert upcoming['due_receipts']==[dict(number='2026001',due='2026-12-09',open_cents=12100,regular_open_cents=12100,g_open_cents=0)]
  assert d['overdue_count']==1
  assert d['overdue_cents']==12100
  assert d['hours_status']['submitted']=={'count':1,'hours':8}
@@ -31,10 +34,12 @@ def test_forecast_and_indexation():
  c=sqlite3.connect(':memory:')
  c.row_factory=sqlite3.Row
  init_finance(c)
- c.execute('CREATE TABLE planning(year INTEGER,week INTEGER,count REAL)')
+ c.execute('CREATE TABLE planning(year INTEGER,week INTEGER,count REAL,work INTEGER)')
  c.execute('CREATE TABLE people(id INTEGER,verkoop REAL)')
  c.execute('CREATE TABLE hours(id INTEGER PRIMARY KEY,person INTEGER,status TEXT,hours REAL,day TEXT)')
- c.execute('INSERT INTO planning VALUES(2027,1,2)')
+ c.execute('CREATE TABLE billing_settings(work INTEGER PRIMARY KEY,term INTEGER)')
+ c.execute('INSERT INTO billing_settings VALUES(1,8)')
+ c.execute('INSERT INTO planning VALUES(2027,1,2,1)')
  c.execute('INSERT INTO people VALUES(1,40)')
  c.execute("INSERT INTO hours VALUES(1,1,'approved',8,'2027-01-04')")
  assert planning_forecast(c,2027)['periods'][0]['net_cents'] is None
@@ -48,7 +53,8 @@ def test_forecast_and_indexation():
  assert p['actual_sales_cents']==44000
  assert p['actual_cost_cents']==32000
  assert p['actual_margin_cents']==12000
- assert p['expected_date']=='2027-02-16'
+ assert p['expected_date']=='2027-01-25'
+ assert p['planned_receipts']==[dict(work=1,due='2027-01-25',net_cents=440000)]
 
  assert p['approved_cost_cents'] is None
  c.execute("INSERT INTO approved_hour_costs(hour_id,rate_cents,approved_by) VALUES(1,4000,'test')")

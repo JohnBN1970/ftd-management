@@ -1320,13 +1320,20 @@ if(path==='/finance/dashboard'){
  if(period.value!=='year')node('p','Tweewekelijkse financiële perioden worden volledig getoond als ze de selectie raken; werkuren per werk en capaciteit volgen de geselecteerde ISO-weken.',detailRoot);
  plot('Omzetprognose excl. btw (EUR)',forecast.periods.map(p=>[p.first+'–'+p.last,p.net_cents===null?null:p.net_cents/100]),v=>money(v*100),'line',forecast.periods.map(p=>p.actual_sales_cents===null?null:p.actual_sales_cents/100));
  plot('Personeelsbehoefte per week',forecast.weekly_capacity.map(p=>['W'+p.week,p.fte]),v=>num(v)+' FTE','line',availableInput.value!==''&&Number(availableInput.value)>=0?forecast.weekly_capacity.map(()=>Number(availableInput.value)):null);
- plot('Verwachte ontvangsten excl. btw (EUR, +30 dagen)',forecast.periods.map(p=>[p.expected_date.slice(5),p.net_cents===null?null:p.net_cents/100]),v=>money(v*100));
+ const due=new Map();for(const r of data.due_receipts){if(!r.due.startsWith(String(forecast.year)+'-'))continue;const d=new Date(r.due+'T00:00:00Z');const month=d.getUTCMonth()+1;const v=period.value;if(v.startsWith('m')&&month!==Number(v.slice(1)))continue;if(['1','2','3','4'].includes(v)&&Math.ceil(month/3)!==Number(v))continue;if(v.startsWith('w')){const th=new Date(d);th.setUTCDate(th.getUTCDate()+3-(th.getUTCDay()+6)%7);const week=Math.ceil(((th-new Date(Date.UTC(th.getUTCFullYear(),0,1)))/86400000+1)/7);if(week!==Number(v.slice(1)))continue}const a=due.get(r.due)||[0,0];a[0]+=r.regular_open_cents;a[1]+=r.g_open_cents;due.set(r.due,a)}
+ const dueRows=[...due].sort();
+ plot('Verwachte ontvangsten reguliere rekening (EUR)',dueRows.map(([d,v])=>[d.slice(5),v[0]/100]),v=>money(v*100));
+ plot('Verwachte ontvangsten G-rekening (EUR)',dueRows.map(([d,v])=>[d.slice(5),v[1]/100]),v=>money(v*100));
  plot('Werkelijke ontvangsten (EUR)',forecast.periods.map(p=>[p.first+'–'+p.last,p.received_cents/100]),v=>money(v*100));
  plot('Geplande versus geboekte uren',forecast.periods.map(p=>[p.first+'–'+p.last,p.hours]),v=>num(v)+' uur','line',forecast.periods.map(p=>p.actual_hours));
  const workPanel=node('details',undefined,detailRoot);workPanel.className='dashboard-panel';node('summary','Urenvoortgang per werk',workPanel);
  const totals=new Map();for(const r of original.work_progress.filter(r=>inPeriod(r.week))){const v=totals.get(r.work)||{name:r.name,planned:0,booked:0,approved:0};for(const k of ['planned','booked','approved'])v[k]+=r[k];totals.set(r.work,v)}
  if(!totals.size)node('p','Geen werkgegevens beschikbaar',workPanel);
  else{const wt=node('table',undefined,node('div',undefined,workPanel));wt.parentNode.className='forecast-table';const wh=node('tr',undefined,wt);for(const n of ['Werk','Gepland','Geboekt','Goedgekeurd','Afwijking'])node('th',n,wh);for(const v of totals.values()){const tr=node('tr',undefined,wt);for(const x of [v.name,num(v.planned),num(v.booked),num(v.approved),num(v.booked-v.planned)])node('td',x,tr);if(v.booked>v.planned)tr.className='dashboard-overdue'}}
+ const plannedDue=new Map();for(const p of forecast.periods){if(p.invoice_date<=new Date().toISOString().slice(0,10))continue;for(const r of p.planned_receipts){if(r.net_cents===null)continue;plannedDue.set(r.due,(plannedDue.get(r.due)||0)+r.net_cents)}}
+ plot('Indicatieve toekomstige facturatie op betaaltermijn (excl. btw, EUR)',[...plannedDue].sort().map(([d,v])=>[d,v/100]),v=>money(v*100));
+ const missing=forecast.periods.reduce((sum,p)=>sum+p.missing_term_hours,0);
+ if(missing)node('p',num(missing)+' geplande uren zonder betaaltermijn; ontvangstdatum onbekend.',detailRoot).className='dashboard-overdue';
  const panel=node('details',undefined,detailRoot);panel.className='dashboard-panel';
  node('summary','Jaarprognose details '+forecast.year,panel);
  node('p','Heel jaar: '+num(forecast.hours)+' geplande uren · '+num(forecast.fte)+' FTE · 44 werkweken × '+forecast.hours_per_week+' uur',panel);
@@ -1340,8 +1347,8 @@ if(path==='/finance/dashboard'){
  else node('p','Klanttarief '+money(forecast.rate_cents)+'/uur · geplande omzet '+money(forecast.periods.reduce((sum,p)=>sum+p.net_cents,0)),panel);
  const wrap=node('div',undefined,panel);wrap.className='forecast-table';
  const table=node('table',undefined,wrap),head=node('tr',undefined,table);
- for(const name of ['Week','Geplande uren','Geboekte uren','Goedgekeurd','Geplande omzet','Arbeidsomzet indicatief','Inkoop indicatief','Marge indicatief','Vastgelegde inkoop goedgekeurd','Uren zonder historische kostprijs','Factuurdatum (prognose)','Ontvangst (+30 dagen)','Werkelijk ontvangen','Reguliere rekening','G-rekening'])node('th',name,head);
- for(const p of forecast.periods){const tr=node('tr',undefined,table);for(const v of [p.first+'–'+p.last,num(p.hours),num(p.actual_hours),num(p.approved_hours),...['net_cents','actual_sales_cents','actual_cost_cents','actual_margin_cents'].map(k=>p[k]===null?'—':money(p[k])),p.approved_cost_cents===null?'Onvolledig':money(p.approved_cost_cents),num(p.approved_missing_cost_hours),p.invoice_date,p.expected_date,money(p.received_cents),money(p.received_regular_cents),money(p.received_g_cents)])node('td',v,tr)}
+ for(const name of ['Week','Geplande uren','Geboekte uren','Goedgekeurd','Geplande omzet','Arbeidsomzet indicatief','Inkoop indicatief','Marge indicatief','Vastgelegde inkoop goedgekeurd','Uren zonder historische kostprijs','Factuurdatum (prognose)','Ontvangst volgens betaaltermijn','Werkelijk ontvangen','Reguliere rekening','G-rekening'])node('th',name,head);
+ for(const p of forecast.periods){const tr=node('tr',undefined,table);for(const v of [p.first+'–'+p.last,num(p.hours),num(p.actual_hours),num(p.approved_hours),...['net_cents','actual_sales_cents','actual_cost_cents','actual_margin_cents'].map(k=>p[k]===null?'—':money(p[k])),p.approved_cost_cents===null?'Onvolledig':money(p.approved_cost_cents),num(p.approved_missing_cost_hours),p.invoice_date,p.expected_date||'Onbekend',money(p.received_cents),money(p.received_regular_cents),money(p.received_g_cents)])node('td',v,tr)}
  node('p','Indicatieve inkoop gebruikt actuele tarieven; vastgelegde inkoop gebruikt goedkeuringsmoment. Ontbrekende historische tarieven worden niet ingevuld.',panel);
  }
  }
