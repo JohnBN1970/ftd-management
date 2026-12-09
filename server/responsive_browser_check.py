@@ -189,6 +189,79 @@ def main():
             page.get_by_label('Werk',exact=True).select_option('101')
             assert page.get_by_label('Werkelijke uren 2027-01-12',exact=True).input_value()=='7'
 
+            page.locator('#nav').get_by_role('button',name='Declaraties',exact=True).click()
+            panel=page.locator('#expense-panel')
+            panel.get_by_role('button',name='+ Nieuwe declaratie',exact=True).click()
+            panel.get_by_label('Project',exact=True).select_option('101')
+            panel.get_by_label('Omschrijving',exact=True).fill('Parkeren browsertest')
+            panel.get_by_label('Bedrag inclusief btw (€)',exact=True).fill('12.50')
+            panel.get_by_label('Bon fotograferen of toevoegen',exact=True).set_input_files({
+                'name':'bon.pdf','mimeType':'application/pdf','buffer':b'%PDF-1.4 test'
+            })
+            panel.get_by_role('button',name='Indienen',exact=True).click()
+            panel.get_by_text('Parkeren browsertest',exact=True).wait_for()
+            with ftd.db() as conn:
+                assert conn.execute("SELECT status FROM expenses WHERE description='Parkeren browsertest'").fetchone()[0]=='submitted'
+            page.close()
+            page=browser.new_page(viewport={"width":390,"height":900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.locator('#login input[name=name]').fill('browser-test')
+            page.locator('#login input[name=password]').fill('local-test-password')
+            page.locator('#login button').click()
+            page.locator('#workspace').wait_for(state='visible')
+            if not page.locator('#nav').is_visible():
+                page.locator('#nav-toggle').click()
+            page.locator('#nav').get_by_role('button',name='Declaraties',exact=True).click()
+            panel=page.locator('#expense-panel')
+            record=panel.locator('.expense-record').filter(has_text='Parkeren browsertest')
+            page.once('dialog',lambda dialog: dialog.accept())
+            record.get_by_role('button',name='Goedkeuren',exact=True).click()
+            record.get_by_role('button',name='Betaald registreren',exact=True).wait_for()
+            with ftd.db() as conn:
+                assert conn.execute("SELECT status FROM expenses WHERE description='Parkeren browsertest'").fetchone()[0]=='approved'
+            def payment_dialog(dialog):
+                dialog.accept('TEST-REF' if 'referentie' in dialog.message.lower() else __import__('datetime').date.today().isoformat())
+            page.on('dialog',payment_dialog)
+            record.get_by_role('button',name='Betaald registreren',exact=True).click()
+            record.get_by_text('Betaald',exact=False).first.wait_for()
+            with ftd.db() as conn:
+                assert conn.execute("SELECT status FROM expenses WHERE description='Parkeren browsertest'").fetchone()[0]=='paid'
+            page.remove_listener('dialog',payment_dialog)
+            panel.get_by_role('button',name='Sluiten',exact=True).click()
+            with ftd.db() as conn:
+                person=(conn.execute("INSERT INTO people(name) VALUES('Urenproef PR65')").lastrowid,)
+                work=conn.execute("INSERT INTO works(name) VALUES('Weekregel PR65')").lastrowid
+                conn.executemany("INSERT INTO hours(person,work,day,hours,owner,status) VALUES(?,?,?,?,?,?)",
+                                 [(person[0],work,'2027-01-0'+str(day),8,'browser-test',status)
+                                  for day,status in [(4,'open'),(5,'open'),(6,'submitted')]])
+            if not page.locator('#nav').is_visible():
+                page.locator('#nav-toggle').click()
+            page.locator('#nav').get_by_role('button',name='Uren',exact=True).click()
+            page.get_by_label('Werk',exact=True).select_option(str(work))
+            def correct_dialog(dialog):
+                dialog.accept('6' if 'Gecorrigeerde' in dialog.message else 'Werkbon')
+            page.on('dialog',correct_dialog)
+            with page.expect_response(lambda r:r.url.endswith('/correct') and r.status==200):
+                page.get_by_role('button',name='Corrigeren',exact=True).click()
+            page.remove_listener('dialog',correct_dialog)
+            from playwright.sync_api import expect
+            expect(page.get_by_label('Werkelijke uren 2027-01-06')).to_have_value('6')
+            page.once('dialog',lambda dialog:dialog.accept())
+            with page.expect_response(lambda r:r.url.endswith('/delete') and r.status==200):
+                page.get_by_label('Uren verwijderen 2027-01-04').click()
+            page.get_by_text('Wijzigingshistorie uren',exact=True).click()
+            page.get_by_text('Werkbon',exact=False).first.wait_for()
+            with ftd.db() as conn:
+                conn.execute("UPDATE hours SET status='open' WHERE day='2027-01-06'")
+            if not page.locator('#nav').is_visible():
+                page.locator('#nav-toggle').click()
+            page.locator('#nav').get_by_role('button',name='Uren',exact=True).click()
+            page.get_by_label('Werk',exact=True).select_option(str(work))
+            page.once('dialog',lambda dialog:dialog.accept())
+            with page.expect_response(lambda r:r.url.endswith('/row/delete') and r.status==200):
+                page.get_by_role('button',name='Regel verwijderen',exact=True).click()
+            with ftd.db() as conn:
+                assert not conn.execute('SELECT 1 FROM hours WHERE person=? AND work=?',(person[0],work)).fetchone()
             page.close()
             browser.close()
     finally:

@@ -11,6 +11,7 @@ def record(c, person, work, day, hours, actor, expected=None):
     assert_open(c,day)
     old=c.execute('SELECT hours,owner,status FROM hours WHERE person=? AND work=? AND day=?',(person,work,day)).fetchone()
     if old and (old[1]!=actor or old[2]!='open' or old[0]!=expected): raise RuntimeError('Uren gewijzigd of afgesloten')
+    if old and c.execute('SELECT 1 FROM invoice_hours i JOIN hours h ON h.id=i.hour_id WHERE h.person=? AND h.work=? AND h.day=?',(person,work,day)).fetchone(): raise RuntimeError('Uren zijn gefactureerd')
     if not old and expected is not None: raise RuntimeError('Uren ontbreken')
     total=c.execute('SELECT COALESCE(SUM(hours),0) FROM hours WHERE person=? AND day=? AND work<>?',(person,day,work)).fetchone()[0]
     if total+hours>24: raise ValueError('Daglimiet')

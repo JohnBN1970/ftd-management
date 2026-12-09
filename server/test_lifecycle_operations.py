@@ -152,3 +152,43 @@ class LifecycleOperationsTests(unittest.TestCase):
             self.assertEqual(c.execute(
                 'SELECT count(*) FROM hours'
             ).fetchone()[0],1)
+
+    def test_row_delete_is_atomic_and_rejects_stale_membership(self):
+        self.seed_hours()
+        with server.db() as c:
+            c.execute("""INSERT INTO hours(person,work,day,hours,owner,status)
+                VALUES(1,1,'2027-01-05',3,'worker','submitted')""")
+        headers=self.login('director')
+        path='/hours/records/row/delete'
+        expected=[[1,'2027-01-04',8,'director']]
+        data=dict(person=1,work=1,year=2027,week=1,expected=expected)
+        self.assertEqual(self.client.post(path,json=data,headers=headers).status_code,409)
+        expected.append([2,'2027-01-05',3,'worker'])
+        self.assertEqual(self.client.post(path,json=data,headers=headers).status_code,409)
+        with server.db() as c:
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM hours').fetchone()[0],2)
+            c.execute("UPDATE hours SET status='open' WHERE id=2")
+        self.assertEqual(self.client.post(path,json=data,headers=headers).status_code,200)
+        history=self.client.get('/hours/records/history',headers=headers).json
+        self.assertEqual(len(history),2)
+        self.assertTrue(all(entry['actor']=='director' for entry in history))
+        with server.db() as c:
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM assignments').fetchone()[0],1)
+
+    def test_correction_requires_review_and_preserves_invoices(self):
+        self.seed_hours('approved')
+        director=self.login('director')
+        path='/hours/records/1/correct'
+        original=self.client.get('/hours',headers=director).json[0]
+        data=dict(original,expected=8,hours=6,reason='Werkbon gecontroleerd')
+        self.assertEqual(self.client.post(path,headers=self.login('worker'),json=data).status_code,403)
+        self.assertEqual(self.client.post(path,headers=director,json=data).status_code,200)
+        self.assertEqual(self.client.post(path,headers=director,json=data).status_code,409)
+        updated=self.client.get('/hours',headers=director).json[0]
+        self.assertEqual((updated['status'],updated['hours']),('submitted',6))
+        with server.db() as c:
+            c.execute("INSERT INTO invoices VALUES(1,'F1',1,'2027-01-05','director','{}')")
+            c.execute('INSERT INTO invoice_hours VALUES(1,1)')
+        data.update(status='submitted',expected=6,hours=5)
+        self.assertEqual(self.client.post(path,headers=director,json=data).status_code,409)
+        self.assertIn('Werkbon gecontroleerd',self.client.get('/hours/records/history',headers=director).json[0]['action'])

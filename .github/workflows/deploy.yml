@@ -52,7 +52,7 @@ jobs:
           ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$USER@$HOST" 'bash -s' < scripts/ftd-deploy-preflight.sh
   deploy:
     needs: [javascript, regression, tests, responsive, server, script-check]
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.preflight_only)) && vars.FTD_AUTO_DEPLOY_ENABLED == 'true'
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && !contains(github.event.head_commit.message, '[vps-manual]')) || (github.event_name == 'workflow_dispatch' && !inputs.preflight_only)) && vars.FTD_AUTO_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment: ftd-production
     steps:
