@@ -94,6 +94,12 @@ async function showExpenses(){
 
   make('h3',f,record?'Declaratie wijzigen':'Nieuwe declaratie');
 
+  const split=make('div',f);
+  split.className='expense-receipt-workspace';
+  const left=make('section',split);
+  left.className='expense-receipt-pane';
+  const right=make('div',split);
+  right.className='expense-entry-pane';
   let category=record?.category||'parking';
   const types=make('div',f);
   types.className='expense-types';
@@ -174,10 +180,39 @@ async function showExpenses(){
   vatButtons.addEventListener('click',calculate);
   calculate();
 
-  const receipt=field(f,'Bon fotograferen of toevoegen','file');
+  const receipt=field(left,'Bon fotograferen of toevoegen','file');
   receipt.accept='image/jpeg,image/png,application/pdf';
 
-  make('small',f,record?.has_receipt?
+  const drop=make('button',left,'Sleep hier je bon naartoe of klik om te kiezen');
+  drop.type='button';
+  drop.className='expense-dropzone';
+  drop.onclick=()=>receipt.click();
+  const preview=make('div',left);
+  preview.className='expense-receipt-preview';
+  let previewUrl='',rotation=0,zoom=1;
+  function showPreview(blob){
+   if(previewUrl)URL.revokeObjectURL(previewUrl);
+   previewUrl=URL.createObjectURL(blob);
+   preview.replaceChildren();
+   const item=make(blob.type==='application/pdf'?'iframe':'img',preview);
+   item.src=previewUrl;
+   item.title='Bonvoorbeeld';
+   item.setAttribute('alt','Bonvoorbeeld');
+   rotation=0;zoom=1;
+   const controls=make('div',preview);
+   controls.className='expense-types';
+   for(const [label,change] of [['Vergroten',()=>zoom=Math.min(3,zoom+.25)],['Verkleinen',()=>zoom=Math.max(.5,zoom-.25)],['Draaien',()=>rotation+=90]]){
+    btn(controls,label,()=>{change();item.className='receipt-zoom-'+Math.round(zoom*4)+' receipt-rotate-'+(rotation%360)});
+   }
+  }
+  const observer=new MutationObserver(()=>{if(!f.isConnected){if(previewUrl)URL.revokeObjectURL(previewUrl);observer.disconnect()}});
+  observer.observe(panel.parentElement,{childList:true,subtree:true});
+  drop.ondragover=e=>{e.preventDefault()};
+  drop.ondrop=e=>{e.preventDefault();if(e.dataTransfer.files.length){receipt.files=e.dataTransfer.files;receipt.dispatchEvent(new Event('change'))}};
+  if(record?.has_receipt&&can('view','expenses_receipt_read')){
+   fetch('/expenses/'+record.id+'/receipt',{headers:{Authorization:'Bearer '+token},cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.blob()}).then(b=>{if(f.isConnected&&!receipt.files.length)showPreview(b)}).catch(()=>{});
+  }
+  make('small',left,record?.has_receipt?
    'Bestaande bon aanwezig. Nieuwe upload vervangt deze.':
    'Een bon is verplicht bij indiening.');
 
@@ -215,22 +250,24 @@ async function showExpenses(){
    return {mime:blob.type,data};
   }
 
-  const ocrStatus=make('small',f,'');
+  const ocrStatus=make('small',left,'');
   const review=field(f,'Ik heb de herkende bongegevens gecontroleerd','checkbox');
   review.parentElement.hidden=true;
   let ocrUsed=false;
-  receipt.addEventListener('change',()=>{
-   if(ocrUsed)review.checked=false;
-  });
-  btn(f,'Bon uitlezen',async()=>{
-   if(!project.value)throw Error('Selecteer eerst een project.');
-   if(!receipt.files[0])throw Error('Voeg eerst een bon toe.');
+  let reading=false,sequence=0;
+  async function readReceipt(){
    const file=receipt.files[0];
+   if(!file)return;
+   if(!can('edit','expenses_ocr'))return;
+   if(!project.value){ocrStatus.textContent='Selecteer een project om de bon automatisch uit te lezen.';return}
+   const run=++sequence;
+   const work=project.value;
+   reading=true;
    ocrStatus.textContent='Bon wordt uitgelezen...';
    try{
     const attachment=await prepareReceipt(file);
     const result=await api('/expenses/ocr',{...attachment,work:Number(project.value)});
-    if(receipt.files[0]!==file||!f.isConnected)return;
+    if(run!==sequence||receipt.files[0]!==file||project.value!==work||!f.isConnected)return;
     if(result.supplier)supplier.value=result.supplier;
     if(result.day)day.value=result.day;
     if(Number.isInteger(result.total_cents))total.value=(result.total_cents/100).toFixed(2);
@@ -242,15 +279,21 @@ async function showExpenses(){
     ocrStatus.textContent='Controleer alle herkende gegevens en vul ontbrekende velden aan.';
    }catch(e){
     ocrStatus.textContent='Bon niet uitgelezen. Handmatige invoer blijft mogelijk.';
-    throw e;
-   }
+   }finally{if(run===sequence)reading=false}
+  }
+  receipt.addEventListener('change',()=>{
+   sequence++;reading=false;review.checked=false;
+   if(receipt.files[0]){showPreview(receipt.files[0]);readReceipt()}
   });
+  project.addEventListener('change',()=>{sequence++;reading=false;if(receipt.files[0])readReceipt()});
+  for(const node of [...f.children])if(node!==split&&node.tagName!=='H3')right.append(node);
   let saved=record;
   let receiptReady=!!record?.has_receipt;
   let busy=false;
 
   async function save(submit){
    if(busy||!f.reportValidity())return;
+   if(reading)throw Error('Wacht tot de bon is uitgelezen.');
    if(submit&&ocrUsed&&!review.checked)throw Error('Controleer eerst de herkende bongegevens.');
    busy=true;
    for(const b of f.querySelectorAll('button'))b.disabled=true;
@@ -309,7 +352,7 @@ async function showExpenses(){
 
   f.onsubmit=e=>e.preventDefault();
 
-  const actions=make('div',f);
+  const actions=make('div',right);
   actions.className='expense-types';
 
   btn(actions,'Concept opslaan',()=>save(false));
@@ -388,7 +431,32 @@ async function showExpenses(){
    if(r.supplier)make('p',card,r.supplier);
    if(r.review_note)make('p',card,'Beoordeling: '+r.review_note);
 
-   const actions=make('div',card);
+   if(r.has_receipt&&can('view','expenses_receipt_read')){
+    const split=make('div',card);
+    split.className='expense-receipt-workspace';
+    const left=make('section',split);
+    left.className='expense-receipt-pane';
+    const right=make('section',split);
+    right.className='expense-entry-pane';
+    for(const node of [...card.children])if(node!==split)right.append(node);
+    make('strong',right,'Exclusief btw: '+money(r.total_cents-r.vat_cents));
+    make('p',right,'Btw: '+money(r.vat_cents));
+    const preview=make('div',left);
+    preview.className='expense-receipt-preview';
+    btn(left,'Bon tonen',async()=>{
+     const response=await fetch('/expenses/'+r.id+'/receipt',{headers:{Authorization:'Bearer '+token},cache:'no-store'});
+     if(!response.ok)throw Error('Bon niet beschikbaar');
+     const blob=await response.blob();
+     if(!card.isConnected)return;
+     const url=URL.createObjectURL(blob);
+     preview.replaceChildren();
+     const item=make(blob.type==='application/pdf'?'iframe':'img',preview);
+     item.src=url;item.title='Originele bon';item.alt='Originele bon';
+     const observer=new MutationObserver(()=>{if(!item.isConnected){URL.revokeObjectURL(url);observer.disconnect()}});
+     observer.observe(panel.parentElement,{childList:true,subtree:true});
+    });
+   }
+   const actions=make('div',card.querySelector('.expense-entry-pane')||card);
    actions.className='expense-types';
 
    if(r.has_receipt&&can('view','expenses_receipt_read'))
