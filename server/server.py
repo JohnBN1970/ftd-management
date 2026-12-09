@@ -678,13 +678,13 @@ def week_lock_permission_write():
 
 @app.get('/week-locks/<int:year>/<int:week>')
 def week_lock_read(year,week):
-  u=auth('directie','administratie','planner')
+  u=auth('directie','administratie','planner','uitvoerder')
   from planning_year import valid_week
   if not valid_week(year,week): abort(400)
   from week_lock import can_release
   with db() as c:
    r=c.execute('SELECT * FROM week_locks WHERE year=? AND week=?',(year,week)).fetchone()
-   return jsonify(status=r['status'] if r else 'open',can_release=can_release(c,u['name']),checked_by=r['checked_by'] if r else None)
+   return jsonify(status=r['status'] if r else 'open',can_release=u['role']!='uitvoerder' and can_release(c,u['name']),checked_by=r['checked_by'] if r and u['role']!='uitvoerder' else None)
 
 @app.post('/week-locks/<int:year>/<int:week>/close')
 def week_lock_close(year,week):
