@@ -516,7 +516,7 @@ def delete_hour_record(ident):
     from access import allowed
     if not employee_permits(c,u['name'],old['person']): abort(403)
     if not allowed(c,u['name'],old['work'],old['person']): abort(403)
-   if old['status']!='open' or old['owner']!=u['name']: abort(409)
+   if old['status']!='open' or (old['owner']!=u['name'] and u['role']!='directie'): abort(409)
    if old['hours']!=d.get('expected'): abort(409)
    if c.execute('SELECT 1 FROM invoice_hours WHERE hour_id=?',(ident,)).fetchone(): abort(409)
    c.execute('DELETE FROM hours WHERE id=?',(ident,))
