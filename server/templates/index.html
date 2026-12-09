@@ -1212,7 +1212,7 @@ if(path==='/hours'){
   }
  };
  if(planner())button(a,'Weekplanning dupliceren',async()=>{
-  if(dirty||planDirty)throw Error('Sla eerst wijzigingen op');
+  if(saving||dirty||planDirty)throw Error('Sla eerst wijzigingen op');
   const source=Number(week.value),raw=prompt('Kopieer geplande inzet van week '+source+' naar weeknummer (1-'+planningWeeks(planningYear)+'):');
   if(raw===null)return;
   if(!/^\d{1,2}$/.test(raw.trim())||Number(raw)<1||Number(raw)>planningWeeks(planningYear))throw Error('Ongeldig weeknummer');
@@ -1263,12 +1263,12 @@ if(path==='/hours'){
     c.planned=value;
    }else if(value!==(c.old?.hours??0)){
     await api('/hours/batch',[{person:c.person,work:c.work,day:c.day,hours:value,expected:c.old?.hours??null}]);
-    rows=await api('/hours');c.old=rows.find(r=>r.person===c.person&&r.work===c.work&&r.day===c.day);
+    const fresh=await api('/hours');if(ticket===epoch)rows=fresh;c.old=fresh.find(r=>r.person===c.person&&r.work===c.work&&r.day===c.day);
    }
    field.title='Opgeslagen';field.removeAttribute('aria-invalid');
   }).catch(e=>{field.title='Opslaan mislukt: '+e.message;field.setAttribute('aria-invalid','true');alert(field.title)}).finally(()=>{pending--;saving=pending>0;dirty=cells.some(x=>changed(x,'actual'));planDirty=cells.some(x=>changed(x,'plan'));recalc()});
  };
- cells.forEach((c,index)=>{c.pi.onchange=()=>saveCell(c,'plan');c.i.onchange=()=>saveCell(c,'actual');for(const field of [c.i,c.pi])field.onkeydown=e=>{if(e.key!=='Enter')return;e.preventDefault();const next=cells.slice(index+7).find(x=>!(field===c.i?x.i:x.pi).disabled);if(next)(field===c.i?next.i:next.pi).focus();else saveCell(c,field===c.i?'actual':'plan')}});
+ cells.forEach((c,index)=>{c.pi.onchange=()=>saveCell(c,'plan');c.i.onchange=()=>saveCell(c,'actual');for(const field of [c.i,c.pi])field.onkeydown=e=>{if(e.key!=='Enter')return;e.preventDefault();const next=cells.find((x,j)=>j>index&&(j-index)%7===0&&!(field===c.i?x.i:x.pi).disabled);if(next)(field===c.i?next.i:next.pi).focus();else saveCell(c,field===c.i?'actual':'plan')}});
 
  if((planner()||role==='uitvoerder')&&lockState.status!=='closed'){
   const editor=node('div',undefined,out);out.insertBefore(editor,t);editor.classList.add('action-toolbar');
@@ -1277,14 +1277,15 @@ if(path==='/hours'){
   button(editor,'+ Toevoegen',()=>{if(dirty||planDirty)throw Error('Sla eerst de gewijzigde uren en planning op');const person=+personSelect.value,work=+workSelect.value;if(!person||!work)throw Error('Selecteer medewerker en werk');const key=person+'/'+work;if(pairs.has(key))throw Error('Deze medewerker en dit werk staan al in de matrix');extraPairs.set(key,{person,work,day:days[0]});draw()});
 
  }
-};ws.onchange=week.onchange=()=>{if(confirm('Weekstaat wisselen? Niet opgeslagen wijzigingen vervallen.'))draw();else {ws.value=ws.dataset.last||ws.value;week.value=week.dataset.last||week.value}};const original=draw;const refresh=()=>{original();ws.dataset.last=ws.value;week.dataset.last=week.value;employee.dataset.last=employee.value};ws.onchange=week.onchange=employee.onchange=()=>{if(!dirty||confirm('Niet opgeslagen wijzigingen vervallen. Doorgaan?')){refresh();refreshLock()}else{ws.value=ws.dataset.last;week.value=week.dataset.last;employee.value=employee.dataset.last}};year.onchange=run(async()=>{
+};ws.onchange=week.onchange=()=>{if(confirm('Weekstaat wisselen? Niet opgeslagen wijzigingen vervallen.'))draw();else {ws.value=ws.dataset.last||ws.value;week.value=week.dataset.last||week.value}};const original=draw;const refresh=()=>{original();ws.dataset.last=ws.value;week.dataset.last=week.value;employee.dataset.last=employee.value};ws.onchange=week.onchange=employee.onchange=()=>{if(!saving&&(!(dirty||planDirty)||confirm('Niet opgeslagen wijzigingen vervallen. Doorgaan?'))){if(role==='uitvoerder')supervisorEntry.week=Number(week.value);refresh();refreshLock()}else{ws.value=ws.dataset.last;week.value=week.dataset.last;employee.value=employee.dataset.last}};year.onchange=run(async()=>{
  if(saving||(dirty||planDirty)&&!confirm('Niet opgeslagen wijzigingen vervallen. Doorgaan?')){
   year.value=String(planningYear);return;
  }
  planningYear=Number(year.value);
+ if(role==='uitvoerder')supervisorEntry.week=Number(week.value);
  await show('/hours','Uren');
 });
-refreshLock();return}
+ws.dataset.last=ws.value;week.dataset.last=week.value;employee.dataset.last=employee.value;refreshLock();return}
 if(false&&path==='/hours'&&role!=='planner')form([workField,personField,dayField,['hours','Uren','number']],async d=>{const work=+d.work,person=+d.person;await api(path,{work,person,day:d.day,hours:+d.hours,expected:rows.find(r=>r.work===work&&r.person===person&&r.day===d.day)?.hours??null})},'Uren opslaan');
 if(path==='/finance/ledger'&&admin())form([['number','Factuurnummer','text'],['reference','Bankreferentie','text'],dayField,['amount','Bedrag EUR','number'],['account','Rekening','',[{id:'regular',name:'Regulier'},{id:'g',name:'G-rekening'}]]],async d=>{const cents=Math.round(Number(d.amount)*100);if(cents<=0)throw Error('Bedrag moet positief zijn');if(!confirm('Betaling registreren?'))return;await api('/finance/payments',{number:d.number,reference:d.reference,day:d.day,amount_cents:cents,account:d.account})},'Betaling boeken');
 if(path==='/invoices'&&admin())button(el('actions'),'Factuur aanmaken',()=>show('/invoices/new','Facturatie'));
