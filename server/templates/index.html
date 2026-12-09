@@ -1125,7 +1125,7 @@ if(path==='/assignments'){
 if(false&&path==='/assignments'&&planner())form([workField,personField,dayField,['planned','Geplande uren','number']],async d=>{const work=+d.work,person=+d.person;await api(path,{work,person,day:d.day,planned:+d.planned,expected:rows.find(r=>r.work===work&&r.person===person&&r.day===d.day)?.revision??0})},'Inzet opslaan');
 if(path==='/hours'&&moduleRights.hours?.delete&&!denied.includes('delete_hour_record')){
  lifecycleDeletePanel(el('actions'),'Open uren beheren',
-  rows.filter(r=>r.status==='open'&&r.owner===accountName),
+  rows.filter(r=>r.status==='open'&&(r.owner===accountName||role==='directie')),
   r=>r.day+' | '+(people.find(p=>p.id===r.person)?.name??r.person)+' | '+(works.find(w=>w.id===r.work)?.name??r.work)+' | '+r.hours+' uur',
   async r=>{
    await api('/hours/records/'+r.id+'/delete',{expected:r.hours});
