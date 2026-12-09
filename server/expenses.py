@@ -252,6 +252,12 @@ def register(app, db, auth, payload):
             if old['status'] not in ('draft','rejected'):
                 abort(409)
 
+            if c.execute(
+                'SELECT 1 FROM expenses WHERE receipt=? AND id<>? LIMIT 1',
+                (raw,ident)
+            ).fetchone():
+                return jsonify(error='Deze bon is al geregistreerd.'), 409
+
             c.execute("""
                 UPDATE expenses SET receipt=?,receipt_type=?,
                     revision=revision+1,updated=CURRENT_TIMESTAMP
