@@ -65,8 +65,20 @@ def planning_forecast(c,year,hours_per_week=40):
   end=min(first+1,last)
   hours=sum(plans.get(w,0)*hours_per_week for w in range(first,end+1))
   invoice=date.fromisocalendar(year,end,7)
-  periods.append(dict(first=first,last=end,hours=hours,net_cents=round(hours*rate) if rate is not None else None,invoice_date=invoice.isoformat(),expected_date=(invoice+timedelta(days=30)).isoformat()))
+  periods.append(dict(first=first,last=end,hours=hours,net_cents=round(hours*rate) if rate is not None else None,invoice_date=invoice.isoformat(),expected_date=None))
  for p in periods:
+  p['planned_receipts']=[]
+  p['missing_term_hours']=0
+  for row in c.execute('SELECT p.work,SUM(p.count) AS n,b.term FROM planning p LEFT JOIN billing_settings b ON b.work=p.work WHERE p.year=? AND p.week BETWEEN ? AND ? GROUP BY p.work,b.term',(year,p['first'],p['last'])):
+   h=row['n']*hours_per_week
+   if not h: continue
+   if row['term'] is None:
+    p['missing_term_hours']+=h
+    continue
+   due=date.fromisoformat(p['invoice_date'])+timedelta(days=row['term'])
+   p['planned_receipts'].append(dict(work=row['work'],due=due.isoformat(),net_cents=round(h*rate) if rate is not None else None))
+  dates=sorted({r['due'] for r in p['planned_receipts']})
+  p['expected_date']=', '.join(dates) if dates else None
   start=date.fromisocalendar(year,p['first'],1)
   end=date.fromisocalendar(year,p['last'],7)
   actual=c.execute("SELECT COALESCE(SUM(h.hours),0) AS hours, COALESCE(SUM(CASE WHEN h.status='approved' THEN h.hours ELSE 0 END),0) AS approved, COALESCE(SUM(CASE WHEN pe.verkoop IS NULL THEN h.hours ELSE 0 END),0) AS missing, COALESCE(SUM(h.hours*pe.verkoop*100),0) AS cost FROM hours h LEFT JOIN people pe ON pe.id=h.person WHERE h.day BETWEEN ? AND ?",(str(start),str(end))).fetchone()
