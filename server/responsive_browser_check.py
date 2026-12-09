@@ -122,8 +122,7 @@ def main():
                 conn.execute("INSERT INTO works(id,name) VALUES(101,'Test werk')")
                 conn.execute("INSERT INTO work_access VALUES('supervisor-test',101)")
                 save(conn,'supervisor-test','all',[])
-                from assignments import assign
-                assign(conn,101,101,'2027-01-04',8,0,'browser-test')
+                # Deliberately no assignments: actual hours must not depend on planning.
             page=browser.new_page(viewport={"width":1440,"height":900})
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             page.locator('#login input[name=name]').fill('supervisor-test')
@@ -136,6 +135,9 @@ def main():
                 page.get_by_label('Jaar',exact=True).select_option('2027')
             if page.get_by_label('Weeknummer',exact=True).input_value()!='1':
                 page.get_by_label('Weeknummer',exact=True).select_option('1')
+            page.locator('#data select').nth(0).select_option('101')
+            page.locator('#data select').nth(1).select_option('101')
+            page.get_by_role('button',name='+ Toevoegen',exact=True).click()
             field=page.get_by_label('Werkelijke uren 2027-01-05',exact=True)
             field.wait_for()
             assert field.is_enabled()
