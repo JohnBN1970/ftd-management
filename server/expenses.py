@@ -149,6 +149,22 @@ def register(app, db, auth, payload):
                 )
             ])
 
+    @app.post('/expenses/ocr')
+    def expenses_ocr():
+        import subprocess
+        from receipt_ocr import recognize_receipt
+        u = auth('directie','uitvoerder')
+        d = payload()
+        with db() as c:
+            check_project(c, u, d.get('work'))
+        try:
+            raw = base64.b64decode(d.get('data',''), validate=True)
+            return jsonify(recognize_receipt(raw, d.get('mime')))
+        except (ValueError, TypeError, binascii.Error):
+            abort(400)
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            return jsonify(error='Bonherkenning niet beschikbaar; vul handmatig in.'), 503
+
     @app.post('/expenses/save')
     def expenses_save():
         u = auth('directie','uitvoerder')
