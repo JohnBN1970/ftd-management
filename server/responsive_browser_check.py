@@ -115,6 +115,43 @@ def main():
                 assert not page.locator('#header-tools').is_visible()
                 assert not errors, errors
                 page.close()
+            with ftd.db() as conn:
+                from employee_scope import save
+                conn.execute("INSERT INTO users(name,password,role) VALUES(?,?,?)",('supervisor-test',generate_password_hash('local-test-password'),'uitvoerder'))
+                conn.execute("INSERT INTO people(id,name) VALUES(101,'Test medewerker')")
+                conn.execute("INSERT INTO works(id,name) VALUES(101,'Test werk')")
+                conn.execute("INSERT INTO work_access VALUES('supervisor-test',101)")
+                save(conn,'supervisor-test','all',[])
+                from assignments import assign
+                assign(conn,101,101,'2027-01-04',8,0,'browser-test')
+            page=browser.new_page(viewport={"width":1440,"height":900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.locator('#login input[name=name]').fill('supervisor-test')
+            page.locator('#login input[name=password]').fill('local-test-password')
+            page.locator('#login button').click()
+            page.locator('#workspace').wait_for(state='visible')
+            page.locator('#nav').get_by_role('button',name='Uren',exact=True).click()
+            page.get_by_label('Jaar',exact=True).wait_for()
+            if page.get_by_label('Jaar',exact=True).input_value()!='2027':
+                page.get_by_label('Jaar',exact=True).select_option('2027')
+            if page.get_by_label('Weeknummer',exact=True).input_value()!='1':
+                page.get_by_label('Weeknummer',exact=True).select_option('1')
+            field=page.get_by_label('Werkelijke uren 2027-01-05',exact=True)
+            field.wait_for()
+            assert field.is_enabled()
+            field.fill('7')
+            page.keyboard.press('Tab')
+            page.wait_for_function("() => document.querySelector('[aria-label=\"Werkelijke uren 2027-01-05\"]')?.value === '7'")
+            page.wait_for_timeout(500)
+            with ftd.db() as conn:
+                assert conn.execute("SELECT hours FROM hours WHERE person=101 AND work=101 AND day='2027-01-05'").fetchone()[0]==7
+            page.once('dialog',lambda dialog: dialog.accept())
+            page.get_by_role('button',name='Week indienen',exact=True).click()
+            page.wait_for_timeout(500)
+            with ftd.db() as conn:
+                assert conn.execute("SELECT status FROM hours WHERE person=101 AND work=101 AND day='2027-01-05'").fetchone()[0]=='submitted'
+            assert not page.get_by_role('button',name='Uur vrijgeven',exact=True).count()
+            page.close()
             browser.close()
     finally:
         server.shutdown()

@@ -58,7 +58,7 @@ SCREEN_ENDPOINTS={
  'works':{'works','access_read'},
  'people':{'people'},
  'planning':{'planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch'},
- 'hours':{'hours_read','hours_write','hours_batch','hours_roster','hours_submit','hours_release','approve','week_read'},
+ 'hours':{'hours_people','hours_read','hours_write','hours_batch','hours_roster','hours_submit','hours_release','approve','week_read'},
  'invoices':{'invoice_list','invoice_issue','manual_invoice_issue','invoice_document'},
  'ledger':{'finance_ledger','finance_payment'},
  'dashboard':{'finance_dashboard'},
@@ -69,7 +69,7 @@ FUNCTIONS={
  'works':{'view':('Werken bekijken',('works',)),'edit':('Werken wijzigen',('manage_work',))},
  'people':{'view':('Medewerkers bekijken',('people',)),'edit':('Medewerkers wijzigen',('manage_person',)),'rates':('Tarieven bekijken',('finance_rates',)),'rates_edit':('Tarieven wijzigen',('finance_rates_write',))},
  'planning':{'view':('Planning bekijken',('planning','assignments_read')),'edit':('Planning wijzigen',('plan_write','plan_batch','assignments_write','assignments_batch'))},
- 'hours':{'view':('Uren bekijken',('hours_read','hours_roster','week_read')),'edit':('Uren invoeren',('hours_write','hours_batch')),'submit':('Uren indienen',('hours_submit',)),'approve':('Uren goedkeuren',('approve',)),'release':('Uren vrijgeven',('hours_release',))},
+ 'hours':{'view':('Uren bekijken',('hours_people','hours_read','hours_roster','week_read')),'edit':('Uren invoeren',('hours_write','hours_batch')),'submit':('Uren indienen',('hours_submit',)),'approve':('Uren goedkeuren',('approve',)),'release':('Uren vrijgeven',('hours_release',))},
  'invoices':{'view':('Facturen bekijken',('invoice_list','invoice_document')),'edit':('Facturen maken',('invoice_issue','manual_invoice_issue'))},
  'ledger':{'view':('Debiteuren bekijken',('finance_ledger',)),'payment':('Betalingen registreren',('finance_payment',))},
  'dashboard':{'view':('Dashboard bekijken',('finance_dashboard',))},
@@ -678,13 +678,13 @@ def week_lock_permission_write():
 
 @app.get('/week-locks/<int:year>/<int:week>')
 def week_lock_read(year,week):
-  u=auth('directie','administratie','planner')
+  u=auth('directie','administratie','planner','uitvoerder')
   from planning_year import valid_week
   if not valid_week(year,week): abort(400)
   from week_lock import can_release
   with db() as c:
    r=c.execute('SELECT * FROM week_locks WHERE year=? AND week=?',(year,week)).fetchone()
-   return jsonify(status=r['status'] if r else 'open',can_release=can_release(c,u['name']),checked_by=r['checked_by'] if r else None)
+   return jsonify(status=r['status'] if r else 'open',can_release=u['role']!='uitvoerder' and can_release(c,u['name']),checked_by=r['checked_by'] if r and u['role']!='uitvoerder' else None)
 
 @app.post('/week-locks/<int:year>/<int:week>/close')
 def week_lock_close(year,week):
@@ -715,6 +715,12 @@ def assignments_read():
 def assignments_write():
  from assignments import assign
  return mutate(lambda c,d,u:assign(c,d['person'],d['work'],d['day'],d['planned'],d['expected'],u['name']),('directie','planner'))
+@app.get('/hours/people')
+def hours_people():
+ u=auth()
+ with db() as c:
+  return list_records(c,u,'people',['id','name'])
+
 @app.get('/hours/roster')
 def hours_roster():
  u=auth()
