@@ -1811,6 +1811,11 @@ def user_rights_write():
   target=c.execute('SELECT role FROM users WHERE name=?',(name,)).fetchone()
   if not target or target['role']=='directie': abort(403)
   if person is not None and (target['role']!='uitvoerder' or not c.execute('SELECT id FROM people WHERE id=?',(person,)).fetchone()): abort(400)
+  from employee_scope import save
+  scope=d.get('employee_scope',{'mode':'selected' if person is not None else 'none','people':[person] if person is not None else []})
+  if not isinstance(scope,dict): abort(400)
+  try: save(c,name,scope.get('mode') if target['role']=='uitvoerder' else 'none',scope.get('people',[]) if target['role']=='uitvoerder' else [])
+  except ValueError: abort(400)
   c.execute('INSERT INTO user_restrictions VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET denied=excluded.denied,person=excluded.person',(name,json.dumps(sorted(set(denied))),person))
   c.execute('DELETE FROM sessions WHERE name=?',(name,))
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'rechten gewijzigd '+name))
