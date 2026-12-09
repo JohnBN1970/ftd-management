@@ -13,6 +13,9 @@ def test_action_dashboard():
  c.execute('INSERT INTO invoices VALUES(1,?,?,?,?)',('2026001',1,'2026-12-01',snapshot))
  c.executemany('INSERT INTO hours VALUES(?,?,?)',[('open',4,'2026-12-08'),('submitted',8,'2026-12-08'),('approved',6,'2026-12-08')])
  d=action_dashboard(c,date(2026,12,10))
+ assert d['due_receipts']==[]
+ upcoming=action_dashboard(c,date(2026,12,8))
+ assert upcoming['due_receipts']==[dict(number='2026001',due='2026-12-09',open_cents=12100,regular_open_cents=12100,g_open_cents=0)]
  assert d['overdue_count']==1
  assert d['overdue_cents']==12100
  assert d['hours_status']['submitted']=={'count':1,'hours':8}
