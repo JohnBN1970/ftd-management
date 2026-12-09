@@ -1234,7 +1234,7 @@ if(path==='/hours'){
  const lockInfo=node('strong','',a);
  const closeButton=admin()?button(a,'Controleren en afsluiten',async()=>{if(dirty||planDirty)throw Error('Sla eerst de uren en inzet op');if(!confirm('Week '+week.value+' afsluiten? Alle uren moeten goedgekeurd zijn.'))return;await api('/week-locks/'+planningYear+'/'+week.value+'/close',{});await refreshLock()}):null;
  const releaseButton=button(a,'Week vrijgeven',async()=>{const reason=prompt('Reden van vrijgave');if(!reason||!reason.trim())return;await api('/week-locks/'+planningYear+'/'+week.value+'/release',{reason});await refreshLock()});
- let lockRequest=0;const refreshLock=async()=>{const request=++lockRequest;const state=await api('/week-locks/'+planningYear+'/'+week.value);if(request!==lockRequest||ticket!==epoch)return;lockState=state;ws.dataset.last=ws.value;week.dataset.last=week.value;employee.dataset.last=employee.value;lockInfo.textContent=lockState.status==='closed'?'Week afgesloten':'Week open';if(closeButton)closeButton.hidden=lockState.status==='closed';releaseButton.hidden=lockState.status!=='closed'||!lockState.can_release;draw();await refreshApprovals()};
+ let lockRequest=0;const refreshLock=async()=>{const request=++lockRequest;out.replaceChildren();node('p','Weekstaat laden…',out);const state=await api('/week-locks/'+planningYear+'/'+week.value);if(request!==lockRequest||ticket!==epoch)return;lockState=state;ws.dataset.last=ws.value;week.dataset.last=week.value;employee.dataset.last=employee.value;lockInfo.textContent=lockState.status==='closed'?'Week afgesloten':'Week open';if(closeButton)closeButton.hidden=lockState.status==='closed';releaseButton.hidden=lockState.status!=='closed'||!lockState.can_release;draw();await refreshApprovals()};
  const draw=()=>{dirty=false;planDirty=false;out.replaceChildren();const start=isoMonday(planningYear,+week.value);const days=Array.from({length:7},(_,i)=>{const d=new Date(start);d.setUTCDate(d.getUTCDate()+i);return d.toISOString().slice(0,10)});const t=node('table',undefined,out);t.className='hoursmatrix';const h=node('tr',undefined,t);node('th','Medewerker',h);node('th','Project',h);days.forEach((d,i)=>node('th',['Ma','Di','Wo','Do','Vr','Za','Zo'][i]+' '+d.slice(8)+'/'+d.slice(5,7),h));node('th','Gepland',h).hidden=role==='uitvoerder';node('th',role==='uitvoerder'?'Totaal':'Werkelijk',h);node('th','Afwijking',h).hidden=role==='uitvoerder';if(rateMode&&role==='directie')for(const title of ['Inkoop','FTD-inkoop','Verkoop','Marge leverancier','Marge FTD','Totale marge',''])node('th',title,h);const demand=node('div',undefined,out);demand.hidden=true;
  const relevantPlan=yearPlan.filter(r=>Number(r.week)===Number(week.value)&&(!ws.value||String(r.work)===ws.value));
  const normByWork=new Map();for(const r of relevantPlan)normByWork.set(Number(r.work),(normByWork.get(Number(r.work))||0)+(Number(r.count)||0)*40);const demandHours=[...normByWork.values()].reduce((sum,n)=>sum+n,0);
@@ -1282,7 +1282,7 @@ if(path==='/hours'){
   year.value=String(planningYear);return;
  }
  planningYear=Number(year.value);
- if(role==='uitvoerder')supervisorEntry.week=Number(week.value);
+ if(role==='uitvoerder'){const selectedWeek=Number(week.value);fillPlanWeeks(week);week.value=String(Math.min(selectedWeek,planningWeeks(planningYear)));supervisorEntry.week=Number(week.value);await refreshLock();return;}
  await show('/hours','Uren');
 });
 ws.dataset.last=ws.value;week.dataset.last=week.value;employee.dataset.last=employee.value;refreshLock();return}
