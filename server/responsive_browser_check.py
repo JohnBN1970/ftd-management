@@ -189,6 +189,19 @@ def main():
             page.get_by_label('Werk',exact=True).select_option('101')
             assert page.get_by_label('Werkelijke uren 2027-01-12',exact=True).input_value()=='7'
 
+            page.locator('#nav').get_by_role('button',name='Declaraties',exact=True).click()
+            panel=page.locator('#expense-panel')
+            panel.get_by_role('button',name='+ Nieuwe declaratie',exact=True).click()
+            panel.get_by_label('Project',exact=True).select_option('101')
+            panel.get_by_label('Omschrijving',exact=True).fill('Parkeren browsertest')
+            panel.get_by_label('Bedrag inclusief btw (€)',exact=True).fill('12.50')
+            panel.get_by_label('Bon fotograferen of toevoegen',exact=True).set_input_files({
+                'name':'bon.pdf','mimeType':'application/pdf','buffer':b'%PDF-1.4 test'
+            })
+            panel.get_by_role('button',name='Indienen',exact=True).click()
+            panel.get_by_text('Parkeren browsertest',exact=True).wait_for()
+            with ftd.db() as conn:
+                assert conn.execute("SELECT status FROM expenses WHERE description='Parkeren browsertest'").fetchone()[0]=='submitted'
             page.close()
             browser.close()
     finally:
