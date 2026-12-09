@@ -242,7 +242,7 @@ def main():
                 dialog.accept('6' if 'Gecorrigeerde' in dialog.message else 'Werkbon')
             page.on('dialog',correct_dialog)
             with page.expect_response(lambda r:r.url.endswith('/correct') and r.status==200):
-                page.get_by_role('button',name='Corrigeren',exact=True).click()
+                page.get_by_label('Werkelijke uren 2027-01-06').locator('..').get_by_role('button',name='Corrigeren',exact=True).click()
             page.remove_listener('dialog',correct_dialog)
             from playwright.sync_api import expect
             expect(page.get_by_label('Werkelijke uren 2027-01-06')).to_have_value('6')
@@ -250,16 +250,14 @@ def main():
             with page.expect_response(lambda r:r.url.endswith('/delete') and r.status==200):
                 page.get_by_label('Uren verwijderen 2027-01-04').click()
             page.get_by_text('Wijzigingshistorie uren',exact=True).click()
-            page.get_by_text('Werkbon',exact=False).first.wait_for()
-            with ftd.db() as conn:
-                conn.execute("UPDATE hours SET status='open' WHERE day='2027-01-06'")
+            page.get_by_text('uren gecorrigeerd',exact=False).first.wait_for()
             if not page.locator('#nav').is_visible():
                 page.locator('#nav-toggle').click()
             page.locator('#nav').get_by_role('button',name='Uren',exact=True).click()
             page.get_by_label('Werk',exact=True).select_option(str(work))
             page.once('dialog',lambda dialog:dialog.accept())
             with page.expect_response(lambda r:r.url.endswith('/row/delete') and r.status==200):
-                page.get_by_role('button',name='Regel verwijderen',exact=True).click()
+                page.get_by_role('row').filter(has_text='Urenproef PR65').get_by_role('button',name='Regel verwijderen',exact=True).click()
             with ftd.db() as conn:
                 assert not conn.execute('SELECT 1 FROM hours WHERE person=? AND work=?',(person[0],work)).fetchone()
             page.close()

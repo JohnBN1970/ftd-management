@@ -111,7 +111,7 @@ FUNCTIONS['planning']['delete']=(
 FUNCTIONS['planning']['assignment_delete']=(
  'Inzetplanning verwijderen',('delete_assignment_record',))
 FUNCTIONS['hours']['delete']=(
- 'Open uren verwijderen',('delete_hour_record',))
+ 'Uren verwijderen',('delete_hour_record',))
 for module,screen,prefix in (
  ('planning','planning',''),
  ('assignments','planning','assignment_'),
@@ -532,13 +532,17 @@ def delete_hour_record(ident):
    if 'day' in d and any(d.get(k)!=old[k] for k in ('day','person','work','owner')): abort(409)
   for old in rows:
    require_editable_hour(c,old)
-   if old['status']!='open' or (old['owner']!=u['name'] and u['role']!='directie'): abort(409)
+   if old['status'] not in ('open','submitted','approved'): abort(409)
+   if u['role']!='directie' and (old['status']!='open' or old['owner']!=u['name']): abort(409)
+   if ident is not None and 'status' in d and d['status']!=old['status']: abort(409)
    if u['role']=='uitvoerder':
     from access import allowed
     if not employee_permits(c,u['name'],old['person']) or not allowed(c,u['name'],old['work'],old['person']): abort(403)
+   if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='approved_hour_costs'").fetchone():
+    c.execute('DELETE FROM approved_hour_costs WHERE hour_id=?',(old['id'],))
    c.execute('DELETE FROM hours WHERE id=?',(old['id'],))
    c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',
-    (u['name'],f"uren verwijderd {old['id']}: {old['person']}/{old['work']}/{old['day']}: {old['hours']} uur ({old['owner']})"))
+    (u['name'],f"uren verwijderd {old['id']}: {old['person']}/{old['work']}/{old['day']}: {old['hours']} uur ({old['owner']}, {old['status']})"))
  return jsonify(ok=True)
 
 @app.post('/hours/records/<int:ident>/correct')
@@ -546,15 +550,15 @@ def correct_hour_record(ident):
  import math
  u=auth('directie')
  d=payload()
- value,reason=d.get('hours'),d.get('reason')
+ value,reason=d.get('hours'),d.get('reason') or ''
  if type(value) not in (int,float) or not math.isfinite(value) or not 0<=value<=24: abort(400)
- if not isinstance(reason,str) or not reason.strip(): abort(400)
+ if not isinstance(reason,str): abort(400)
  with db() as c:
   c.execute('BEGIN IMMEDIATE')
   old=c.execute('SELECT * FROM hours WHERE id=?',(ident,)).fetchone()
   if not old: abort(404)
   require_editable_hour(c,old)
-  if old['status'] not in ('submitted','approved') or any(d.get(k)!=old[k] for k in ('person','work','day','owner','status')) or old['hours']!=d.get('expected'): abort(409)
+  if old['status'] not in ('open','submitted','approved') or any(d.get(k)!=old[k] for k in ('person','work','day','owner','status')) or old['hours']!=d.get('expected'): abort(409)
   total=c.execute('SELECT COALESCE(SUM(hours),0) FROM hours WHERE person=? AND day=? AND id<>?',
    (old['person'],old['day'],ident)).fetchone()[0]
   if total+value>24: abort(400)

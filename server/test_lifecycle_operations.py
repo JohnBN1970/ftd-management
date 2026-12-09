@@ -85,13 +85,13 @@ class LifecycleOperationsTests(unittest.TestCase):
             path,headers=h,json={'expected':8}
         ).status_code,200)
 
-    def test_approved_hours_protected(self):
+    def test_approved_hours_delete(self):
         self.seed_hours('approved')
         self.assertEqual(self.client.post(
             '/hours/records/1/delete',
             headers=self.login('director'),
-            json={'expected':8}
-        ).status_code,409)
+            json={'expected':8,'status':'approved'}
+        ).status_code,200)
 
     def test_assignment_with_hours_protected(self):
         self.seed_hours()
@@ -164,10 +164,6 @@ class LifecycleOperationsTests(unittest.TestCase):
         data=dict(person=1,work=1,year=2027,week=1,expected=expected)
         self.assertEqual(self.client.post(path,json=data,headers=headers).status_code,409)
         expected.append([2,'2027-01-05',3,'worker'])
-        self.assertEqual(self.client.post(path,json=data,headers=headers).status_code,409)
-        with server.db() as c:
-            self.assertEqual(c.execute('SELECT COUNT(*) FROM hours').fetchone()[0],2)
-            c.execute("UPDATE hours SET status='open' WHERE id=2")
         self.assertEqual(self.client.post(path,json=data,headers=headers).status_code,200)
         history=self.client.get('/hours/records/history',headers=headers).json
         self.assertEqual(len(history),2)
@@ -180,7 +176,7 @@ class LifecycleOperationsTests(unittest.TestCase):
         director=self.login('director')
         path='/hours/records/1/correct'
         original=self.client.get('/hours',headers=director).json[0]
-        data=dict(original,expected=8,hours=6,reason='Werkbon gecontroleerd')
+        data=dict(original,expected=8,hours=6)
         self.assertEqual(self.client.post(path,headers=self.login('worker'),json=data).status_code,403)
         self.assertEqual(self.client.post(path,headers=director,json=data).status_code,200)
         self.assertEqual(self.client.post(path,headers=director,json=data).status_code,409)
@@ -191,4 +187,4 @@ class LifecycleOperationsTests(unittest.TestCase):
             c.execute('INSERT INTO invoice_hours VALUES(1,1)')
         data.update(status='submitted',expected=6,hours=5)
         self.assertEqual(self.client.post(path,headers=director,json=data).status_code,409)
-        self.assertIn('Werkbon gecontroleerd',self.client.get('/hours/records/history',headers=director).json[0]['action'])
+        self.assertIn('uren gecorrigeerd',self.client.get('/hours/records/history',headers=director).json[0]['action'])
