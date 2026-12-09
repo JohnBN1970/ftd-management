@@ -215,3 +215,12 @@ button{min-height:44px}
 .chart-legend{color:#64748b}
 @media(min-width:1500px){.dashboard-charts{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:700px){.dashboard-charts{grid-template-columns:minmax(0,1fr)}}
+
+/* Compact weekly hours matrix, with horizontal scrolling on narrow screens. */
+main:has(.directie-hours-matrix){max-width:none}
+.directie-hours-matrix{width:100%;min-width:1050px}
+.directie-hours-matrix td,.directie-hours-matrix th{padding:5px}
+.directie-hours-matrix td input{margin:2px;padding:5px}
+.directie-hours-matrix td button{margin:2px;padding:4px}
+.directie-hours-matrix .hour-delete{color:#a32121;font-weight:bold;min-width:28px}
+.directie-hours-matrix .hour-correct{display:block;font-size:11px}
