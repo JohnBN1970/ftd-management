@@ -202,7 +202,7 @@ async function showExpenses(){
    const controls=make('div',preview);
    controls.className='expense-types';
    for(const [label,change] of [['Vergroten',()=>zoom=Math.min(3,zoom+.25)],['Verkleinen',()=>zoom=Math.max(.5,zoom-.25)],['Draaien',()=>rotation+=90]]){
-    btn(controls,label,()=>{change();item.style.transform='rotate('+rotation+'deg) scale('+zoom+')'});
+    btn(controls,label,()=>{change();item.className='receipt-zoom-'+Math.round(zoom*4)+' receipt-rotate-'+(rotation%360)});
    }
   }
   const observer=new MutationObserver(()=>{if(!f.isConnected){if(previewUrl)URL.revokeObjectURL(previewUrl);observer.disconnect()}});
