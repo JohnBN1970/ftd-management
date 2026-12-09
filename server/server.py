@@ -501,29 +501,75 @@ def delete_assignment_record():
  except RuntimeError: abort(409)
  return jsonify(ok=True)
 
+def require_editable_hour(c, row):
+ from week_lock import is_closed
+ if is_closed(c,row['day']) or c.execute(
+  'SELECT 1 FROM invoice_hours WHERE hour_id=?',(row['id'],)
+ ).fetchone(): abort(409)
+
+@app.post('/hours/records/row/delete',defaults={'ident':None})
 @app.post('/hours/records/<int:ident>/delete')
 def delete_hour_record(ident):
- from week_lock import assert_open
+ from datetime import date
  u=auth('directie')
  d=payload()
- try:
-  with db() as c:
-   c.execute('BEGIN IMMEDIATE')
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  if ident is None:
+   if u['role']!='directie': abort(403)
+   try:
+    start=date.fromisocalendar(d['year'],d['week'],1)
+    end=date.fromisocalendar(d['year'],d['week'],7)
+   except (TypeError,KeyError,ValueError): abort(400)
+   rows=c.execute('SELECT * FROM hours WHERE person=? AND work=? AND day BETWEEN ? AND ? ORDER BY day',
+    (d.get('person'),d.get('work'),str(start),str(end))).fetchall()
+   if not rows or d.get('expected')!=[[r['id'],r['day'],r['hours'],r['owner']] for r in rows]: abort(409)
+  else:
    old=c.execute('SELECT * FROM hours WHERE id=?',(ident,)).fetchone()
    if not old: abort(404)
-   assert_open(c,old['day'])
+   rows=[old]
+   if old['hours']!=d.get('expected'): abort(409)
+   if 'day' in d and any(d.get(k)!=old[k] for k in ('day','person','work','owner')): abort(409)
+  for old in rows:
+   require_editable_hour(c,old)
+   if old['status']!='open' or (old['owner']!=u['name'] and u['role']!='directie'): abort(409)
    if u['role']=='uitvoerder':
     from access import allowed
-    if not employee_permits(c,u['name'],old['person']): abort(403)
-    if not allowed(c,u['name'],old['work'],old['person']): abort(403)
-   if old['status']!='open' or old['owner']!=u['name']: abort(409)
-   if old['hours']!=d.get('expected'): abort(409)
-   if c.execute('SELECT 1 FROM invoice_hours WHERE hour_id=?',(ident,)).fetchone(): abort(409)
-   c.execute('DELETE FROM hours WHERE id=?',(ident,))
+    if not employee_permits(c,u['name'],old['person']) or not allowed(c,u['name'],old['work'],old['person']): abort(403)
+   c.execute('DELETE FROM hours WHERE id=?',(old['id'],))
    c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',
-    (u['name'],f'uren verwijderd {ident}: {old["person"]}/{old["work"]}/{old["day"]}: {old["hours"]}'))
- except RuntimeError: abort(409)
+    (u['name'],f"uren verwijderd {old['id']}: {old['person']}/{old['work']}/{old['day']}: {old['hours']} uur ({old['owner']})"))
  return jsonify(ok=True)
+
+@app.post('/hours/records/<int:ident>/correct')
+def correct_hour_record(ident):
+ import math
+ u=auth('directie')
+ d=payload()
+ value,reason=d.get('hours'),d.get('reason')
+ if type(value) not in (int,float) or not math.isfinite(value) or not 0<=value<=24: abort(400)
+ if not isinstance(reason,str) or not reason.strip(): abort(400)
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  old=c.execute('SELECT * FROM hours WHERE id=?',(ident,)).fetchone()
+  if not old: abort(404)
+  require_editable_hour(c,old)
+  if old['status'] not in ('submitted','approved') or any(d.get(k)!=old[k] for k in ('person','work','day','owner','status')) or old['hours']!=d.get('expected'): abort(409)
+  total=c.execute('SELECT COALESCE(SUM(hours),0) FROM hours WHERE person=? AND day=? AND id<>?',
+   (old['person'],old['day'],ident)).fetchone()[0]
+  if total+value>24: abort(400)
+  c.execute("UPDATE hours SET hours=?,status='submitted' WHERE id=?",(value,ident))
+  if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='approved_hour_costs'").fetchone():
+   c.execute('DELETE FROM approved_hour_costs WHERE hour_id=?',(ident,))
+  c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],
+   f"uren gecorrigeerd {ident}: {old['person']}/{old['work']}/{old['day']} ({old['owner']}): {old['hours']} ({old['status']}) → {value} (submitted). {reason.strip()}"))
+ return jsonify(ok=True)
+
+@app.get('/hours/records/history')
+def hour_record_history():
+ auth('directie')
+ with db() as c:
+  return jsonify([dict(r) for r in c.execute("SELECT actor,stamp,action FROM audit WHERE action LIKE 'uren verwijderd %' OR action LIKE 'uren gecorrigeerd %' ORDER BY id DESC")])
 
 def operational_lifecycle(module,action):
  import lifecycle_archive as archive
@@ -610,7 +656,7 @@ def hours_write(): return mutate(hour,('directie','administratie','uitvoerder'))
 def hours_batch(): return mutate(hour,('directie','administratie','uitvoerder'),True)
 @app.get('/hours')
 def hours_read():
- u=auth(); q='SELECT * FROM hours'; args=()
+ u=auth(); q='SELECT hours.*,EXISTS(SELECT 1 FROM invoice_hours WHERE hour_id=hours.id) AS invoiced FROM hours'; args=()
  if u['role']=='uitvoerder': q+=' WHERE owner=? AND work IN (SELECT work FROM work_access WHERE name=?)'; args=(u['name'],u['name'])
  with db() as c:
   if u['role']=='uitvoerder': q+=' AND '+employee_filter('person'); args+=(u['name'],u['name'])
