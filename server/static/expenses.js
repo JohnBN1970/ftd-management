@@ -431,7 +431,32 @@ async function showExpenses(){
    if(r.supplier)make('p',card,r.supplier);
    if(r.review_note)make('p',card,'Beoordeling: '+r.review_note);
 
-   const actions=make('div',card);
+   if(r.has_receipt&&can('view','expenses_receipt_read')){
+    const split=make('div',card);
+    split.className='expense-receipt-workspace';
+    const left=make('section',split);
+    left.className='expense-receipt-pane';
+    const right=make('section',split);
+    right.className='expense-entry-pane';
+    for(const node of [...card.children])if(node!==split)right.append(node);
+    make('strong',right,'Exclusief btw: '+money(r.total_cents-r.vat_cents));
+    make('p',right,'Btw: '+money(r.vat_cents));
+    const preview=make('div',left);
+    preview.className='expense-receipt-preview';
+    btn(left,'Bon tonen',async()=>{
+     const response=await fetch('/expenses/'+r.id+'/receipt',{headers:{Authorization:'Bearer '+token},cache:'no-store'});
+     if(!response.ok)throw Error('Bon niet beschikbaar');
+     const blob=await response.blob();
+     if(!card.isConnected)return;
+     const url=URL.createObjectURL(blob);
+     preview.replaceChildren();
+     const item=make(blob.type==='application/pdf'?'iframe':'img',preview);
+     item.src=url;item.title='Originele bon';item.alt='Originele bon';
+     const observer=new MutationObserver(()=>{if(!item.isConnected){URL.revokeObjectURL(url);observer.disconnect()}});
+     observer.observe(panel.parentElement,{childList:true,subtree:true});
+    });
+   }
+   const actions=make('div',card.querySelector('.expense-entry-pane')||card);
    actions.className='expense-types';
 
    if(r.has_receipt&&can('view','expenses_receipt_read'))
