@@ -22,8 +22,8 @@ class ChainTest(ApiTest):
         post('/hours',h,worker,403)
         post('/work-access',dict(name='worker',work=1,enabled=True),director)
         post('/hours',h,worker,403)
-        with server.db() as c:
-            c.execute("INSERT INTO user_restrictions(name,denied,person) VALUES('worker','[]',1)")
+        post('/users/rights',dict(name='worker',denied=[],person=1),director)
+        worker=self.login('worker')
         post('/hours',h,worker)
         rows=self.client.get('/hours',headers=worker).json
         self.assertEqual(len(rows),1)
