@@ -129,7 +129,11 @@ def main():
             page.locator('#login input[name=password]').fill('local-test-password')
             page.locator('#login button').click()
             page.locator('#workspace').wait_for(state='visible')
-            page.locator('#nav').get_by_role('button',name='Uren',exact=True).click()
+            page.get_by_role('heading',name='Mijn taken',exact=True).wait_for()
+            assert not page.locator('#nav').get_by_role('button',name='Uren',exact=True).count()
+            page.locator('#nav').get_by_role('button',name='Werken',exact=True).click()
+            page.get_by_role('button',name='Uren invoeren',exact=True).click()
+            assert page.get_by_label('Werk',exact=True).input_value()=='101'
             page.get_by_label('Jaar',exact=True).wait_for()
             if page.get_by_label('Jaar',exact=True).input_value()!='2027':
                 page.get_by_label('Jaar',exact=True).select_option('2027')
@@ -153,7 +157,12 @@ def main():
             with ftd.db() as conn:
                 assert conn.execute("SELECT status FROM hours WHERE person=101 AND work=101 AND day='2027-01-05'").fetchone()[0]=='submitted'
             assert not page.get_by_role('button',name='Uur vrijgeven',exact=True).count()
-            page.get_by_label('Weergave',exact=True).select_option('person')
+            page.locator('#nav').get_by_role('button',name='Medewerkers',exact=True).click()
+            page.get_by_role('button',name='Uren invoeren',exact=True).click()
+            page.get_by_label('Weergave',exact=True).wait_for()
+            assert page.get_by_label('Weergave',exact=True).input_value()=='person'
+            if page.get_by_label('Weeknummer',exact=True).input_value()!='1':
+                page.get_by_label('Weeknummer',exact=True).select_option('1')
             page.get_by_label('Medewerker',exact=True).select_option('101')
             page.get_by_label('Werkelijke uren 2027-01-05',exact=True).wait_for()
             assert page.get_by_label('Werkelijke uren 2027-01-05',exact=True).input_value()=='7'
