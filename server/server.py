@@ -37,6 +37,8 @@ def init():
    payload TEXT NOT NULL, updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
   install_invoice_draft_archive(c)
   c.execute("CREATE TABLE IF NOT EXISTS user_restrictions(name TEXT PRIMARY KEY REFERENCES users(name), denied TEXT NOT NULL DEFAULT '[]', person INTEGER REFERENCES people(id))")
+  from employee_scope import install
+  install(c)
   c.execute("CREATE TABLE IF NOT EXISTS role_screen_rights(role TEXT NOT NULL,screen TEXT NOT NULL,allowed INTEGER NOT NULL CHECK(allowed IN (0,1)),PRIMARY KEY(role,screen))")
   c.execute("CREATE TABLE IF NOT EXISTS role_function_rights(role TEXT NOT NULL,function TEXT NOT NULL,allowed INTEGER NOT NULL CHECK(allowed IN (0,1)),PRIMARY KEY(role,function))")
   c.execute("CREATE TABLE IF NOT EXISTS role_explicit_grants(role TEXT NOT NULL,function TEXT NOT NULL,PRIMARY KEY(role,function))")
@@ -358,10 +360,9 @@ def list_records(c,u,module,columns):
    where.append('r.id IN (SELECT work FROM work_access WHERE name=?)')
   else:
    where.append('r.id IN (SELECT a.person FROM assignments a JOIN work_access w ON w.work=a.work WHERE w.name=?)')
-   person=own_person(c,u)
-   if person is not None: where.append('r.id=?')
+   where.append(employee_filter('r.id'))
   args.append(u['name'])
-  if module=='people' and person is not None: args.append(person)
+  if module=='people': args.extend([u['name'],u['name']])
  fields=','.join('r.'+key for key in columns)
  if 'status' in request.args: fields+=',s.archived,s.generation'
  query=f'SELECT {fields} FROM {module} r JOIN record_state s ON s.module=? AND s.record_id=r.id WHERE '
@@ -489,9 +490,8 @@ def delete_hour_record(ident):
    assert_open(c,old['day'])
    if u['role']=='uitvoerder':
     from access import allowed
-    person=own_person(c,u)
-    if person is None or old['person']!=person: abort(403)
-    if not allowed(c,u['name'],old['work'],person): abort(403)
+    if not employee_permits(c,u['name'],old['person']): abort(403)
+    if not allowed(c,u['name'],old['work'],old['person']): abort(403)
    if old['status']!='open' or old['owner']!=u['name']: abort(409)
    if old['hours']!=d.get('expected'): abort(409)
    if c.execute('SELECT 1 FROM invoice_hours WHERE hour_id=?',(ident,)).fetchone(): abort(409)
@@ -571,15 +571,13 @@ def plan(c,d,u):
 def plan_write(): return mutate(plan,('directie','planner'))
 @app.post('/planning/batch')
 def plan_batch(): return mutate(plan,('directie','planner'),True,10000)
-def own_person(c,u):
- if u['role']!='uitvoerder': return None
- r=c.execute('SELECT person FROM user_restrictions WHERE name=?',(u['name'],)).fetchone()
- return r['person'] if r else None
+from employee_scope import permits as employee_permits
+def employee_filter(column):
+ return "(EXISTS(SELECT 1 FROM employee_scope WHERE name=? AND mode='all') OR "+column+" IN (SELECT m.person FROM employee_scope_members m JOIN employee_scope s ON s.name=m.name WHERE m.name=? AND s.mode='selected'))"
 def hour(c,d,u):
  from access import allowed
  from hours_chain import record
- person=own_person(c,u)
- if u['role']=='uitvoerder' and (person is None or d['person']!=person): abort(403)
+ if u['role']=='uitvoerder' and not employee_permits(c,u['name'],d['person']): abort(403)
  if u['role']=='uitvoerder' and not allowed(c,u['name'],d['work'],d['person']): abort(403)
  record(c,d['person'],d['work'],d['day'],d['hours'],u['name'],d.get('expected'))
 @app.post('/hours')
@@ -591,9 +589,7 @@ def hours_read():
  u=auth(); q='SELECT * FROM hours'; args=()
  if u['role']=='uitvoerder': q+=' WHERE owner=? AND work IN (SELECT work FROM work_access WHERE name=?)'; args=(u['name'],u['name'])
  with db() as c:
-  person=own_person(c,u)
-  if u['role']=='uitvoerder' and person is None: return jsonify([])
-  if person is not None: q+=' AND person=?'; args+= (person,)
+  if u['role']=='uitvoerder': q+=' AND '+employee_filter('person'); args+=(u['name'],u['name'])
   return jsonify([dict(r) for r in c.execute(q,args)])
 @app.get('/week/<int:week>')
 def week_read(week):
@@ -628,10 +624,8 @@ def hours_submit():
   from week_lock import assert_open
   assert_open(c,start)
   if u['role']=='uitvoerder':
-   person=own_person(c,u)
-   if person is None: abort(403)
-   query="SELECT id FROM hours WHERE owner=? AND person=? AND day BETWEEN ? AND ? AND status='open'"
-   ids=[r[0] for r in c.execute(query,(u['name'],person,start,end))]
+   query="SELECT id FROM hours WHERE owner=? AND work IN (SELECT work FROM work_access WHERE name=?) AND day BETWEEN ? AND ? AND status='open' AND "+employee_filter('person')
+   ids=[r[0] for r in c.execute(query,(u['name'],u['name'],start,end,u['name'],u['name']))]
   else:
    owner=d.get('owner',u['name'])
    if owner!=u['name'] and u['role']!='directie': abort(403)
@@ -729,8 +723,7 @@ def hours_roster():
   args=()
   if u['role']=='uitvoerder':
    q+=' AND work IN (SELECT work FROM work_access WHERE name=?)'; args=(u['name'],)
-  person=own_person(c,u)
-  if person is not None: q+=' AND person=?'; args+=(person,)
+  if u['role']=='uitvoerder': q+=' AND '+employee_filter('person'); args+=(u['name'],u['name'])
   return jsonify([dict(r) for r in c.execute(q,args)])
 @app.post('/assignments/batch')
 def assignments_batch():
@@ -1769,7 +1762,11 @@ def users_manage():
    if not isinstance(rights,dict): abort(400)
    denied=rights.get('denied'); person=rights.get('person'); works=rights.get('works')
    if not isinstance(denied,list) or any(not isinstance(x,str) or x not in RESTRICTABLE for x in denied) or not isinstance(works,list) or any(type(x) is not int for x in works): abort(400)
-   if role=='uitvoerder' and person is None: return jsonify(error='Koppel de uitvoerder aan een medewerker'),400
+   from employee_scope import save
+   scope=rights.get('employee_scope',{'mode':'selected' if person is not None else 'none','people':[person] if person is not None else []})
+   if not isinstance(scope,dict): abort(400)
+   try: save(c,name,scope.get('mode') if role=='uitvoerder' else 'none',scope.get('people',[]) if role=='uitvoerder' else [])
+   except ValueError: abort(400)
    if person is not None and (role!='uitvoerder' or type(person) is not int or not c.execute('SELECT id FROM people WHERE id=?',(person,)).fetchone()): abort(400)
    if role!='uitvoerder' and works: abort(400)
    if any(not c.execute('SELECT id FROM works WHERE id=?',(w,)).fetchone() for w in works): abort(400)
@@ -1803,7 +1800,8 @@ RESTRICTABLE.update({
 @app.get('/users/rights')
 def user_rights_read():
  auth('directie')
- with db() as c: return jsonify([{'name':r['name'],'denied':json.loads(r['denied']),'person':r['person']} for r in c.execute('SELECT * FROM user_restrictions')])
+ from employee_scope import read
+ with db() as c: return jsonify([{'name':r['name'],'denied':json.loads(r['denied']),'person':r['person'],'employee_scope':read(c,r['name'])} for r in c.execute('SELECT * FROM user_restrictions')])
 @app.post('/users/rights')
 def user_rights_write():
  u=auth('directie'); d=payload(); name=d.get('name'); denied=d.get('denied'); person=d.get('person')
@@ -1813,6 +1811,11 @@ def user_rights_write():
   target=c.execute('SELECT role FROM users WHERE name=?',(name,)).fetchone()
   if not target or target['role']=='directie': abort(403)
   if person is not None and (target['role']!='uitvoerder' or not c.execute('SELECT id FROM people WHERE id=?',(person,)).fetchone()): abort(400)
+  from employee_scope import save
+  scope=d.get('employee_scope',{'mode':'selected' if person is not None else 'none','people':[person] if person is not None else []})
+  if not isinstance(scope,dict): abort(400)
+  try: save(c,name,scope.get('mode') if target['role']=='uitvoerder' else 'none',scope.get('people',[]) if target['role']=='uitvoerder' else [])
+  except ValueError: abort(400)
   c.execute('INSERT INTO user_restrictions VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET denied=excluded.denied,person=excluded.person',(name,json.dumps(sorted(set(denied))),person))
   c.execute('DELETE FROM sessions WHERE name=?',(name,))
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'rechten gewijzigd '+name))
