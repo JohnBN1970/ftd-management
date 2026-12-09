@@ -1301,6 +1301,14 @@ if(path==='/finance/dashboard'){
  const grid=node('div',undefined,root);grid.className='dashboard-grid';
  for(const [name,value] of [['Gefactureerd excl. btw',money(data.net_cents)],['Openstaand incl. btw',money(data.open_cents)],['Verlopen saldo',money(data.overdue_cents)],['Te beoordelen uren',num(data.hours_status.submitted.hours)+' uur']]){
  const card=node('section',undefined,grid);card.className='dashboard-card';node('small',name,card);node('h2',value,card);const target=name==='Te beoordelen uren'?'/hours':'/finance/ledger';const b=button(card,'Bekijk details',()=>show(target,target==='/hours'?'Uren':'Debiteuren'));b.disabled=screenRights[screenForPath[target]]===false||denied.includes(menuEndpoint[target]);}
+ if(screenRights.expenses!==false&&moduleRights.expenses?.view!==false&&!denied.includes('expenses_totals')){
+ const card=node('section',undefined,grid);card.className='dashboard-card';node('h3','Projectdeclaraties — alle perioden',card);
+ try{const totals=await api('/expenses/totals');if(ticket!==epoch)return;
+ node('p','Goedgekeurde kosten excl. btw: '+money(totals.reduce((n,r)=>n+r.net_cents,0)),card);
+ node('p','Nog te vergoeden incl. btw: '+money(totals.reduce((n,r)=>n+r.open_cents,0)),card);
+ button(card,'Bekijk projectdeclaraties',()=>show('/expenses','Declaraties'));
+ }catch(e){node('p','Declaratiegegevens niet beschikbaar.',card);}
+ }
  const actions=node('section',undefined,root);actions.className='dashboard-panel';node('h3','Actie vereist',actions);
  const tasks=[['Uren indienen',data.hours_status.open.count,'registraties','/hours','Uren'],['Uren goedkeuren',data.hours_status.submitted.count,'registraties','/hours','Uren'],['Verlopen facturen',data.overdue_count,'facturen','/finance/ledger','Debiteuren']];
  let pending=0;for(const [name,count,unit,target,title] of tasks){if(!count)continue;pending++;const b=button(actions,name+' — '+count+' '+unit,()=>show(target,title));b.className='dashboard-task';b.disabled=screenRights[screenForPath[target]]===false||denied.includes(menuEndpoint[target])}
