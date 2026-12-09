@@ -140,7 +140,8 @@ def main():
             if page.get_by_label('Weeknummer',exact=True).input_value()!='1':
                 page.get_by_label('Weeknummer',exact=True).select_option('1')
             page.locator('#data select').nth(0).select_option('101')
-            page.locator('#data select').nth(1).select_option('101')
+            assert page.locator('#data select').nth(1).input_value()=='101'
+            assert page.locator('#data select').nth(1).is_disabled()
             page.get_by_role('button',name='+ Toevoegen',exact=True).click()
             field=page.get_by_label('Werkelijke uren 2027-01-05',exact=True)
             field.wait_for()
