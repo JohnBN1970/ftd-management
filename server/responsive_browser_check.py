@@ -74,7 +74,8 @@ def main():
                 assert page.locator('.invoice-editor').count()==0
                 assert page.locator('#actions').inner_text()==''
                 assert panel.evaluate("(e) => getComputedStyle(e).position !== 'fixed'")
-                assert panel.locator('.dashboard-card').count()==5
+                page.wait_for_function("document.querySelectorAll('#expense-panel .expense-grid > .dashboard-card').length === 5")
+                assert panel.locator('.expense-grid > .dashboard-card').count()==5
                 assert page.locator('link[href="/static/expenses.css"]').count()==0
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 panel.get_by_role('button',name='Sluiten',exact=True).click()
