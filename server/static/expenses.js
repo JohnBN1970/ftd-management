@@ -1,11 +1,13 @@
+let expenseReturn=[];
 async function showExpenses(){
+ if(current!=='/expenses')return;
  const old=document.getElementById('expense-panel');
  if(old)old.remove();
 
  const panel=document.createElement('section');
  panel.id='expense-panel';
  panel.className='expense-panel';
- el('workspace').append(panel);
+ el('data').append(panel);
 
  const make=(tag,parent,value)=>{
   const e=document.createElement(tag);
@@ -64,8 +66,7 @@ async function showExpenses(){
   paid:'Betaald'
  };
 
- make('h2',panel,'Projectdeclaraties');
- btn(panel,'Sluiten',()=>panel.remove());
+ btn(panel,'Sluiten',()=>{const [path,label]=expenseReturn;const fallback=menus.find(([l,p,allowed])=>p!=='/expenses'&&allowed()&&screenRights[screenForPath[p]]!==false&&!denied.includes(menuEndpoint[p]));return path?show(path,label):fallback?show(fallback[1],fallback[0]):undefined;});
 
  const list=await api('/expenses');
  if(!panel.isConnected)return;
@@ -76,7 +77,7 @@ async function showExpenses(){
  for(const [status,label] of Object.entries(statuses)){
   const items=list.filter(r=>r.status===status);
   const card=make('section',cards);
-  card.className='expense-card';
+  card.className='dashboard-card';
   make('small',card,label+' ('+items.length+')');
   make('h3',card,money(items.reduce(
    (n,r)=>n+r.total_cents,0
@@ -346,7 +347,7 @@ async function showExpenses(){
 
   for(const r of selected){
    const card=make('article',host);
-   card.className='expense-record';
+   card.className='dashboard-panel';
 
    make('small',card,r.number+' · '+statuses[r.status]);
    make('h3',card,labels[r.category]+' — '+money(r.total_cents));
@@ -419,7 +420,7 @@ async function showExpenses(){
 
   for(const r of totals){
    const card=make('section',panel);
-   card.className='expense-record';
+   card.className='dashboard-panel';
    make('strong',card,r.project);
    make('p',card,'Totaal: '+money(r.total_cents));
    make('p',card,'Exclusief btw: '+money(r.net_cents));

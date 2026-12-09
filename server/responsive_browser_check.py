@@ -63,6 +63,27 @@ def main():
                     assert not page.locator('#error').inner_text(), (module, page.locator('#error').inner_text())
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (module, width)
                     assert not errors, (module, errors)
+                # Expenses must replace the invoice workspace, not overlay it.
+                for module in ('Facturatie','Declaraties'):
+                    if not page.locator('#nav').is_visible():
+                        page.locator('#nav-toggle').click()
+                    page.locator('#nav').get_by_role('button',name=module,exact=True).click()
+                    page.wait_for_function("(name) => document.querySelector('#heading').textContent === name",arg='Projectdeclaraties' if module=='Declaraties' else module)
+                panel=page.locator('#data > #expense-panel')
+                panel.wait_for()
+                assert page.locator('.invoice-editor').count()==0
+                assert page.locator('#actions').inner_text()==''
+                assert panel.evaluate("(e) => getComputedStyle(e).position !== 'fixed'")
+                page.wait_for_function("document.querySelectorAll('#expense-panel .expense-grid > .dashboard-card').length === 5")
+                assert panel.locator('.expense-grid > .dashboard-card').count()==5
+                assert page.locator('link[href="/static/expenses.css"]').count()==0
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                panel.get_by_role('button',name='Sluiten',exact=True).click()
+                page.wait_for_function("document.querySelector('#heading').textContent === 'Facturatie'")
+                assert page.locator('#expense-panel').count()==0
+                if not page.locator('#nav').is_visible():
+                    page.locator('#nav-toggle').click()
+                page.locator('#nav').get_by_role('button',name='Dashboard',exact=True).click()
                 year = page.get_by_label('Dashboardjaar', exact=True)
                 year.wait_for()
                 assert year.locator('option').count() == 2
@@ -213,7 +234,7 @@ def main():
                 page.locator('#nav-toggle').click()
             page.locator('#nav').get_by_role('button',name='Declaraties',exact=True).click()
             panel=page.locator('#expense-panel')
-            record=panel.locator('.expense-record').filter(has_text='Parkeren browsertest')
+            record=panel.locator('.dashboard-panel').filter(has_text='Parkeren browsertest')
             page.once('dialog',lambda dialog: dialog.accept())
             record.get_by_role('button',name='Goedkeuren',exact=True).click()
             record.get_by_role('button',name='Betaald registreren',exact=True).wait_for()
