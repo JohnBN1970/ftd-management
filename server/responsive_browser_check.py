@@ -223,7 +223,9 @@ def main():
                 'supplier':'OCR testwinkel','day':'2025-12-09','total_cents':1250,
                 'vat_cents':217,'review_required':True
             }))
-            panel.get_by_role('button',name='Bon uitlezen',exact=True).click()
+            assert not panel.get_by_role('button',name='Bon uitlezen',exact=True).count()
+            panel.get_by_label('Bon fotograferen of toevoegen',exact=True).set_input_files({'name':'bon.pdf','mimeType':'application/pdf','buffer':b'%PDF-1.4 test'})
+            panel.locator('.expense-receipt-preview iframe').wait_for()
             from playwright.sync_api import expect
             expect(panel.get_by_label('Leverancier / locatie',exact=True)).to_have_value('OCR testwinkel')
             expect(panel.get_by_label('Btw-bedrag volgens bon (€)',exact=True)).to_have_value('2.17')
