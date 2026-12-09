@@ -131,13 +131,16 @@ def main():
             page.locator('#login button').click()
             page.locator('#workspace').wait_for(state='visible')
             page.locator('#nav').get_by_role('button',name='Uren',exact=True).click()
-            page.get_by_label('Jaar',exact=True).select_option('2027')
-            page.get_by_label('Weeknummer',exact=True).select_option('1')
+            page.get_by_label('Jaar',exact=True).wait_for()
+            if page.get_by_label('Jaar',exact=True).input_value()!='2027':
+                page.get_by_label('Jaar',exact=True).select_option('2027')
+            if page.get_by_label('Weeknummer',exact=True).input_value()!='1':
+                page.get_by_label('Weeknummer',exact=True).select_option('1')
             field=page.get_by_label('Werkelijke uren 2027-01-05',exact=True)
             field.wait_for()
             assert field.is_enabled()
             field.fill('7')
-            field.press('Tab')
+            page.keyboard.press('Tab')
             page.wait_for_function("() => document.querySelector('[aria-label=\"Werkelijke uren 2027-01-05\"]')?.value === '7'")
             page.wait_for_timeout(500)
             with ftd.db() as conn:
