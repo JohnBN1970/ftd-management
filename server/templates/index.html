@@ -1330,6 +1330,10 @@ if(path==='/finance/dashboard'){
  const totals=new Map();for(const r of original.work_progress.filter(r=>inPeriod(r.week))){const v=totals.get(r.work)||{name:r.name,planned:0,booked:0,approved:0};for(const k of ['planned','booked','approved'])v[k]+=r[k];totals.set(r.work,v)}
  if(!totals.size)node('p','Geen werkgegevens beschikbaar',workPanel);
  else{const wt=node('table',undefined,node('div',undefined,workPanel));wt.parentNode.className='forecast-table';const wh=node('tr',undefined,wt);for(const n of ['Werk','Gepland','Geboekt','Goedgekeurd','Afwijking'])node('th',n,wh);for(const v of totals.values()){const tr=node('tr',undefined,wt);for(const x of [v.name,num(v.planned),num(v.booked),num(v.approved),num(v.booked-v.planned)])node('td',x,tr);if(v.booked>v.planned)tr.className='dashboard-overdue'}}
+ const plannedDue=new Map();for(const p of forecast.periods){if(p.invoice_date<=new Date().toISOString().slice(0,10))continue;for(const r of p.planned_receipts){if(r.net_cents===null)continue;plannedDue.set(r.due,(plannedDue.get(r.due)||0)+r.net_cents)}}
+ plot('Indicatieve toekomstige facturatie op betaaltermijn (excl. btw, EUR)',[...plannedDue].sort().map(([d,v])=>[d,v/100]),v=>money(v*100));
+ const missing=forecast.periods.reduce((sum,p)=>sum+p.missing_term_hours,0);
+ if(missing)node('p',num(missing)+' geplande uren zonder betaaltermijn; ontvangstdatum onbekend.',detailRoot).className='dashboard-overdue';
  const panel=node('details',undefined,detailRoot);panel.className='dashboard-panel';
  node('summary','Jaarprognose details '+forecast.year,panel);
  node('p','Heel jaar: '+num(forecast.hours)+' geplande uren · '+num(forecast.fte)+' FTE · 44 werkweken × '+forecast.hours_per_week+' uur',panel);
