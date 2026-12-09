@@ -145,6 +145,12 @@ def main():
             page.wait_for_timeout(500)
             with ftd.db() as conn:
                 assert conn.execute("SELECT hours FROM hours WHERE person=101 AND work=101 AND day='2027-01-05'").fetchone()[0]==7
+            page.once('dialog',lambda dialog: dialog.accept())
+            page.get_by_role('button',name='Week indienen',exact=True).click()
+            page.wait_for_timeout(500)
+            with ftd.db() as conn:
+                assert conn.execute("SELECT status FROM hours WHERE person=101 AND work=101 AND day='2027-01-05'").fetchone()[0]=='submitted'
+            assert not page.get_by_role('button',name='Uur vrijgeven',exact=True).count()
             page.close()
             browser.close()
     finally:
