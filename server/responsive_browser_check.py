@@ -257,7 +257,7 @@ def main():
             page.get_by_label('Werk',exact=True).select_option(str(work))
             page.once('dialog',lambda dialog:dialog.accept())
             with page.expect_response(lambda r:r.url.endswith('/row/delete') and r.status==200):
-                page.get_by_role('button',name='Regel verwijderen',exact=True).click()
+                page.get_by_role('row').filter(has_text='Urenproef PR65').get_by_role('button',name='Regel verwijderen',exact=True).click()
             with ftd.db() as conn:
                 assert not conn.execute('SELECT 1 FROM hours WHERE person=? AND work=?',(person[0],work)).fetchone()
             page.close()
