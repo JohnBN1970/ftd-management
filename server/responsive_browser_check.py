@@ -149,9 +149,19 @@ def main():
             field.fill('7')
             page.keyboard.press('Tab')
             page.wait_for_function("() => document.querySelector('[aria-label=\"Werkelijke uren 2027-01-05\"]')?.value === '7'")
-            page.wait_for_timeout(500)
+            next_field=page.get_by_label('Werkelijke uren 2027-01-06',exact=True)
+            assert next_field.evaluate("(el) => document.activeElement === el")
+            next_field.fill('6')
+            page.keyboard.press('Tab')
+            third_field=page.get_by_label('Werkelijke uren 2027-01-07',exact=True)
+            assert third_field.evaluate("(el) => document.activeElement === el")
+            third_field.fill('5')
+            page.keyboard.press('Shift+Tab')
+            assert next_field.evaluate("(el) => document.activeElement === el")
+            page.wait_for_function("() => ['05','06','07'].every(d => document.querySelector('[aria-label=\"Werkelijke uren 2027-01-'+d+'\"]')?.title === 'Opgeslagen')")
+            assert next_field.evaluate("(el) => document.activeElement === el")
             with ftd.db() as conn:
-                assert conn.execute("SELECT hours FROM hours WHERE person=101 AND work=101 AND day='2027-01-05'").fetchone()[0]==7
+                assert [r[0] for r in conn.execute("SELECT hours FROM hours WHERE person=101 AND work=101 AND day BETWEEN '2027-01-05' AND '2027-01-07' ORDER BY day")]==[7,6,5]
             page.once('dialog',lambda dialog: dialog.accept())
             page.get_by_role('button',name='Week indienen',exact=True).click()
             page.wait_for_timeout(500)
