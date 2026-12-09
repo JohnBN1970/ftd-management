@@ -31,6 +31,7 @@ async function showExpenses(){
   make('span',wrap,label);
   const input=make('input',wrap);
   input.type=type;
+  input.setAttribute('aria-label',label);
   return input;
  };
 
@@ -111,6 +112,7 @@ async function showExpenses(){
   make('span',projectLabel,'Project');
   const project=make('select',projectLabel);
   project.required=true;
+  project.setAttribute('aria-label','Project');
 
   const blank=make('option',project,'Selecteer project');
   blank.value='';
