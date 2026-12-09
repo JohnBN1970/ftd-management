@@ -21,6 +21,8 @@ def init():
   init_assignments(c); init_billing(c); init_contract_billing(c); init_invoice_links(c); init_finance(c)
   from rate_levels import init_rates
   init_rates(c)
+  from expenses import install as install_expenses
+  install_expenses(c)
   records.install(c)
   from lifecycle_archive import install as install_archive
   install_archive(c)
@@ -47,14 +49,19 @@ def init():
       SELECT role,CASE function WHEN 'works.edit' THEN 'works.add'
              WHEN 'invoices.edit' THEN 'invoices.delete' END,0
       FROM role_function_rights WHERE allowed=0 AND function IN ('works.edit','invoices.edit')""")
-SCREENS=('works','people','planning','hours','invoices','ledger','dashboard','import','manage')
+SCREENS=('expenses','works','people','planning','hours','invoices','ledger','dashboard','import','manage')
 ROLE_SCREEN_DEFAULTS={
  'directie':set(SCREENS),
- 'administratie':{'works','people','planning','hours','invoices','ledger'},
+ 'administratie':{'expenses','works','people','planning','hours','invoices','ledger'},
  'planner':{'works','people','planning','hours'},
- 'uitvoerder':{'works','hours'}
+ 'uitvoerder':{'expenses','works','hours'}
 }
 SCREEN_ENDPOINTS={
+ 'expenses':{
+  'expenses_read','expenses_save','expenses_receipt_write',
+  'expenses_receipt_read','expenses_submit','expenses_review',
+  'expenses_paid','expenses_totals'
+ },
  'works':{'works','access_read'},
  'people':{'people'},
  'planning':{'planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch'},
@@ -66,6 +73,15 @@ SCREEN_ENDPOINTS={
  'manage':{'users_list','users_manage','user_rights_read','user_rights_write'}
 }
 FUNCTIONS={
+ 'expenses':{
+  'view':('Declaraties bekijken',(
+      'expenses_read','expenses_receipt_read','expenses_totals')),
+  'edit':('Declaraties invoeren',(
+      'expenses_save','expenses_receipt_write')),
+  'submit':('Declaraties indienen',('expenses_submit',)),
+  'approve':('Declaraties beoordelen',('expenses_review',)),
+  'payment':('Declaraties betaald registreren',('expenses_paid',))
+ },
  'works':{'view':('Werken bekijken',('works',)),'edit':('Werken wijzigen',('manage_work',))},
  'people':{'view':('Medewerkers bekijken',('people',)),'edit':('Medewerkers wijzigen',('manage_person',)),'rates':('Tarieven bekijken',('finance_rates',)),'rates_edit':('Tarieven wijzigen',('finance_rates_write',))},
  'planning':{'view':('Planning bekijken',('planning','assignments_read')),'edit':('Planning wijzigen',('plan_write','plan_batch','assignments_write','assignments_batch'))},
@@ -228,6 +244,14 @@ def function_permissions(c,role):
   ('hours','delete'),
  ):
   result[screen][operation]=(role=='directie')
+ expense_defaults={
+  'directie':{'view','edit','submit','approve','payment'},
+  'administratie':{'view','payment'},
+  'uitvoerder':{'view','edit','submit'},
+  'planner':set()
+ }
+ for operation in result['expenses']:
+  result['expenses'][operation]=operation in expense_defaults[role]
  if role!='directie':
   for row in c.execute('SELECT function,allowed FROM role_function_rights WHERE role=?',(role,)):
    screen,sep,operation=row['function'].partition('.')
@@ -1828,6 +1852,15 @@ def user_rights_write():
   c.execute('DELETE FROM sessions WHERE name=?',(name,))
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'rechten gewijzigd '+name))
  return jsonify(ok=True)
+from expenses import register as register_expenses
+register_expenses(app,db,auth,payload)
+
+RESTRICTABLE.update({
+ 'expenses_read','expenses_save','expenses_receipt_write',
+ 'expenses_receipt_read','expenses_submit','expenses_review',
+ 'expenses_paid','expenses_totals'
+})
+
 if __name__=='__main__':
  import argparse,getpass
  p=argparse.ArgumentParser(); p.add_argument('--user'); p.add_argument('--role',choices=['directie','planner','administratie','uitvoerder']); a=p.parse_args(); init()

@@ -54,3 +54,6 @@ jobs:
 
           print("JAVASCRIPT_SYNTAX=PASS")
           PY
+
+      - name: Validate external JavaScript
+        run: find server/static -type f -name '*.js' -exec node --check {} \;
