@@ -58,7 +58,7 @@ ROLE_SCREEN_DEFAULTS={
 }
 SCREEN_ENDPOINTS={
  'expenses':{
-  'expenses_read','expenses_save','expenses_receipt_write',
+  'expenses_read','expenses_save','expenses_receipt_write','expenses_ocr',
   'expenses_receipt_read','expenses_submit','expenses_review',
   'expenses_paid','expenses_totals'
  },
@@ -77,7 +77,7 @@ FUNCTIONS={
   'view':('Declaraties bekijken',(
       'expenses_read','expenses_receipt_read','expenses_totals')),
   'edit':('Declaraties invoeren',(
-      'expenses_save','expenses_receipt_write')),
+      'expenses_save','expenses_receipt_write','expenses_ocr')),
   'submit':('Declaraties indienen',('expenses_submit',)),
   'approve':('Declaraties beoordelen',('expenses_review',)),
   'payment':('Declaraties betaald registreren',('expenses_paid',))
@@ -1906,7 +1906,7 @@ from expenses import register as register_expenses
 register_expenses(app,db,auth,payload)
 
 RESTRICTABLE.update({
- 'expenses_read','expenses_save','expenses_receipt_write',
+ 'expenses_read','expenses_save','expenses_receipt_write','expenses_ocr',
  'expenses_receipt_read','expenses_submit','expenses_review',
  'expenses_paid','expenses_totals'
 })

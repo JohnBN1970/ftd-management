@@ -219,6 +219,22 @@ def main():
             panel.get_by_label('Bon fotograferen of toevoegen',exact=True).set_input_files({
                 'name':'bon.pdf','mimeType':'application/pdf','buffer':b'%PDF-1.4 test'
             })
+            page.route('**/expenses/ocr', lambda route: route.fulfill(json={
+                'supplier':'OCR testwinkel','day':'2025-12-09','total_cents':1250,
+                'vat_cents':217,'review_required':True
+            }))
+            panel.get_by_role('button',name='Bon uitlezen',exact=True).click()
+            from playwright.sync_api import expect
+            expect(panel.get_by_label('Leverancier / locatie',exact=True)).to_have_value('OCR testwinkel')
+            expect(panel.get_by_label('Btw-bedrag volgens bon (€)',exact=True)).to_have_value('2.17')
+            review=panel.get_by_label('Ik heb de herkende bongegevens gecontroleerd',exact=True)
+            expect(review).to_be_visible()
+            assert not review.is_checked()
+            panel.get_by_role('button',name='Indienen',exact=True).click()
+            with ftd.db() as conn:
+                assert not conn.execute("SELECT 1 FROM expenses WHERE description='Parkeren browsertest'").fetchone()
+            review.check()
+            page.unroute('**/expenses/ocr')
             panel.get_by_role('button',name='Indienen',exact=True).click()
             panel.get_by_text('Parkeren browsertest',exact=True).wait_for()
             with ftd.db() as conn:

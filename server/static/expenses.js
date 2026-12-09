@@ -215,12 +215,43 @@ async function showExpenses(){
    return {mime:blob.type,data};
   }
 
+  const ocrStatus=make('small',f,'');
+  const review=field(f,'Ik heb de herkende bongegevens gecontroleerd','checkbox');
+  review.parentElement.hidden=true;
+  let ocrUsed=false;
+  receipt.addEventListener('change',()=>{
+   if(ocrUsed)review.checked=false;
+  });
+  btn(f,'Bon uitlezen',async()=>{
+   if(!project.value)throw Error('Selecteer eerst een project.');
+   if(!receipt.files[0])throw Error('Voeg eerst een bon toe.');
+   const file=receipt.files[0];
+   ocrStatus.textContent='Bon wordt uitgelezen...';
+   try{
+    const attachment=await prepareReceipt(file);
+    const result=await api('/expenses/ocr',{...attachment,work:Number(project.value)});
+    if(receipt.files[0]!==file||!f.isConnected)return;
+    if(result.supplier)supplier.value=result.supplier;
+    if(result.day)day.value=result.day;
+    if(Number.isInteger(result.total_cents))total.value=(result.total_cents/100).toFixed(2);
+    if(Number.isInteger(result.vat_cents))vat.value=(result.vat_cents/100).toFixed(2);
+    calculate();
+    ocrUsed=true;
+    review.parentElement.hidden=false;
+    review.checked=false;
+    ocrStatus.textContent='Controleer alle herkende gegevens en vul ontbrekende velden aan.';
+   }catch(e){
+    ocrStatus.textContent='Bon niet uitgelezen. Handmatige invoer blijft mogelijk.';
+    throw e;
+   }
+  });
   let saved=record;
   let receiptReady=!!record?.has_receipt;
   let busy=false;
 
   async function save(submit){
    if(busy||!f.reportValidity())return;
+   if(submit&&ocrUsed&&!review.checked)throw Error('Controleer eerst de herkende bongegevens.');
    busy=true;
    for(const b of f.querySelectorAll('button'))b.disabled=true;
 

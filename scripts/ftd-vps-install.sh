@@ -25,6 +25,14 @@ tr '\0' '\n' <"/proc/$pid/environ" | grep -Fx "FTD_DB=$db" >/dev/null
 ss -Hlnt '( sport = :8765 )' | awk '$4!="127.0.0.1:8765"{exit 1} END{if(NR!=1)exit 1}'
 test -f "$db"
 for tool in iptables curl runuser; do command -v "$tool" >/dev/null; done
+# Provision OCR before stopping the application; package failures leave FTD running.
+if ! command -v tesseract >/dev/null || ! command -v pdftoppm >/dev/null || ! tesseract --list-langs 2>/dev/null | grep -Fx nld >/dev/null || ! tesseract --list-langs 2>/dev/null | grep -Fx eng >/dev/null; then
+ apt-get update
+ DEBIAN_FRONTEND=noninteractive apt-get install -y tesseract-ocr tesseract-ocr-nld tesseract-ocr-eng poppler-utils
+fi
+command -v pdftoppm >/dev/null
+tesseract --list-langs | grep -Fx nld
+tesseract --list-langs | grep -Fx eng
 backup=$(mktemp -d "$root/auto-release.XXXXXXXX")
 echo "$old" >"$backup/previous-sha"
 systemctl cat "$unit" >"$backup/service.conf"
