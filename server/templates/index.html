@@ -1262,24 +1262,25 @@ if(path==='/hours'){
   demand.style.color=assignedHours<demandHours?'#8a6d00':assignedHours>demandHours?'#b42318':'#16703a';
  }
  const cells=[];const totals=[];const workGroups=new Map();const pairs=new Map();for(const r of [...roster,...rows])if(days.includes(r.day)&&(!ws.value||String(r.work)===ws.value)&&people.some(p=>p.id===r.person)&&works.some(w=>w.id===r.work))pairs.set(r.person+'/'+r.work,r);for(const [key,pair] of extraPairs)if(!ws.value||String(pair.work)===ws.value)pairs.set(key,pair);const assigned=role==='uitvoerder'?people:people.filter(p=>[...pairs.values()].some(r=>r.person===p.id));if(!assigned.length)node('p',role==='uitvoerder'?'Voeg een medewerker en werk toe.':'Geen medewerkers ingepland. Voeg hieronder een medewerker en werk toe.',out);const selected=employee.value||(role==='uitvoerder'&&supervisorView==='person'&&supervisorEntry.id?String(supervisorEntry.id):'');employee.replaceChildren();const all=node('option',role==='uitvoerder'?'Alle medewerkers':'Alle ingeplande medewerkers',employee);all.value='';for(const p of assigned){const o=node('option',p.name,employee);o.value=p.id}employee.value=assigned.some(p=>String(p.id)===selected)?selected:'';if(role==='uitvoerder'){ws.hidden=supervisorView==='person';employee.hidden=supervisorView==='work';}for(const pair of [...pairs.values()].sort((a,b)=>a.work-b.work||a.person-b.person).filter(r=>!employee.value||String(r.person)===employee.value)){const p=people.find(p=>p.id===pair.person),work=pair.work;const tr=node('tr',undefined,t);node('th',p.name,tr);node('td',works.find(w=>w.id===work).name,tr);const line=[];for(const day of days){const old=rows.find(r=>r.work===work&&r.person===p.id&&r.day===day);const td=node('td',undefined,tr);const i=node('input',undefined,td);i.type='number';i.min=0;i.max=24;i.step='.25';i.value=old?.hours??'';const planned=roster.find(r=>r.person===p.id&&r.work===work&&r.day===day)?.planned??0;const pi=node('input',undefined,td);pi.type='number';pi.min=0;pi.max=24;pi.step='.25';pi.value=planned;pi.title='Geplande inzet (uren)';pi.setAttribute('aria-label','Geplande uren '+day);pi.style.width='64px';pi.style.display=entryMode==='plan'?'':'none';i.style.display=entryMode==='actual'?'':'none';if(entryMode==='actual'&&planned>0){i.placeholder=String(planned);i.title='Werkelijk invullen · planning '+planned+' uur'}pi.disabled=!planner()||lockState.status==='closed';i.title='Werkelijke uren '+day;i.setAttribute('aria-label','Werkelijke uren '+day);i.style.width='64px';pi.oninput=()=>{planDirty=true;recalc()};i.disabled=lockState.status==='closed'||role==='planner'||(old&&(old.status!=='open'||old.invoiced||old.owner!==accountName));if(old&&!old.invoiced&&lockState.status!=='closed'&&entryMode==='actual'){
- if(old.status==='open'&&(old.owner===accountName||role==='directie')&&moduleRights.hours?.delete&&!denied.includes('delete_hour_record')){
-  const del=button(td,'×',async()=>{
+ if(['open','submitted','approved'].includes(old.status)&&(role==='directie'||(old.status==='open'&&old.owner===accountName))&&moduleRights.hours?.delete&&!denied.includes('delete_hour_record')){
+  const del=button(td,'Verwijderen',async()=>{
    if(confirm('Verwijder '+old.hours+' uur van '+p.name+' op '+day+'?'))
     await changeHours('/hours/records/'+old.id+'/delete',{...old,expected:old.hours});
   });
   del.setAttribute('aria-label','Uren verwijderen '+day);
- }else if(role==='directie'&&['submitted','approved'].includes(old.status)){
-  button(td,'Corrigeren',async()=>{
+ }
+ if(role==='directie'&&['open','submitted','approved'].includes(old.status)){
+  const correct=async()=>{
    const value=prompt('Gecorrigeerde uren voor '+p.name+' op '+day,String(old.hours));
    if(value===null||!value.trim())return;
    const hours=Number(value.replace(',','.'));
    if(!Number.isFinite(hours)||hours<0||hours>24)throw Error('Ongeldige uren');
-   const reason=prompt('Reden voor correctie. De uren worden opnieuw ter goedkeuring aangeboden.');
-   if(reason?.trim())await changeHours('/hours/records/'+old.id+'/correct',{...old,expected:old.hours,hours,reason});
-  });
+   await changeHours('/hours/records/'+old.id+'/correct',{...old,expected:old.hours,hours});
+  };
+  button(td,'Corrigeren',correct);
  }
 } const cell={i,pi,old,person:p.id,day,work,planned};cells.push(cell);line.push(cell)}const plannedTotal=node('td','0',tr),total=node('td','0',tr),difference=node('td','0',tr);plannedTotal.hidden=difference.hidden=role==='uitvoerder';if(rateMode&&role==='directie'){const r=rates.find(x=>x.person===p.id);const euro=v=>v==null?'—':new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(v/100);for(const v of [r?.original_cost_cents,r?.ftd_buy_cents,r?.customer_sell_cents,r?.supplier_margin_cents,r?.ftd_margin_cents,r?.total_margin_cents])node('td',euro(v),tr);button(node('td',undefined,tr),'Instellen',async()=>{const value=prompt('FTD-inkoop per uur',r?.ftd_buy_cents==null?'':String(r.ftd_buy_cents/100));if(value===null)return;if(!/^\\d+(?:[.,]\\d{1,2})?$/.test(value.trim()))throw Error('Ongeldig tarief');await api('/finance/rates',{person:p.id,ftd_buy:value.replace(',','.')});await show('/hours','Uren')})}const records=line.map(c=>c.old).filter(Boolean);
- if(role==='directie'&&entryMode==='actual'&&lockState.status!=='closed'&&records.length&&records.every(r=>r.status==='open'&&!r.invoiced)){
+ if(role==='directie'&&entryMode==='actual'&&lockState.status!=='closed'&&records.length&&moduleRights.hours?.delete&&!denied.includes('delete_hour_record')&&records.every(r=>['open','submitted','approved'].includes(r.status)&&!r.invoiced)){
   button(node('td',undefined,tr),'Regel verwijderen',async()=>{
    if(confirm('Alle '+records.length+' dagregistraties van '+p.name+' op dit werk in week '+week.value+' verwijderen?'))
     await changeHours('/hours/records/row/delete',{person:p.id,work,year:planningYear,week:Number(week.value),expected:records.map(r=>[r.id,r.day,r.hours,r.owner])});
