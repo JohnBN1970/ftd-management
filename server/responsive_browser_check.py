@@ -153,6 +153,22 @@ def main():
             with ftd.db() as conn:
                 assert conn.execute("SELECT status FROM hours WHERE person=101 AND work=101 AND day='2027-01-05'").fetchone()[0]=='submitted'
             assert not page.get_by_role('button',name='Uur vrijgeven',exact=True).count()
+            page.get_by_label('Weergave',exact=True).select_option('person')
+            page.get_by_label('Medewerker',exact=True).select_option('101')
+            page.get_by_label('Werkelijke uren 2027-01-05',exact=True).wait_for()
+            assert page.get_by_label('Werkelijke uren 2027-01-05',exact=True).input_value()=='7'
+            page.get_by_label('Weeknummer',exact=True).select_option('2')
+            page.wait_for_timeout(300)
+            page.once('dialog',lambda dialog: dialog.accept())
+            page.get_by_role('button',name='Vorige week kopiëren',exact=True).click()
+            page.wait_for_timeout(500)
+            with ftd.db() as conn:
+                copied=conn.execute("SELECT hours,status FROM hours WHERE person=101 AND work=101 AND day='2027-01-12'").fetchone()
+                assert copied and tuple(copied)==(7,'open')
+            page.get_by_label('Weergave',exact=True).select_option('work')
+            page.get_by_label('Werk',exact=True).select_option('101')
+            assert page.get_by_label('Werkelijke uren 2027-01-12',exact=True).input_value()=='7'
+
             page.close()
             browser.close()
     finally:
