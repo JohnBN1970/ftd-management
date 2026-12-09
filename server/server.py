@@ -37,6 +37,8 @@ def init():
    payload TEXT NOT NULL, updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
   install_invoice_draft_archive(c)
   c.execute("CREATE TABLE IF NOT EXISTS user_restrictions(name TEXT PRIMARY KEY REFERENCES users(name), denied TEXT NOT NULL DEFAULT '[]', person INTEGER REFERENCES people(id))")
+  from employee_scope import install
+  install(c)
   c.execute("CREATE TABLE IF NOT EXISTS role_screen_rights(role TEXT NOT NULL,screen TEXT NOT NULL,allowed INTEGER NOT NULL CHECK(allowed IN (0,1)),PRIMARY KEY(role,screen))")
   c.execute("CREATE TABLE IF NOT EXISTS role_function_rights(role TEXT NOT NULL,function TEXT NOT NULL,allowed INTEGER NOT NULL CHECK(allowed IN (0,1)),PRIMARY KEY(role,function))")
   c.execute("CREATE TABLE IF NOT EXISTS role_explicit_grants(role TEXT NOT NULL,function TEXT NOT NULL,PRIMARY KEY(role,function))")
