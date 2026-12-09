@@ -46,3 +46,28 @@ class ChainTest(ApiTest):
         post('/approve/'+str(ident),{},director)
         post('/work-access',dict(name='worker',work=1,enabled=False),director)
         self.assertEqual(self.client.get('/hours',headers=worker).json,[])
+
+    def test_multiple_employee_scope(self):
+        with server.db() as c:
+            c.executemany("INSERT INTO people(id,name) VALUES(?,?)",[(1,'A'),(2,'B'),(3,'C')])
+            c.executemany("INSERT INTO works(id,name) VALUES(?,?)",[(1,'Allowed'),(2,'Restricted')])
+        director=self.login('director')
+        planner=self.login('planner')
+        def post(path,data,h,status=200):
+            r=self.client.post(path,json=data,headers=h)
+            self.assertEqual(r.status_code,status,(path,r.get_data(as_text=True)))
+        for person,work in [(1,1),(2,1),(3,1),(1,2)]:
+            post('/assignments',dict(person=person,work=work,day='2027-01-04',planned=8,expected=0),planner)
+        post('/work-access',dict(name='worker',work=1,enabled=True),director)
+        def scope(mode,people):
+            post('/users/rights',dict(name='worker',denied=[],employee_scope=dict(mode=mode,people=people)),director)
+            return self.login('worker')
+        worker=scope('selected',[1,2])
+        for person,work,status in [(1,1,200),(2,1,200),(3,1,403),(1,2,403)]:
+            post('/hours',dict(person=person,work=work,day='2027-01-04',hours=8),worker,status)
+        self.assertEqual({r['person'] for r in self.client.get('/hours',headers=worker).json},{1,2})
+        worker=scope('all',[])
+        post('/hours',dict(person=3,work=1,day='2027-01-04',hours=8),worker)
+        worker=scope('none',[])
+        self.assertEqual(self.client.get('/hours',headers=worker).json,[])
+        post('/hours',dict(person=1,work=1,day='2027-01-05',hours=8),worker,403)
