@@ -534,7 +534,7 @@ def delete_hour_record(ident):
    require_editable_hour(c,old)
    if old['status'] not in ('open','submitted','approved'): abort(409)
    if u['role']!='directie' and (old['status']!='open' or old['owner']!=u['name']): abort(409)
-   if ident is not None and d.get('status')!=old['status']: abort(409)
+   if ident is not None and 'status' in d and d['status']!=old['status']: abort(409)
    if u['role']=='uitvoerder':
     from access import allowed
     if not employee_permits(c,u['name'],old['person']) or not allowed(c,u['name'],old['work'],old['person']): abort(403)
