@@ -224,3 +224,12 @@ main:has(.directie-hours-matrix){max-width:none}
 .directie-hours-matrix td button{margin:2px;padding:4px}
 .directie-hours-matrix .hour-delete{color:#a32121;font-weight:bold;min-width:28px}
 .directie-hours-matrix .hour-correct{display:block;font-size:11px}
+
+/* Projectdeclaraties: layout only; shared FTD controls and cards. */
+.expense-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:12px 0}
+.expense-form{max-width:760px;display:grid;gap:12px}
+.expense-form label{display:grid;gap:4px;min-width:0}
+.expense-types{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.expense-types input,.expense-types select{flex:1 1 180px;min-width:0}
+.expense-panel .expense-primary,.expense-panel .selected{background:#a62688;color:white;border-color:#a62688}
+@media(max-width:600px){.expense-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
