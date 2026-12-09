@@ -122,8 +122,7 @@ def main():
                 conn.execute("INSERT INTO works(id,name) VALUES(101,'Test werk')")
                 conn.execute("INSERT INTO work_access VALUES('supervisor-test',101)")
                 save(conn,'supervisor-test','all',[])
-                from assignments import assign
-                assign(conn,101,101,'2027-01-04',8,0,'browser-test')
+                # Deliberately no assignments: actual hours must not depend on planning.
             page=browser.new_page(viewport={"width":1440,"height":900})
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             page.locator('#login input[name=name]').fill('supervisor-test')
@@ -136,6 +135,9 @@ def main():
                 page.get_by_label('Jaar',exact=True).select_option('2027')
             if page.get_by_label('Weeknummer',exact=True).input_value()!='1':
                 page.get_by_label('Weeknummer',exact=True).select_option('1')
+            page.locator('#data select').nth(0).select_option('101')
+            page.locator('#data select').nth(1).select_option('101')
+            page.get_by_role('button',name='+ Toevoegen',exact=True).click()
             field=page.get_by_label('Werkelijke uren 2027-01-05',exact=True)
             field.wait_for()
             assert field.is_enabled()
@@ -151,6 +153,22 @@ def main():
             with ftd.db() as conn:
                 assert conn.execute("SELECT status FROM hours WHERE person=101 AND work=101 AND day='2027-01-05'").fetchone()[0]=='submitted'
             assert not page.get_by_role('button',name='Uur vrijgeven',exact=True).count()
+            page.get_by_label('Weergave',exact=True).select_option('person')
+            page.get_by_label('Medewerker',exact=True).select_option('101')
+            page.get_by_label('Werkelijke uren 2027-01-05',exact=True).wait_for()
+            assert page.get_by_label('Werkelijke uren 2027-01-05',exact=True).input_value()=='7'
+            page.get_by_label('Weeknummer',exact=True).select_option('2')
+            page.wait_for_timeout(300)
+            page.once('dialog',lambda dialog: dialog.accept())
+            page.get_by_role('button',name='Vorige week kopiëren',exact=True).click()
+            page.wait_for_timeout(500)
+            with ftd.db() as conn:
+                copied=conn.execute("SELECT hours,status FROM hours WHERE person=101 AND work=101 AND day='2027-01-12'").fetchone()
+                assert copied and tuple(copied)==(7,'open')
+            page.get_by_label('Weergave',exact=True).select_option('work')
+            page.get_by_label('Werk',exact=True).select_option('101')
+            assert page.get_by_label('Werkelijke uren 2027-01-12',exact=True).input_value()=='7'
+
             page.close()
             browser.close()
     finally:

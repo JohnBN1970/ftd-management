@@ -578,7 +578,7 @@ def hour(c,d,u):
  from access import allowed
  from hours_chain import record
  if u['role']=='uitvoerder' and not employee_permits(c,u['name'],d['person']): abort(403)
- if u['role']=='uitvoerder' and not allowed(c,u['name'],d['work'],d['person']): abort(403)
+ if u['role']=='uitvoerder' and not allowed(c,u['name'],d['work']): abort(403)
  record(c,d['person'],d['work'],d['day'],d['hours'],u['name'],d.get('expected'))
 @app.post('/hours')
 def hours_write(): return mutate(hour,('directie','administratie','uitvoerder'))
@@ -719,6 +719,8 @@ def assignments_write():
 def hours_people():
  u=auth()
  with db() as c:
+  if u['role']=='uitvoerder':
+   return jsonify([dict(r) for r in c.execute("SELECT p.id,p.name FROM people p JOIN record_state s ON s.module='people' AND s.record_id=p.id WHERE s.deleted=0 AND s.archived=0 AND "+employee_filter('p.id')+' ORDER BY p.name',(u['name'],u['name']))])
   return list_records(c,u,'people',['id','name'])
 
 @app.get('/hours/roster')
