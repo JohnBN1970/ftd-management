@@ -1762,7 +1762,11 @@ def users_manage():
    if not isinstance(rights,dict): abort(400)
    denied=rights.get('denied'); person=rights.get('person'); works=rights.get('works')
    if not isinstance(denied,list) or any(not isinstance(x,str) or x not in RESTRICTABLE for x in denied) or not isinstance(works,list) or any(type(x) is not int for x in works): abort(400)
-   if role=='uitvoerder' and person is None: return jsonify(error='Koppel de uitvoerder aan een medewerker'),400
+   from employee_scope import save
+   scope=rights.get('employee_scope',{'mode':'selected' if person is not None else 'none','people':[person] if person is not None else []})
+   if not isinstance(scope,dict): abort(400)
+   try: save(c,name,scope.get('mode') if role=='uitvoerder' else 'none',scope.get('people',[]) if role=='uitvoerder' else [])
+   except ValueError: abort(400)
    if person is not None and (role!='uitvoerder' or type(person) is not int or not c.execute('SELECT id FROM people WHERE id=?',(person,)).fetchone()): abort(400)
    if role!='uitvoerder' and works: abort(400)
    if any(not c.execute('SELECT id FROM works WHERE id=?',(w,)).fetchone() for w in works): abort(400)
@@ -1796,7 +1800,8 @@ RESTRICTABLE.update({
 @app.get('/users/rights')
 def user_rights_read():
  auth('directie')
- with db() as c: return jsonify([{'name':r['name'],'denied':json.loads(r['denied']),'person':r['person']} for r in c.execute('SELECT * FROM user_restrictions')])
+ from employee_scope import read
+ with db() as c: return jsonify([{'name':r['name'],'denied':json.loads(r['denied']),'person':r['person'],'employee_scope':read(c,r['name'])} for r in c.execute('SELECT * FROM user_restrictions')])
 @app.post('/users/rights')
 def user_rights_write():
  u=auth('directie'); d=payload(); name=d.get('name'); denied=d.get('denied'); person=d.get('person')
