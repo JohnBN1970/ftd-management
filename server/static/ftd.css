@@ -242,3 +242,49 @@ main:has(.directie-hours-matrix){max-width:none}
 #expense-panel .expense-receipt-preview:empty{display:none}
 #expense-panel .expense-receipt-preview img,#expense-panel .expense-receipt-preview iframe{display:block;width:100%;height:440px;object-fit:contain;border:0;transform-origin:center}
 @media(max-width:767px){#expense-panel .expense-receipt-workspace{grid-template-columns:minmax(0,1fr)}#expense-panel .expense-receipt-preview img,#expense-panel .expense-receipt-preview iframe{height:320px}}
+
+/* Receipt preview transforms */
+#expense-panel .receipt-zoom-2.receipt-rotate-0{transform:rotate(0deg) scale(0.5)}
+#expense-panel .receipt-zoom-2.receipt-rotate-90{transform:rotate(90deg) scale(0.5)}
+#expense-panel .receipt-zoom-2.receipt-rotate-180{transform:rotate(180deg) scale(0.5)}
+#expense-panel .receipt-zoom-2.receipt-rotate-270{transform:rotate(270deg) scale(0.5)}
+#expense-panel .receipt-zoom-3.receipt-rotate-0{transform:rotate(0deg) scale(0.75)}
+#expense-panel .receipt-zoom-3.receipt-rotate-90{transform:rotate(90deg) scale(0.75)}
+#expense-panel .receipt-zoom-3.receipt-rotate-180{transform:rotate(180deg) scale(0.75)}
+#expense-panel .receipt-zoom-3.receipt-rotate-270{transform:rotate(270deg) scale(0.75)}
+#expense-panel .receipt-zoom-4.receipt-rotate-0{transform:rotate(0deg) scale(1)}
+#expense-panel .receipt-zoom-4.receipt-rotate-90{transform:rotate(90deg) scale(1)}
+#expense-panel .receipt-zoom-4.receipt-rotate-180{transform:rotate(180deg) scale(1)}
+#expense-panel .receipt-zoom-4.receipt-rotate-270{transform:rotate(270deg) scale(1)}
+#expense-panel .receipt-zoom-5.receipt-rotate-0{transform:rotate(0deg) scale(1.25)}
+#expense-panel .receipt-zoom-5.receipt-rotate-90{transform:rotate(90deg) scale(1.25)}
+#expense-panel .receipt-zoom-5.receipt-rotate-180{transform:rotate(180deg) scale(1.25)}
+#expense-panel .receipt-zoom-5.receipt-rotate-270{transform:rotate(270deg) scale(1.25)}
+#expense-panel .receipt-zoom-6.receipt-rotate-0{transform:rotate(0deg) scale(1.5)}
+#expense-panel .receipt-zoom-6.receipt-rotate-90{transform:rotate(90deg) scale(1.5)}
+#expense-panel .receipt-zoom-6.receipt-rotate-180{transform:rotate(180deg) scale(1.5)}
+#expense-panel .receipt-zoom-6.receipt-rotate-270{transform:rotate(270deg) scale(1.5)}
+#expense-panel .receipt-zoom-7.receipt-rotate-0{transform:rotate(0deg) scale(1.75)}
+#expense-panel .receipt-zoom-7.receipt-rotate-90{transform:rotate(90deg) scale(1.75)}
+#expense-panel .receipt-zoom-7.receipt-rotate-180{transform:rotate(180deg) scale(1.75)}
+#expense-panel .receipt-zoom-7.receipt-rotate-270{transform:rotate(270deg) scale(1.75)}
+#expense-panel .receipt-zoom-8.receipt-rotate-0{transform:rotate(0deg) scale(2)}
+#expense-panel .receipt-zoom-8.receipt-rotate-90{transform:rotate(90deg) scale(2)}
+#expense-panel .receipt-zoom-8.receipt-rotate-180{transform:rotate(180deg) scale(2)}
+#expense-panel .receipt-zoom-8.receipt-rotate-270{transform:rotate(270deg) scale(2)}
+#expense-panel .receipt-zoom-9.receipt-rotate-0{transform:rotate(0deg) scale(2.25)}
+#expense-panel .receipt-zoom-9.receipt-rotate-90{transform:rotate(90deg) scale(2.25)}
+#expense-panel .receipt-zoom-9.receipt-rotate-180{transform:rotate(180deg) scale(2.25)}
+#expense-panel .receipt-zoom-9.receipt-rotate-270{transform:rotate(270deg) scale(2.25)}
+#expense-panel .receipt-zoom-10.receipt-rotate-0{transform:rotate(0deg) scale(2.5)}
+#expense-panel .receipt-zoom-10.receipt-rotate-90{transform:rotate(90deg) scale(2.5)}
+#expense-panel .receipt-zoom-10.receipt-rotate-180{transform:rotate(180deg) scale(2.5)}
+#expense-panel .receipt-zoom-10.receipt-rotate-270{transform:rotate(270deg) scale(2.5)}
+#expense-panel .receipt-zoom-11.receipt-rotate-0{transform:rotate(0deg) scale(2.75)}
+#expense-panel .receipt-zoom-11.receipt-rotate-90{transform:rotate(90deg) scale(2.75)}
+#expense-panel .receipt-zoom-11.receipt-rotate-180{transform:rotate(180deg) scale(2.75)}
+#expense-panel .receipt-zoom-11.receipt-rotate-270{transform:rotate(270deg) scale(2.75)}
+#expense-panel .receipt-zoom-12.receipt-rotate-0{transform:rotate(0deg) scale(3)}
+#expense-panel .receipt-zoom-12.receipt-rotate-90{transform:rotate(90deg) scale(3)}
+#expense-panel .receipt-zoom-12.receipt-rotate-180{transform:rotate(180deg) scale(3)}
+#expense-panel .receipt-zoom-12.receipt-rotate-270{transform:rotate(270deg) scale(3)}
