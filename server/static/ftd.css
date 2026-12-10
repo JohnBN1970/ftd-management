@@ -242,7 +242,11 @@ main:has(#expense-panel){max-width:none}
 #expense-panel .expense-dropzone{min-height:clamp(110px,22vh,220px);width:100%;margin:0;border:2px dashed #94a3b8;border-radius:10px;background:transparent;color:inherit;white-space:normal}
 #expense-panel .expense-receipt-preview{overflow:auto;min-width:0;background:#e5e7eb;border-radius:8px}
 #expense-panel .expense-receipt-preview:empty{display:none}
-#expense-panel .expense-receipt-preview img,#expense-panel .expense-receipt-preview iframe{display:block;width:100%;height:clamp(440px,65vh,900px);object-fit:contain;border:0;transform-origin:center}
+#expense-panel .expense-receipt-pane:has(.expense-receipt-preview:not(:empty)) .expense-dropzone{min-height:44px}
+#expense-panel .expense-form label.expense-ocr-review{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:8px;cursor:pointer}
+#expense-panel .expense-ocr-review input[type=checkbox]{grid-column:1;grid-row:1;width:18px;height:18px;margin:0}
+#expense-panel .expense-ocr-review span{grid-column:2;grid-row:1}
+#expense-panel .expense-receipt-preview img,#expense-panel .expense-receipt-preview iframe{display:block;width:100%;height:clamp(440px,75vh,1000px);object-fit:contain;border:0;transform-origin:center}
 @media(max-width:767px){#expense-panel .expense-receipt-workspace{grid-template-columns:minmax(0,1fr)}#expense-panel .expense-receipt-preview img,#expense-panel .expense-receipt-preview iframe{height:320px}}
 
 /* Receipt preview transforms */

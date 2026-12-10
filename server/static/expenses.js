@@ -194,11 +194,13 @@ async function showExpenses(){
    if(previewUrl)URL.revokeObjectURL(previewUrl);
    previewUrl=URL.createObjectURL(blob);
    preview.replaceChildren();
-   const item=make(blob.type==='application/pdf'?'iframe':'img',preview);
-   item.src=previewUrl;
+   const isPdf=blob.type==='application/pdf';
+   const item=make(isPdf?'iframe':'img',preview);
+   item.src=previewUrl+(isPdf?'#view=FitH&zoom=page-width':'');
    item.title='Bonvoorbeeld';
    item.setAttribute('alt','Bonvoorbeeld');
    rotation=0;zoom=1;
+   if(isPdf)return; // Native PDF toolbar handles zoom and page navigation.
    const controls=make('div',preview);
    controls.className='expense-types';
    for(const [label,change] of [['Vergroten',()=>zoom=Math.min(3,zoom+.25)],['Verkleinen',()=>zoom=Math.max(.5,zoom-.25)],['Draaien',()=>rotation+=90]]){
@@ -252,6 +254,7 @@ async function showExpenses(){
 
   const ocrStatus=make('small',left,'');
   const review=field(f,'Ik heb de herkende bongegevens gecontroleerd','checkbox');
+  review.parentElement.className='expense-ocr-review';
   review.parentElement.hidden=true;
   let ocrUsed=false;
   let reading=false,sequence=0;
@@ -276,7 +279,12 @@ async function showExpenses(){
     ocrUsed=true;
     review.parentElement.hidden=false;
     review.checked=false;
-    ocrStatus.textContent='Controleer alle herkende gegevens en vul ontbrekende velden aan.';
+    const missing=[];
+    if(!result.supplier)missing.push('leverancier');
+    if(!result.day)missing.push('datum');
+    if(!Number.isInteger(result.total_cents))missing.push('totaalbedrag');
+    if(!Number.isInteger(result.vat_cents))missing.push('btw-bedrag');
+    ocrStatus.textContent=missing.length?'Niet herkend: '+missing.join(', ')+'. Vul deze gegevens zelf in en controleer de bon.':'Controleer alle herkende gegevens.';
    }catch(e){
     ocrStatus.textContent='Bon niet uitgelezen. Handmatige invoer blijft mogelijk.';
    }finally{if(run===sequence)reading=false}
