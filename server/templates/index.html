@@ -429,6 +429,11 @@ const vat=node('select',undefined,node('label','BTW ',f));for(const v of ['21','
  };
  const samePayload=(saved,expected)=>JSON.stringify(canonical(Object.fromEntries(Object.keys(expected).map(key=>[key,saved[key]]))))===JSON.stringify(canonical(expected));
  let draftBusy=false;
+ const setDraftBusy=busy=>{
+  draftBusy=busy;layout.inert=busy;toolbar.inert=busy;draftsSection.inert=busy;
+  save.disabled=busy;saveDraftButton.disabled=busy;
+  f.setAttribute('aria-busy',String(busy));
+ };
  const persistDraft=async expected=>{
   const d={...expected};if(activeDraft!==null)d.id=activeDraft;
   const result=await api('/invoices/drafts',d);activeDraft=result.id;
@@ -441,8 +446,8 @@ const vat=node('select',undefined,node('label','BTW ',f));for(const v of ['21','
  };
  const saveDraftButton=button(toolbar,'Concept opslaan',async()=>{
   if(draftBusy)return;
-  draftBusy=true;saveDraftButton.disabled=true;save.disabled=true;
-  try{await persistDraft(draftData())}finally{draftBusy=false;saveDraftButton.disabled=false;save.disabled=false}
+  const expected=draftData();setDraftBusy(true);
+  try{await persistDraft(expected)}finally{setDraftBusy(false)}
  });
  const draftsSection=node('section',undefined,a);draftsSection.className='invoice-drafts';node('h3','Conceptfacturen',draftsSection);
  const draftRights=moduleRights.invoices||{};
@@ -588,10 +593,9 @@ const vat=node('select',undefined,node('label','BTW ',f));for(const v of ['21','
  };
 f.onsubmit=run(async e=>{
  e.preventDefault();if(draftBusy||!confirm(invoiceConfirmation()))return;
- draftBusy=true;save.disabled=true;saveDraftButton.disabled=true;
+ const expectedDraft=draftData();setDraftBusy(true);
  try{
  let result;
- const expectedDraft=draftData();
  const saved=drafts.find(d=>d.id===activeDraft);
  if(activeDraft!==null&&(!saved||saved.archived||saved.issued_number))throw Error('Dit concept is niet beschikbaar voor uitgifte.');
  if(!saved||!samePayload(saved,expectedDraft))await persistDraft(expectedDraft);
@@ -618,7 +622,7 @@ f.onsubmit=run(async e=>{
    ...draftLink,
    type:expectedDraft.type,
    customer:expectedDraft.customer,
-   work:+project.value,
+   work:expectedDraft.work,
    vat:expectedDraft.vat,
    g_percent:expectedDraft.g_percent,
    term:expectedDraft.term,
@@ -631,7 +635,7 @@ f.onsubmit=run(async e=>{
   ' definitief aangemaakt. Het concept is bewaard in de historie.',
   el('actions')
  );
- }finally{draftBusy=false;save.disabled=false;saveDraftButton.disabled=false}});
+ }finally{setDraftBusy(false)}});
  node('h3','Bestaande facturen',out);
  if(!issued.length)node('p','Nog geen facturen.',out);
  else {const table=node('table',undefined,out),head=node('tr',undefined,table);
