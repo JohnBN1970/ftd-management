@@ -97,8 +97,11 @@ def main():
                     elif path == '/invoices/manual':
                         data = req.post_data_json
                         issued_payloads.append(data)
-                        saved_drafts[-1].update(archived=1, issued_number='TEST001')
-                        route.fulfill(status=201, json={'number': 'TEST001'})
+                        number = f'TEST{len(issued_payloads):03d}'
+                        draft = next(d for d in saved_drafts if d['id'] == data['draft_id'])
+                        assert not draft['archived']
+                        draft.update(archived=1, issued_number=number)
+                        route.fulfill(status=201, json={'number': number})
                     else:
                         route.continue_()
                 invoice_pattern = '**/*'
@@ -128,7 +131,7 @@ def main():
                 editor.get_by_label('Tarief', exact=True).fill('50')
                 page.once('dialog', lambda dialog: dialog.accept())
                 editor.get_by_role('button', name='Factuur maken', exact=True).click()
-                page.get_by_text('Factuur TEST001 definitief aangemaakt.', exact=False).wait_for()
+                page.get_by_text('Factuur TEST002 definitief aangemaakt.', exact=False).wait_for()
                 assert len(issued_payloads) == 2
                 assert issued_payloads[1]['draft_id'] == 2
                 page.unroute(invoice_pattern, invoice_route)
