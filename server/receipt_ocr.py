@@ -23,13 +23,29 @@ def _amounts(line):
     return [int(m[1].replace(".", "").replace(",", "")) for m in _AMOUNT.finditer(line)]
 
 def extract_fields(text):
-    lines = [s.strip() for s in text.splitlines() if s.strip()]
-    result = {"supplier": lines[0][:250] if lines else "", "review_required": True}
+    raw_lines = [s.rstrip() for s in text.splitlines() if s.strip()]
+    lines = [s.strip() for s in raw_lines]
+    # A heavily right-indented first text block can be the recipient of a
+    # hybrid PDF whose issuer is printed in an image. Do not treat it as seller.
+    supplier = ""
+    if raw_lines and len(raw_lines[0]) - len(raw_lines[0].lstrip()) < 16:
+        for line in lines[:8]:
+            if re.search(r"\b(?:factuur|invoice|bon|receipt|klant|debiteur)\b", line, re.I) or re.match(r"\d|(?:www\.|https?:)", line, re.I):
+                break
+            if re.search(r"\b(?:b\.?\s*v\.?|n\.?\s*v\.?|v\.?\s*o\.?\s*f\.?|ltd|gmbh)\b", line, re.I):
+                supplier = line[:250]
+                break
+        if not supplier and not re.search(r"\b(?:factuur|invoice|bon|receipt|klant|debiteur)\b", lines[0], re.I):
+            supplier = lines[0][:250]
+    result = {"supplier": supplier, "review_required": True}
     dates = []
     gross = []
     generic = []
     vat = []
     tax_rows = []
+    net_totals = []
+    tax_bases = []
+    paid_totals = []
     for index, line in enumerate(lines):
         match = re.search(r"\b(\d{1,2})[-/.](\d{1,2})[-/.](20\d{2})\b", line)
         if match:
@@ -39,6 +55,20 @@ def extract_fields(text):
                     dates.append((bool(re.search(r"\bfactuurdatum\b", line, re.I)), d.isoformat()))
             except ValueError:
                 pass
+
+        # Explicit VAT-base rows (e.g. 21.00 % BTW over base tax) carry
+        # two different monetary values. Only use the stated tax, not a rate guess.
+        tax_detail = re.search(r"^\d{1,2}(?:[.,]\d+)?\s*%\s*(?:b\.?t\.?w\.?|vat)\s*(?:over|on)\b", line, re.I)
+        if tax_detail:
+            detail = _amounts(line[tax_detail.end():])
+            if len(detail) == 2:
+                tax_bases.append((detail[0], detail[1]))
+            continue
+        paid = re.search(r"\b(?:reeds betaald|totaal betaald|paid in full)\b", line, re.I)
+        if paid:
+            amounts = _amounts(line[paid.end():])
+            if len(amounts) == 1:
+                paid_totals.append(amounts[0])
 
         # A totals table can put headings on one line and values on the next.
         labels = list(_LABEL.finditer(line))
@@ -52,6 +82,8 @@ def extract_fields(text):
                         gross.append(amount)
                     elif label.lastgroup in ("vat", "tax_column"):
                         vat.append(amount)
+                    elif label.lastgroup == "net":
+                        net_totals.append(amount)
             continue
 
         for i, label in enumerate(labels):
@@ -67,6 +99,8 @@ def extract_fields(text):
                 gross.append(candidates[0])
             elif label.lastgroup == "vat":
                 vat.append(candidates[0])
+            elif label.lastgroup == "net" and re.search(r"excl", label.group(), re.I):
+                net_totals.append(candidates[0])
             elif label.lastgroup == "tax_column" and label.start() == 0:
                 tax_rows.append(candidates[0])
 
@@ -74,12 +108,29 @@ def extract_fields(text):
             generic.extend(values)
     if dates:
         result["day"] = next((day for preferred, day in dates if preferred), dates[0][1])
+    # Reconcile a stated net total with explicit VAT amounts. Multiple
+    # rates are accepted only if their bases add up to the net total.
+    net = net_totals[0] if net_totals and len(set(net_totals)) == 1 else None
+    taxes = vat or tax_rows
+    tax = taxes[0] if taxes and len(set(taxes)) == 1 and (vat or len(tax_rows) == 1) else None
+    if tax_bases and net is not None and sum(base for base, _ in tax_bases) == net:
+        detailed_tax = sum(amount for _, amount in tax_bases)
+        if not taxes or tax == detailed_tax:
+            tax = detailed_tax
+        else:
+            tax = None
     totals = gross or generic
+    if net is not None and tax is not None:
+        calculated = net + tax
+        if not totals and (not paid_totals or all(amount <= calculated for amount in paid_totals)):
+            totals = [calculated]
+        elif totals and all(amount == calculated or amount + sum(set(paid_totals)) == calculated for amount in totals):
+            totals = [calculated]
     if len(set(totals)) == 1 and 0 < totals[0] <= 10000000:
         result["total_cents"] = totals[0]
-    taxes = vat or tax_rows
-    if len(set(taxes)) == 1 and (vat or len(tax_rows) == 1) and 0 <= taxes[0] <= result.get("total_cents", -1):
-        result["vat_cents"] = taxes[0]
+    if tax is not None and 0 <= tax <= result.get("total_cents", -1):
+        if net is None or net + tax == result["total_cents"]:
+            result["vat_cents"] = tax
     return result
 
 def recognize_receipt(data, mime):
@@ -104,7 +155,7 @@ def recognize_receipt(data, mime):
             except (subprocess.SubprocessError, OSError):
                 pass
         if not shutil.which("tesseract"):
-            if native.get("supplier"):
+            if native.get("supplier") or native.get("total_cents"):
                 return native
             raise RuntimeError("OCR is nog niet beschikbaar op deze server.")
         if mime == "application/pdf":
@@ -115,7 +166,7 @@ def recognize_receipt(data, mime):
             source = target.with_suffix(".png")
         output = subprocess.run(["tesseract", str(source), "stdout", "-l", "nld+eng", "--psm", "6"], check=True, timeout=25, capture_output=True)
         scanned = extract_fields(output.stdout.decode("utf-8", errors="replace"))
-        if native.get("supplier"):
+        if native:
             # Never combine conflicting recognized totals or tax amounts.
             for key in ("supplier", "day"):
                 if not native.get(key) and scanned.get(key):
