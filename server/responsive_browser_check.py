@@ -47,6 +47,13 @@ def main():
                     "(el) => getComputedStyle(el).gridTemplateColumns.split(' ').length"
                 )
                 assert columns == (1 if width == 390 else 2 if width == 768 else 3)
+                field = page.locator('#data input').first
+                assert field.evaluate("(e) => getComputedStyle(e).borderRadius") == '9px'
+                field.focus()
+                assert field.evaluate("(e) => getComputedStyle(e).borderTopColor") == 'rgb(166, 38, 136)'
+                field.evaluate("(e) => { e.disabled = true }")
+                assert field.evaluate("(e) => getComputedStyle(e).cursor") == 'not-allowed'
+
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 assert not errors, errors
                 page.reload()
