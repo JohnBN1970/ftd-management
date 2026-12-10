@@ -216,3 +216,39 @@ class ExpenseTest(unittest.TestCase):
         self.assertEqual(self.client.get(
             '/expenses',headers=worker
         ).status_code,403)
+
+    def test_management_exposes_expense_rights(self):
+        director = self.login('director')
+        html = self.client.get('/').get_data(as_text=True)
+        self.assertIn("screens=[['expenses','Declaraties']", html)
+        self.assertIn("['Declaraties invoeren',['expenses_save','expenses_receipt_write','expenses_ocr']]", html)
+        self.assertIn("moduleRights.expenses?.view!==false", html)
+        rights = self.client.get('/roles/functions', headers=director).json
+        self.assertEqual(set(rights['labels']['expenses']),
+                         {'view','edit','submit','approve','payment'})
+        self.assertTrue(rights['rights']['uitvoerder']['expenses']['edit'])
+        self.assertFalse(rights['rights']['uitvoerder']['expenses']['approve'])
+
+    def test_expense_function_denial_is_enforced(self):
+        director = self.login('director')
+        worker = self.login('worker')
+        path = self.create(worker)
+        self.receipt(path, worker)
+        for operation, endpoint, data in (
+            ('edit', '/expenses/save', self.data()),
+            ('submit', path+'/submit', {'revision':2}),
+        ):
+            self.assertEqual(self.client.post('/roles/functions',
+                headers=director, json={'role':'uitvoerder',
+                'screen':'expenses','function':operation,
+                'allowed':False}).status_code, 200)
+            worker = self.login('worker')
+            self.assertEqual(self.client.post(endpoint, headers=worker,
+                json=data).status_code, 403)
+        self.assertEqual(self.client.post('/roles/functions',
+            headers=director, json={'role':'uitvoerder',
+            'screen':'expenses','function':'view',
+            'allowed':False}).status_code, 200)
+        worker = self.login('worker')
+        self.assertEqual(self.client.get('/expenses',headers=worker).status_code,403)
+        self.assertEqual(self.client.get(path+'/receipt',headers=worker).status_code,403)
