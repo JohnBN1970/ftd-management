@@ -885,26 +885,36 @@ def invoice_hours_preview():
    return jsonify(preview(c,work,week,year))
  except (ValueError,TypeError,KeyError,OverflowError): abort(400)
 
+class InvoiceDocumentError(RuntimeError):
+ pass
+
+def archive_issued_invoice(c,number):
+ from documents import archive
+ try:
+  archive(c,number)
+ except Exception as exc:
+  app.logger.exception('Factuur-PDF archiveren mislukt voor %s',number)
+  raise InvoiceDocumentError('Factuur-PDF kon niet worden gemaakt. Controleer bedrijfsgegevens en logo. Factuur niet uitgegeven; concept blijft behouden.') from exc
+
 @app.post('/invoices')
 def invoice_issue():
  u=auth('directie','administratie'); d=payload()
  from billing import issue
- from documents import archive
  try:
   with db() as c:
    c.execute('BEGIN IMMEDIATE')
    ident=check_invoice_draft(c,d,u['name'])
    result=issue(c,d['work'],d['week'],u['name'],d['expected_ids'],d.get('year',2027),d.get('commercial_lines'),d.get('g_percent'))
-   archive(c,result['number'])
+   archive_issued_invoice(c,result['number'])
    complete_invoice_draft(c,ident,result['number'],u['name'])
  except (ValueError,TypeError,KeyError,sqlite3.IntegrityError): abort(400)
+ except InvoiceDocumentError as exc: return jsonify(error=str(exc)),409
  except RuntimeError: abort(409)
  return jsonify(result)
 @app.post('/invoices/manual')
 def manual_invoice_issue():
  u=auth('directie','administratie'); d=payload()
  from manual_invoice import issue_manual
- from documents import archive
  try:
   with db() as c:
    c.execute('BEGIN IMMEDIATE')
@@ -912,9 +922,10 @@ def manual_invoice_issue():
    if ident is None:
     abort(409,description='Een opgeslagen factuurconcept is verplicht')
    result=issue_manual(c,d,u['name'])
-   archive(c,result['number'])
+   archive_issued_invoice(c,result['number'])
    complete_invoice_draft(c,ident,result['number'],u['name'])
  except (ValueError,TypeError,KeyError,OverflowError,sqlite3.IntegrityError): abort(400)
+ except InvoiceDocumentError as exc: return jsonify(error=str(exc)),409
  except RuntimeError: abort(409)
  return jsonify(result),201
 
