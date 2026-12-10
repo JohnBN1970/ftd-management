@@ -108,3 +108,49 @@ def work_progress(c,year,hours_per_week=40):
   v[1]+=r['n'];v[2]+=r['approved']
  names=dict(c.execute('SELECT id,name FROM works'))
  return [dict(work=w,name=names.get(w,str(w)),week=k,planned=v[0],booked=v[1],approved=v[2]) for (w,k),v in sorted(rows.items())]
+
+
+def dashboard_agenda(c, today=None):
+    """Upcoming dated workforce assignments and unpaid invoice deadlines."""
+    today = today or date.today()
+    end = today + timedelta(days=13)
+    rows = [dict(r, kind='planning') for r in c.execute("""
+        SELECT a.day, w.name AS title, COUNT(DISTINCT a.person) AS people,
+               SUM(a.planned) AS hours
+        FROM assignments a JOIN works w ON w.id=a.work
+        WHERE a.day BETWEEN ? AND ? AND a.planned>0
+        GROUP BY a.day,w.id,w.name ORDER BY a.day,w.name
+    """, (str(today), str(end)))]
+    for r in ledger(c, today):
+        if r['open_cents'] and str(today) <= r['due'] <= str(end):
+            rows.append(dict(day=r['due'], kind='invoice',
+                             title=r['number']+' · '+r['customer'],
+                             open_cents=r['open_cents']))
+    return sorted(rows, key=lambda r: (r['day'], r['kind'], r['title']))
+
+
+def dashboard_financial_year(c, year, today=None):
+    """Calendar-year invoiced revenue and known direct costs; not net profit."""
+    today = today or date.today()
+    start, end = f'{year}-01-01', min(f'{year}-12-31', today.isoformat())
+    revenue = sum(r['net_cents'] for r in ledger(c, today)
+                  if start <= r['issued'] <= end)
+    labor = c.execute("""
+        SELECT COALESCE(SUM(CASE WHEN h.status='approved'
+                   THEN h.hours*a.rate_cents ELSE 0 END),0) AS cost,
+               COALESCE(SUM(CASE WHEN h.status='approved' AND a.rate_cents IS NULL
+                   THEN h.hours ELSE 0 END),0) AS missing,
+               COALESCE(SUM(CASE WHEN h.status!='approved'
+                   THEN h.hours ELSE 0 END),0) AS pending
+        FROM hours h LEFT JOIN approved_hour_costs a ON a.hour_id=h.id
+        WHERE h.day BETWEEN ? AND ?
+    """, (start,end)).fetchone()
+    expenses = c.execute("""
+        SELECT COALESCE(SUM(total_cents-vat_cents),0)
+        FROM expenses WHERE status IN ('approved','paid') AND day BETWEEN ? AND ?
+    """, (start,end)).fetchone()[0]
+    cost = round(labor['cost']) if not labor['missing'] else None
+    return dict(year=year, revenue_cents=revenue,
+                labor_cost_cents=cost, expense_cost_cents=expenses,
+                missing_cost_hours=labor['missing'], pending_hours=labor['pending'],
+                result_cents=revenue-cost-expenses if cost is not None else None)
