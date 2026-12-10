@@ -76,6 +76,7 @@ def main():
                     page.locator('#nav-toggle').click()
                 saved_drafts = []
                 issued_payloads = []
+                pdf_requests = []
                 def invoice_route(route):
                     from urllib.parse import urlparse
                     req = route.request
@@ -102,6 +103,12 @@ def main():
                         assert not draft['archived']
                         draft.update(archived=1, issued_number=number)
                         route.fulfill(status=201, json={'number': number})
+                    elif path.endswith('/documents/invoice'):
+                        pdf_requests.append(path)
+                        if 'TEST002' in path and pdf_requests.count(path) == 1:
+                            route.fulfill(status=503, json={'error': 'PDF tijdelijk onbereikbaar'})
+                        else:
+                            route.fulfill(content_type='application/pdf', body=b'%PDF-1.4\n%%EOF\n')
                     else:
                         route.continue_()
                 invoice_pattern = '**/*'
@@ -122,7 +129,9 @@ def main():
                 page.get_by_text('Concept 1 opgeslagen', exact=True).wait_for()
                 assert editor.get_by_placeholder('Omschrijving').input_value() == 'Montage'
                 page.once('dialog', lambda dialog: dialog.accept())
-                editor.get_by_role('button', name='Factuur maken', exact=True).click()
+                with page.expect_download() as downloaded:
+                    editor.get_by_role('button', name='Factuur maken', exact=True).click()
+                assert downloaded.value.suggested_filename == 'Factuur-TEST001.pdf'
                 page.get_by_text('Factuur TEST001 definitief aangemaakt.', exact=False).wait_for()
                 assert issued_payloads[0]['draft_id'] == 1
                 assert issued_payloads[0]['expected_draft']['lines'][0]['description'] == 'Montage'
@@ -134,6 +143,12 @@ def main():
                 page.get_by_text('Factuur TEST002 definitief aangemaakt.', exact=False).wait_for()
                 assert len(issued_payloads) == 2
                 assert issued_payloads[1]['draft_id'] == 2
+                page.get_by_text('Factuur is definitief opgeslagen. PDF downloaden mislukt:', exact=False).wait_for()
+                with page.expect_download() as retry:
+                    page.get_by_role('button', name='Download factuur-PDF', exact=True).click()
+                assert retry.value.suggested_filename == 'Factuur-TEST002.pdf'
+                assert len(issued_payloads) == 2
+                assert len(pdf_requests) == 3
                 page.unroute(invoice_pattern, invoice_route)
                 assert not errors, errors
                 # Expenses must replace the invoice workspace, not overlay it.
