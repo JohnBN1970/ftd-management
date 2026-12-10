@@ -294,3 +294,13 @@ main:has(#expense-panel){max-width:none}
 #expense-panel .receipt-zoom-12.receipt-rotate-90{transform:rotate(90deg) scale(3)}
 #expense-panel .receipt-zoom-12.receipt-rotate-180{transform:rotate(180deg) scale(3)}
 #expense-panel .receipt-zoom-12.receipt-rotate-270{transform:rotate(270deg) scale(3)}
+
+/* Management dashboard: tasks and upcoming planning */
+.dashboard-operations{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+.dashboard-operations[hidden],.action-toolbar[hidden]{display:none}
+.dashboard-operations>.dashboard-panel{margin-top:0}
+.dashboard-agenda-item{border-bottom:1px solid #ececf0;padding:8px 0;overflow-wrap:anywhere}
+.dashboard-agenda-item p{margin:4px 0;font-size:14px}
+.dashboard-agenda-item button{font-size:12px;padding:4px 8px}
+.dashboard-operations h4{margin:16px 0 4px;color:#672056}
+@media(max-width:700px){.dashboard-operations{grid-template-columns:minmax(0,1fr)}}
