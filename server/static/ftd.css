@@ -227,7 +227,8 @@ main:has(.directie-hours-matrix){max-width:none}
 
 /* Projectdeclaraties: layout only; shared FTD controls and cards. */
 .expense-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:12px 0}
-.expense-form{max-width:760px;display:grid;gap:12px}
+main:has(#expense-panel){max-width:none}
+#expense-panel .expense-form{width:100%;max-width:none;min-width:0;display:grid;gap:12px;align-items:start}
 .expense-form label{display:grid;gap:4px;min-width:0}
 .expense-types{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
 .expense-types input,.expense-types select{flex:1 1 180px;min-width:0}
@@ -237,10 +238,11 @@ main:has(.directie-hours-matrix){max-width:none}
 /* Receipt workspace */
 #expense-panel .expense-receipt-workspace{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;grid-column:1/-1;width:100%;align-items:start}
 #expense-panel .expense-receipt-pane,#expense-panel .expense-entry-pane{display:flex;flex-direction:column;gap:12px;min-width:0}
-#expense-panel .expense-dropzone{min-height:110px;width:100%;border:2px dashed #94a3b8;border-radius:10px;background:transparent;color:inherit;white-space:normal}
+#expense-panel .expense-form label>input:not([type=checkbox]):not([type=radio]),#expense-panel .expense-form label>select{width:100%;margin:0}
+#expense-panel .expense-dropzone{min-height:clamp(110px,22vh,220px);width:100%;margin:0;border:2px dashed #94a3b8;border-radius:10px;background:transparent;color:inherit;white-space:normal}
 #expense-panel .expense-receipt-preview{overflow:auto;min-width:0;background:#e5e7eb;border-radius:8px}
 #expense-panel .expense-receipt-preview:empty{display:none}
-#expense-panel .expense-receipt-preview img,#expense-panel .expense-receipt-preview iframe{display:block;width:100%;height:440px;object-fit:contain;border:0;transform-origin:center}
+#expense-panel .expense-receipt-preview img,#expense-panel .expense-receipt-preview iframe{display:block;width:100%;height:clamp(440px,65vh,900px);object-fit:contain;border:0;transform-origin:center}
 @media(max-width:767px){#expense-panel .expense-receipt-workspace{grid-template-columns:minmax(0,1fr)}#expense-panel .expense-receipt-preview img,#expense-panel .expense-receipt-preview iframe{height:320px}}
 
 /* Receipt preview transforms */
