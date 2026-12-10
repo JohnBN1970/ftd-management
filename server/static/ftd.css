@@ -350,3 +350,11 @@ input[aria-invalid=true],select[aria-invalid=true],textarea[aria-invalid=true]{b
 @media(forced-colors:active){
  input:focus,select:focus,textarea:focus,.invoice-editor input:focus,.invoice-editor select:focus,.hoursmatrix input:focus{outline:2px solid Highlight;box-shadow:none}
 }
+
+/* PDOK lookup shares the existing customer form grid. */
+.customer-fields>.pdok-address{grid-column:1/-1;min-width:0;display:grid;gap:6px;padding:12px;border:1px solid #e3e5e9;border-radius:8px;background:#f8f9fb}
+.pdok-address label{display:grid;gap:6px}
+.pdok-address-status{font-size:.875rem;color:#596579;margin:0}
+.pdok-address-results{display:grid;gap:4px;max-height:240px;overflow:auto}
+.pdok-address-results:empty{display:none}
+.pdok-address-results button{white-space:normal;text-align:left;width:100%;margin:0;min-height:40px}
