@@ -304,3 +304,49 @@ main:has(#expense-panel){max-width:none}
 .dashboard-agenda-item button{font-size:12px;padding:4px 8px}
 .dashboard-operations h4{margin:16px 0 4px;color:#672056}
 @media(max-width:700px){.dashboard-operations{grid-template-columns:minmax(0,1fr)}}
+
+/* Unified form controls: preserve native input behaviour and compact grids. */
+:root{
+ --ftd-field-border:#dcd7df;
+ --ftd-field-bg:#fdfcfe;
+ --ftd-field-focus:#a62688;
+ --ftd-field-ring:#a626881f;
+ --ftd-field-radius:9px;
+}
+input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file],[type=hidden],[type=button],[type=submit],[type=reset],[type=image]),select,textarea,
+.invoice-editor input:not([type=checkbox],[type=radio],[type=file],[type=hidden]),.invoice-editor select,.hoursmatrix input:not([type=checkbox],[type=radio]){
+ border:1px solid var(--ftd-field-border);
+ border-radius:var(--ftd-field-radius);
+ background-color:var(--ftd-field-bg);
+ color:#312b35;
+ box-shadow:0 1px 2px #30203908;
+ transition:border-color .15s ease,background-color .15s ease,box-shadow .15s ease;
+}
+input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file],[type=hidden],[type=button],[type=submit],[type=reset],[type=image]):enabled:hover,select:enabled:hover,textarea:enabled:hover{
+ border-color:#b9aabb;
+}
+input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file],[type=hidden],[type=button],[type=submit],[type=reset],[type=image]):focus,select:focus,textarea:focus,
+.invoice-editor input:focus,.invoice-editor select:focus,.hoursmatrix input:focus{
+ border-color:var(--ftd-field-focus);
+ background-color:white;
+ outline:2px solid transparent;
+ outline-offset:2px;
+ box-shadow:0 0 0 3px var(--ftd-field-ring);
+}
+input::placeholder,textarea::placeholder{color:#7b7480;opacity:1}
+input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file],[type=hidden],[type=button],[type=submit],[type=reset],[type=image]):disabled,select:disabled,textarea:disabled,
+.hoursmatrix input:disabled,.invoice-editor input:disabled,.invoice-editor select:disabled{
+ background-color:#eeebf0;color:#706a74;box-shadow:none;cursor:not-allowed;
+}
+input[readonly]:not([type=checkbox],[type=radio]),textarea[readonly]{
+ background-color:#f1eef3;color:#554d5a;
+}
+textarea{padding:10px 12px;resize:vertical}
+input[type=checkbox],input[type=radio]{accent-color:#a62688}
+input[aria-invalid=true],select[aria-invalid=true],textarea[aria-invalid=true]{border-color:#b4233b}
+@media(prefers-reduced-motion:reduce){
+ input,select,textarea{transition:none!important}
+}
+@media(forced-colors:active){
+ input:focus,select:focus,textarea:focus,.invoice-editor input:focus,.invoice-editor select:focus,.hoursmatrix input:focus{outline:2px solid Highlight;box-shadow:none}
+}
