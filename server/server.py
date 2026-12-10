@@ -1140,12 +1140,15 @@ def finance_ledger():
 @app.get('/finance/dashboard')
 def finance_dashboard():
  auth('directie')
- from finance import action_dashboard, planning_forecast, work_progress
+ from finance import action_dashboard, planning_forecast, work_progress, dashboard_agenda, dashboard_financial_year
  from datetime import date
  with db() as c:
   result=action_dashboard(c)
   year=date.today().year
   result['forecasts']=[dict(planning_forecast(c,y),work_progress=work_progress(c,y)) for y in (year,year+1)]
+  result['agenda']=dashboard_agenda(c)
+  result['financial_years']=[dashboard_financial_year(c,y) for y in (year,year+1)]
+  result['expense_tasks']={r['status']:r['n'] for r in c.execute("SELECT status,COUNT(*) AS n FROM expenses WHERE status IN ('submitted','approved') GROUP BY status")}
   return jsonify(result)
 @app.post('/finance/payments')
 def finance_payment():

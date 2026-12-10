@@ -92,8 +92,19 @@ def main():
                 if not page.locator('#nav').is_visible():
                     page.locator('#nav-toggle').click()
                 page.locator('#nav').get_by_role('button',name='Dashboard',exact=True).click()
+                tasks_tab = page.get_by_role('button', name='Openstaande taken & agenda', exact=True)
+                tasks_tab.wait_for()
+                assert tasks_tab.get_attribute('aria-pressed') == 'true'
+                assert page.get_by_role('heading', name='Openstaande taken', exact=True).is_visible()
+                assert page.get_by_role('heading', name='Agenda · komende 14 dagen', exact=True).is_visible()
                 year = page.get_by_label('Dashboardjaar', exact=True)
+                assert not year.is_visible()
+                finance_tab = page.get_by_role('button', name='Financieel dashboard', exact=True)
+                finance_tab.click()
                 year.wait_for()
+                assert finance_tab.get_attribute('aria-pressed') == 'true'
+                assert page.get_by_text('Voorlopig resultaat (indicatief)', exact=True).is_visible()
+                assert not page.get_by_role('heading', name='Openstaande taken', exact=True).is_visible()
                 assert year.locator('option').count() == 2
                 assert page.locator('.compact-chart').count() >= 6
                 assert page.locator('.chart-empty').count() >= 1
