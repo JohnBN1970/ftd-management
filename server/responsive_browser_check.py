@@ -233,13 +233,17 @@ def main():
             }))
             assert not panel.get_by_role('button',name='Bon uitlezen',exact=True).count()
             panel.get_by_label('Bon fotograferen of toevoegen',exact=True).set_input_files({'name':'bon.pdf','mimeType':'application/pdf','buffer':b'%PDF-1.4 test'})
-            panel.locator('.expense-receipt-preview iframe').wait_for()
+            pdf_preview = panel.locator('.expense-receipt-preview iframe')
+            pdf_preview.wait_for()
+            assert pdf_preview.get_attribute('src').endswith('#view=FitH&zoom=page-width')
+            assert panel.locator('.expense-dropzone').evaluate("(e) => e.getBoundingClientRect().height <= 70")
             from playwright.sync_api import expect
             expect(panel.get_by_label('Leverancier / locatie',exact=True)).to_have_value('OCR testwinkel')
             expect(panel.get_by_label('Btw-bedrag volgens bon (€)',exact=True)).to_have_value('2.17')
             review=panel.get_by_label('Ik heb de herkende bongegevens gecontroleerd',exact=True)
             expect(review).to_be_visible()
             assert not review.is_checked()
+            assert review.evaluate("(e) => e.getBoundingClientRect().left < e.parentElement.querySelector('span').getBoundingClientRect().left")
             panel.get_by_role('button',name='Indienen',exact=True).click()
             with ftd.db() as conn:
                 assert not conn.execute("SELECT 1 FROM expenses WHERE description='Parkeren browsertest'").fetchone()
