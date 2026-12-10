@@ -78,6 +78,14 @@ def main():
                 assert panel.locator('.expense-grid > .dashboard-card').count()==5
                 assert page.locator('link[href="/static/expenses.css"]').count()==0
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                panel.get_by_role('button',name='+ Nieuwe declaratie',exact=True).click()
+                form = panel.locator('.expense-form')
+                form.wait_for()
+                assert form.evaluate("(e) => e.getBoundingClientRect().width >= e.parentElement.clientWidth - 2"), width
+                assert form.locator('.expense-receipt-workspace').evaluate(
+                    "(e) => getComputedStyle(e).gridTemplateColumns.split(' ').length"
+                ) == (1 if width < 768 else 2), width
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
                 panel.get_by_role('button',name='Sluiten',exact=True).click()
                 page.wait_for_function("document.querySelector('#heading').textContent === 'Facturatie'")
                 assert page.locator('#expense-panel').count()==0
