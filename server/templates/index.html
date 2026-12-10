@@ -306,6 +306,7 @@ if(path==='/invoices/new'){
  node('h3','Factuurgegevens',f);
  const datePreview=node('p','',f);datePreview.setAttribute('aria-live','polite');
  const type=node('select',undefined,node('label','Soort factuur ',f));
+ type.setAttribute('aria-label','Soort factuur');
  for(const [value,title] of [['uren','Urenfactuur'],['regie','Regiefactuur'],['termijn','Termijnfactuur'],['overig','Overige factuur']]){const o=node('option',title,type);o.value=value}
  const hourFields=node('div',undefined,f);
  const currentPeriod=()=>{const now=new Date(),d=new Date(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate()));d.setUTCDate(d.getUTCDate()+4-(d.getUTCDay()||7));return {year:d.getUTCFullYear(),week:Math.ceil(((d-Date.UTC(d.getUTCFullYear(),0,1))/86400000+1)/7)}};
@@ -317,6 +318,7 @@ if(path==='/invoices/new'){
  const addressFields={};for(const [key,label] of [["invoice_address","Straat en huisnummer"],["invoice_postcode","Postcode"],["invoice_city","Plaats"],["invoice_contact","Contactpersoon"],["invoice_email","Factuur-e-mailadres"]]){const field=node('input',undefined,node('label',label+' ',f));field.maxLength=500;field.readOnly=true;addressFields[key]=field;}
  const project=node('select',undefined,node('label','Werk ',f));for(const w of projects){const o=node('option',w.name,project);o.value=w.id}
  const customerSelect=node('select',undefined,node('label','Klant uit klantenbestand ',f));
+customerSelect.setAttribute('aria-label','Klant uit klantenbestand');
 const customerSearch=node('input',undefined,node('label','Klant zoeken ',f));customerSearch.type='search';customerSearch.placeholder='Naam, klantnummer of plaats';
 const renderCustomers=(selected=customerSelect.value)=>{
  const q=customerSearch.value.trim().toLocaleLowerCase('nl-NL');
