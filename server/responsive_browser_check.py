@@ -108,7 +108,8 @@ def main():
                 editor.wait_for()
                 search = editor.get_by_label('Klant zoeken', exact=True)
                 search.fill('Andere')
-                assert editor.get_by_label('Klant uit klantenbestand', exact=True).locator('option[value="2"]').count() == 1
+                from playwright.sync_api import expect
+                expect(editor.get_by_label('Klant uit klantenbestand', exact=True).locator('option[value="2"]')).to_have_count(1)
                 assert search.evaluate("(e) => !!(e.compareDocumentPosition(document.querySelector('.invoice-lines')) & Node.DOCUMENT_POSITION_FOLLOWING)")
                 search.fill('')
                 editor.get_by_label('Soort factuur', exact=True).select_option('overig')
