@@ -21,7 +21,7 @@ def main():
         with sync_playwright() as p:
             browser = p.chromium.launch()
             for width in (390, 768, 1440):
-                page = browser.new_page(viewport={"width": width, "height": 900})
+                page = browser.new_page(viewport={"width": width, "height": 900}, reduced_motion="reduce")
                 errors = []
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 page.goto(f"http://127.0.0.1:{server.server_port}/")
