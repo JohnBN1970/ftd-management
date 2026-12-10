@@ -95,7 +95,7 @@ FUNCTIONS={
 # Apply the same matrix restrictions to related API routes.
 for screen,operation,extra in (
  ('invoices','view',('invoice_drafts_list','billing_contracts_read','billing_settings_read','invoice_branding','invoice_hours_preview','customers_read')),
- ('invoices','edit',('invoice_drafts_save','invoice_drafts_delete','billing_contracts_write','billing_change_create','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','billing_settings_write','customers_save','customers_archive','customers_contact_save','customers_link')),
+ ('invoices','edit',('invoice_drafts_save','invoice_drafts_delete','billing_contracts_write','billing_change_create','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','billing_settings_write','customers_save','customers_archive','customers_contact_save','customers_link','customers_address_search')),
  ('hours','view',('week_lock_read','work_hours_report_pdf')),
  ('hours','approve',('week_lock_close',)),
  ('hours','release',('week_lock_release',)),
@@ -1633,6 +1633,17 @@ def contacts_link():
  except (ValueError,TypeError,sqlite3.IntegrityError): abort(409)
  return jsonify(ok=True)
 
+@app.get('/customers/address-search')
+def customers_address_search():
+ auth('directie','administratie')
+ from pdok_address import search_addresses, AddressSearchUnavailable
+ try:
+  return jsonify(results=search_addresses(request.args.get('q','')))
+ except ValueError:
+  return jsonify(error='Voer minimaal 3 en maximaal 120 tekens in.'),400
+ except AddressSearchUnavailable:
+  return jsonify(error='PDOK is tijdelijk niet bereikbaar. Adres handmatig invoeren blijft mogelijk.'),503
+
 @app.get('/customers')
 def customers_read():
  auth('directie','administratie')
@@ -1861,7 +1872,7 @@ def users_manage():
   c.execute('DELETE FROM sessions WHERE name=?',(name,))
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'account beheer '+name))
  return jsonify(ok=True)
-RESTRICTABLE={'customers_save','customers_archive','customers_contact_save','customers_link','delete_planning_record','delete_assignment_record','delete_hour_record','planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch','hours_read','hours_write','hours_batch','week_read','hours_roster','approve','invoice_issue','manual_invoice_issue','invoice_list','invoice_document','finance_ledger','finance_payment','billing_settings_read','billing_settings_write','billing_contracts_read','billing_contracts_write','billing_change_create','billing_change_approve','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','manage_work'}
+RESTRICTABLE={'customers_address_search','customers_save','customers_archive','customers_contact_save','customers_link','delete_planning_record','delete_assignment_record','delete_hour_record','planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch','hours_read','hours_write','hours_batch','week_read','hours_roster','approve','invoice_issue','manual_invoice_issue','invoice_list','invoice_document','finance_ledger','finance_payment','billing_settings_read','billing_settings_write','billing_contracts_read','billing_contracts_write','billing_change_create','billing_change_approve','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','manage_work'}
 RESTRICTABLE.update(
  module+'_lifecycle_'+action
  for module in ('planning','assignments','hours')

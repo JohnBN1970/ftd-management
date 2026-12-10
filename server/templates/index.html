@@ -9,6 +9,7 @@
 
 <script src="/static/expenses.js"></script>
 <script src="/static/record-list.js"></script>
+<script src="/static/pdok-address.js"></script>
 <script>
 'use strict';
 let screenRights={},denied=[],token='',role='',accountName='',rows=[],current='',works=[],people=[],epoch=0;
@@ -235,7 +236,8 @@ if(path==='/customers'){
  const financial=node('fieldset',undefined,form);financial.className='customer-fields';node('legend','Financiële gegevens',financial);
  const labels={name:'Bedrijfsnaam',address:'Straat en huisnummer',postcode:'Postcode',city:'Plaats',country:'Land',contact:'Contactpersoon',phone:'Telefoon',email:'Algemeen e-mailadres',invoice_email:'Factuur-e-mailadres',kvk:'KvK',vat_number:'Btw-nummer',term:'Betaaltermijn',vat:'Btw-regime',g_percent:'G-rekening %'};
  for(const [key,label] of Object.entries(labels)){const input=node('input',undefined,node('label',label+' ',['invoice_email','kvk','vat_number','term','vat','g_percent'].includes(key)?financial:general));input.maxLength=500;input.parentElement.dataset.field=key;fields[key]=input;if(['term','g_percent'].includes(key))input.type='number';if(key==='name')input.required=true;}
- const edit=c=>{selected=c;toolbar.hidden=true;list.hidden=true;tabs.hidden=false;editorTitle.textContent=c?'Klant bewerken – '+c.name:'Nieuwe klant';showContacts();showWorks();for(const [k,input] of Object.entries(fields))input.value=c?.[k]??({country:'Nederland',term:8,vat:'21',g_percent:0}[k]??'');for(const k of ['contacts','works'])tabButtons[k].disabled=!c;switchTab('general');};
+ const pdok=moduleRights.invoices?.edit!==false&&!denied.includes('customers_save')&&!denied.includes('customers_address_search')?FTDPdok.attach(general,fields,api,()=>ticket===epoch):null;
+ const edit=c=>{pdok?.reset();selected=c;toolbar.hidden=true;list.hidden=true;tabs.hidden=false;editorTitle.textContent=c?'Klant bewerken – '+c.name:'Nieuwe klant';showContacts();showWorks();for(const [k,input] of Object.entries(fields))input.value=c?.[k]??({country:'Nederland',term:8,vat:'21',g_percent:0}[k]??'');for(const k of ['contacts','works'])tabButtons[k].disabled=!c;switchTab('general');};
  const render=()=>{list.replaceChildren();for(const c of customers.filter(c=>Boolean(c.archived)===archived.checked&&[c.name,c.city,c.email,String(c.id)].join(' ').toLowerCase().includes(search.value.toLowerCase()))){const row=node('div',undefined,list);node('strong','K'+c.id+' – '+c.name,row);node('span',' | '+c.city+' | '+links.filter(l=>l.customer===c.id).length+' werken ',row);if(!c.archived)button(row,'Bewerken',()=>edit(c));button(row,c.archived?'Herstellen':'Archiveren',async()=>{if(confirm('Klantstatus wijzigen?')){await api('/customers/'+c.id+'/archive',{revision:c.revision,archived:!c.archived});await show(path,label)}});}};
  for(const [k,l] of [['general','Algemeen'],['financial','Financieel'],['contacts','Contactpersonen'],['works','Werken']]){tabButtons[k]=button(tabs,l,()=>switchTab(k));}button(tabs,'Terug naar klanten',()=>closeEditor());
  const contactPanel=node('section',undefined,a);contactPanel.className='customer-panel';
@@ -286,7 +288,7 @@ const showWorks=()=>{
   await show(path,label);
  });
 };
-const closeEditor=()=>{selected=null;toolbar.hidden=false;list.hidden=false;tabs.hidden=true;form.hidden=true;contactPanel.hidden=true;workPanel.hidden=true;};search.oninput=render;archived.onchange=render;button(el('actions'),'Nieuwe klant',()=>edit(null));closeEditor();render();if(!customers.length)node('p','Nog geen klanten. Kies Nieuwe klant om te beginnen.',list);
+const closeEditor=()=>{pdok?.reset();selected=null;toolbar.hidden=false;list.hidden=false;tabs.hidden=true;form.hidden=true;contactPanel.hidden=true;workPanel.hidden=true;};search.oninput=render;archived.onchange=render;button(el('actions'),'Nieuwe klant',()=>edit(null));closeEditor();render();if(!customers.length)node('p','Nog geen klanten. Kies Nieuwe klant om te beginnen.',list);
  const save=node('button','Klant opslaan',form);save.type='submit';button(form,'Annuleren',closeEditor);form.onsubmit=run(async()=>{const d=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,['term','g_percent'].includes(k)?Number(v.value):v.value]));if(!fields.name.value.trim()){switchTab('general');fields.name.focus();return;}if(selected){d.id=selected.id;d.revision=selected.revision;}await api('/customers',d);await show(path,label)});
  return;
 }
