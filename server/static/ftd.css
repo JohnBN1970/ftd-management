@@ -350,3 +350,15 @@ input[aria-invalid=true],select[aria-invalid=true],textarea[aria-invalid=true]{b
 @media(forced-colors:active){
  input:focus,select:focus,textarea:focus,.invoice-editor input:focus,.invoice-editor select:focus,.hoursmatrix input:focus{outline:2px solid Highlight;box-shadow:none}
 }
+
+/* Facturatie: klant en werk eerst, zonder afdrukformaat als invoerbeperking. */
+.invoice-editor{max-width:1200px;padding:clamp(16px,2vw,28px);border-radius:12px;box-shadow:none}
+.invoice-customer-panel{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 20px;align-items:end;padding:16px;background:#f8f6f9;border:1px solid #e8e2eb;border-radius:10px}
+.invoice-customer-panel p{grid-column:1/-1;margin:0;color:#666;font-size:13px}
+.invoice-customer-panel button{justify-self:start;margin:0}
+.invoice-editor .invoice-paper-heading{flex-direction:row;justify-content:space-between;text-align:left;gap:12px;padding-bottom:12px;border-bottom-width:1px}
+.invoice-editor .invoice-logo{max-height:56px;max-width:150px}
+.invoice-editor .invoice-line-fields{grid-template-columns:minmax(0,2fr) repeat(4,minmax(0,1fr)) auto}
+.invoice-draft-toolbar p{flex-basis:100%;margin:0;color:#555}
+.invoice-editor>button[type=submit]{background:#a62688;color:white;font-weight:600;padding:10px 24px}
+@media(max-width:800px){.invoice-customer-panel,.invoice-editor .invoice-line-fields{grid-template-columns:minmax(0,1fr)}.invoice-editor .invoice-paper-heading{flex-wrap:wrap}}

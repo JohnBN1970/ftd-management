@@ -70,6 +70,72 @@ def main():
                     assert not page.locator('#error').inner_text(), (module, page.locator('#error').inner_text())
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (module, width)
                     assert not errors, (module, errors)
+                # Actual invoice UI with isolated transport fixtures; backend
+                # transaction and duplicate prevention are tested separately.
+                if not page.locator('#nav').is_visible():
+                    page.locator('#nav-toggle').click()
+                saved_drafts = []
+                issued_payloads = []
+                def invoice_route(route):
+                    from urllib.parse import urlparse
+                    req = route.request
+                    path = urlparse(req.url).path
+                    if path == '/works':
+                        route.fulfill(json=[{'id': 1, 'name': 'Testwerk'}])
+                    elif path == '/customers':
+                        route.fulfill(json={'customers': [{'id': 1, 'name': 'Testklant'}, {'id': 2, 'name': 'Andere klant'}], 'contacts': [], 'links': [{'work': 1, 'customer': 1}]})
+                    elif path == '/billing/settings':
+                        route.fulfill(json=[{'work': 1, 'customer': 'Testklant', 'vat': '21', 'g_percent': 0, 'term': 30}])
+                    elif path == '/invoices/drafts' and req.method == 'POST':
+                        data = dict(req.post_data_json)
+                        ident = data.pop('id', len(saved_drafts) + 1)
+                        saved_drafts[:] = [d for d in saved_drafts if d['id'] != ident]
+                        saved_drafts.append(dict(data, id=ident, archived=0, issued_number=None))
+                        route.fulfill(json={'id': ident})
+                    elif path == '/invoices/drafts':
+                        route.fulfill(json=saved_drafts)
+                    elif path == '/invoices/manual':
+                        data = req.post_data_json
+                        issued_payloads.append(data)
+                        number = f'TEST{len(issued_payloads):03d}'
+                        draft = next(d for d in saved_drafts if d['id'] == data['draft_id'])
+                        assert not draft['archived']
+                        draft.update(archived=1, issued_number=number)
+                        route.fulfill(status=201, json={'number': number})
+                    else:
+                        route.continue_()
+                invoice_pattern = '**/*'
+                page.route(invoice_pattern, invoice_route)
+                page.locator('#nav').get_by_role('button', name='Facturatie', exact=True).click()
+                editor = page.locator('.invoice-editor')
+                editor.wait_for()
+                search = editor.get_by_label('Klant zoeken', exact=True)
+                search.fill('Andere')
+                from playwright.sync_api import expect
+                expect(editor.get_by_label('Klant uit klantenbestand', exact=True).locator('option[value="2"]')).to_have_count(1)
+                assert search.evaluate("(e) => !!(e.compareDocumentPosition(document.querySelector('.invoice-lines')) & Node.DOCUMENT_POSITION_FOLLOWING)")
+                search.fill('')
+                editor.get_by_label('Soort factuur', exact=True).select_option('overig')
+                editor.get_by_placeholder('Omschrijving').fill('Montage')
+                editor.get_by_label('Tarief', exact=True).fill('100')
+                page.get_by_role('button', name='Concept opslaan', exact=True).click()
+                page.get_by_text('Concept 1 opgeslagen', exact=True).wait_for()
+                assert editor.get_by_placeholder('Omschrijving').input_value() == 'Montage'
+                page.once('dialog', lambda dialog: dialog.accept())
+                editor.get_by_role('button', name='Factuur maken', exact=True).click()
+                page.get_by_text('Factuur TEST001 definitief aangemaakt.', exact=False).wait_for()
+                assert issued_payloads[0]['draft_id'] == 1
+                assert issued_payloads[0]['expected_draft']['lines'][0]['description'] == 'Montage'
+                page.get_by_role('button', name='Nieuw', exact=True).click()
+                editor.get_by_placeholder('Omschrijving').fill('Directe factuur')
+                editor.get_by_label('Tarief', exact=True).fill('50')
+                page.once('dialog', lambda dialog: dialog.accept())
+                editor.get_by_role('button', name='Factuur maken', exact=True).click()
+                page.get_by_text('Factuur TEST002 definitief aangemaakt.', exact=False).wait_for()
+                assert len(issued_payloads) == 2
+                assert issued_payloads[1]['draft_id'] == 2
+                page.unroute(invoice_pattern, invoice_route)
+                assert not errors, errors
                 # Expenses must replace the invoice workspace, not overlay it.
                 for module in ('Facturatie','Declaraties'):
                     if not page.locator('#nav').is_visible():
