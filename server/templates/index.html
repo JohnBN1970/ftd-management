@@ -579,32 +579,32 @@ f.onsubmit=run(async e=>{
  if(activeDraft!==null&&(!saved||saved.archived||saved.issued_number))throw Error('Dit concept is niet beschikbaar voor uitgifte.');
  if(!saved||!samePayload(saved,expectedDraft))await persistDraft(expectedDraft);
  const draftLink={draft_id:activeDraft,expected_draft:expectedDraft};
- if(type.value==='uren'){
-  const w=+week.value;if(!Number.isInteger(w)||w<1||w>53)throw Error('Ongeldige week');
-  const y=+year.value;if(!Number.isInteger(y)||y<2020||y>2100)throw Error('Ongeldig jaar');
+ if(expectedDraft.type==='uren'){
+  const w=expectedDraft.week;if(!Number.isInteger(w)||w<1||w>53)throw Error('Ongeldige week');
+  const y=expectedDraft.year;if(!Number.isInteger(y)||y<2020||y>2100)throw Error('Ongeldig jaar');
   const jan4=new Date(Date.UTC(y,0,4));jan4.setUTCDate(jan4.getUTCDate()-(jan4.getUTCDay()+6)%7+(w-1)*7);
   const start=jan4.toISOString().slice(0,10);jan4.setUTCDate(jan4.getUTCDate()+6);const end=jan4.toISOString().slice(0,10);
   const billed=new Set(issued.flatMap(r=>(r.source_hours||r.lines||[]).filter(l=>l.day&&l.id!=null).map(l=>l.id)));
-  const currentPreview=await api('/invoices/hours-preview?work='+encodeURIComponent(project.value)+'&year='+y+'&week='+w);
+  const currentPreview=await api('/invoices/hours-preview?work='+encodeURIComponent(expectedDraft.work)+'&year='+y+'&week='+w);
   const eligible=currentPreview.lines;
   if(!eligible.length)throw Error('Geen factureerbare uren voor deze week');
   result=await api('/invoices',{
    ...draftLink,
-   work:+project.value,
+   work:expectedDraft.work,
    year:y,
    week:w,
    expected_ids:eligible.map(r=>r.id),commercial_lines:expectedDraft.lines,g_percent:expectedDraft.g_percent
   });
  }else{
-  const entries=[...lines.children].map(row=>linePayload(row));
+  const entries=expectedDraft.lines;
   result=await api('/invoices/manual',{
    ...draftLink,
-   type:type.value,
-   customer:customer.value,
+   type:expectedDraft.type,
+   customer:expectedDraft.customer,
    work:+project.value,
-   vat:vat.value,
+   vat:expectedDraft.vat,
    g_percent:expectedDraft.g_percent,
-   term:+term.value,
+   term:expectedDraft.term,
    lines:entries
   });
  }
