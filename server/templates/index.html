@@ -1345,7 +1345,7 @@ if(path==='/finance/dashboard'){
  const financeTab=button(tabs,'Financieel dashboard',()=>selectTab('finance'));
  function selectTab(tab){dashboardTab=tab;operations.hidden=tab!=='operations';financial.hidden=tab!=='finance';financialFilters.hidden=tab!=='finance';openTab.setAttribute('aria-pressed',String(tab==='operations'));financeTab.setAttribute('aria-pressed',String(tab==='finance'));}
  const grid=node('div',undefined,financial);grid.className='dashboard-grid';
- for(const [name,value] of [['Gefactureerd excl. btw',money(data.net_cents)],['Openstaand incl. btw',money(data.open_cents)],['Verlopen saldo',money(data.overdue_cents)]]){
+ for(const [name,value] of [['Gefactureerd excl. btw · alle jaren',money(data.net_cents)],['Openstaand incl. btw',money(data.open_cents)],['Verlopen saldo',money(data.overdue_cents)]]){
  const card=node('section',undefined,grid);card.className='dashboard-card';node('small',name,card);node('h2',value,card);const target=name==='Te beoordelen uren'?'/hours':'/finance/ledger';const b=button(card,'Bekijk details',()=>show(target,target==='/hours'?'Uren':'Debiteuren'));b.disabled=screenRights[screenForPath[target]]===false||denied.includes(menuEndpoint[target]);}
  if(screenRights.expenses!==false&&moduleRights.expenses?.view!==false&&!denied.includes('expenses_totals')){
  const card=node('section',undefined,grid);card.className='dashboard-card';node('h3','Projectdeclaraties — alle perioden',card);
@@ -1364,7 +1364,7 @@ if(path==='/finance/dashboard'){
  const dateLabel=day=>new Date(day+'T12:00:00').toLocaleDateString('nl-NL',{weekday:'short',day:'numeric',month:'long'});
  let lastDay='';for(const item of data.agenda||[]){if(item.day!==lastDay){node('h4',dateLabel(item.day),agenda);lastDay=item.day;}const line=node('div',undefined,agenda);line.className='dashboard-agenda-item';const target=item.kind==='planning'?'/planning':'/finance/ledger';node('strong',item.title,line);node('p',item.kind==='planning'?num(item.people)+' medewerkers · '+num(item.hours)+' uur gepland':'Betaaldatum · '+money(item.open_cents)+' openstaand',line);const link=button(line,item.kind==='planning'?'Planning':'Debiteuren',()=>show(target,item.kind==='planning'?'Jaarplanning':'Debiteuren'));link.disabled=screenRights[screenForPath[target]]===false||denied.includes(menuEndpoint[target]);}
  if(!lastDay)node('p','Geen geplande inzet of betaaldata in deze periode.',agenda);
- const yearSummary=node('section',undefined,financial);yearSummary.className='dashboard-panel';
+ const yearSummary=node('section',undefined,financial);yearSummary.className='dashboard-panel';financial.insertBefore(yearSummary,grid);
  const charts=node('div',undefined,financial);charts.className='dashboard-charts';
  const picker=node('select',undefined,financialFilters);picker.setAttribute('aria-label','Dashboardjaar');
  for(const f of data.forecasts)node('option',String(f.year),picker).value=String(f.year);
