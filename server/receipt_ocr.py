@@ -9,9 +9,9 @@ from datetime import date
 # Prefer explicit invoice totals to generic totals. Never infer tax from a rate.
 _AMOUNT = re.compile(r"(?<![\d.,-])(\d+(?:\.\d{3})*,\d{2})(?![\d.,])")
 _LABEL = re.compile(
-    r"(?P<gross>\b(?:te\s+betalen|eindtotaal|factuurtotaal|totaalbedrag|"
+    r"(?P<gross>\b(?:te\s+betalen|eindtotaal|factuurtotaal|"
     r"(?:totaal(?:bedrag)?|bedrag|factuurbedrag)\s+(?:incl(?:usief)?\.?\s*(?:b\.?t\.?w\.?)|factuur)|"
-    r"incl(?:usief)?\.?\s*(?:b\.?t\.?w\.?))\b)"
+    r"totaalbedrag(?!\s+excl)|incl(?:usief)?\.?\s*(?:b\.?t\.?w\.?))\b)"
     r"|(?P<net>\b(?:subtotaal|(?:totaal(?:bedrag)?|bedrag)\s+excl(?:usief)?\.?\s*(?:b\.?t\.?w\.?)|"
     r"excl(?:usief)?\.?\s*(?:b\.?t\.?w\.?))\b)"
     r"|(?P<vat>\b(?:totaal\s+b\.?t\.?w\.?|b\.?t\.?w\.?\s*(?:totaal|[- ]?bedrag)|omzetbelasting)\b)"
