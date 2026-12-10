@@ -551,6 +551,18 @@ const vat=node('select',undefined,node('label','BTW ',f));for(const v of ['21','
  draftFilter.onchange=renderDrafts;
  renderDrafts();
 
+ const downloadInvoiceDocument=async(number,kind='invoice')=>{
+  const res=await fetch('/invoices/'+encodeURIComponent(number)+'/documents/'+kind,{headers:{Authorization:'Bearer '+token},redirect:'error',cache:'no-store'});
+  if(!res.ok){
+   const err=await res.json().catch(()=>({}));
+   throw Error(err.error||'PDF ophalen mislukt (HTTP '+res.status+')');
+  }
+  const pdf=await res.blob();
+  if(!pdf.size||!pdf.type.startsWith('application/pdf')||await pdf.slice(0,5).text()!=='%PDF-')throw Error('De server heeft geen geldig PDF-bestand teruggegeven.');
+  const url=URL.createObjectURL(pdf),link=node('a');
+  link.href=url;link.download=(kind==='invoice'?'Factuur':'Weekstaat')+'-'+number+'.pdf';
+  document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+ };
  const invoiceConfirmation=()=>{
   const money=n=>new Intl.NumberFormat(
    'nl-NL',{style:'currency',currency:'EUR'}
@@ -630,11 +642,18 @@ f.onsubmit=run(async e=>{
   });
  }
  await show('/invoices/new','Facturatie');
- node('p',
-  'Factuur '+result.number+
-  ' definitief aangemaakt. Het concept is bewaard in de historie.',
-  el('actions')
- );
+ const receipt=node('section',undefined,el('actions'));receipt.className='invoice-issue-receipt';
+ el('actions').prepend(receipt);
+ node('strong','Factuur '+result.number+' definitief aangemaakt. Het concept is bewaard in de historie.',receipt);
+ const pdfStatus=node('p','PDF wordt opgehaald…',receipt);pdfStatus.setAttribute('role','status');
+ const fetchPdf=async()=>{
+  pdfButton.disabled=true;
+  try{await downloadInvoiceDocument(result.number);pdfStatus.textContent='Factuur-PDF aangeboden als download.'}
+  catch(err){pdfStatus.textContent='Factuur is definitief opgeslagen. PDF downloaden mislukt: '+err.message+' Gebruik de downloadknop opnieuw.'}
+  finally{pdfButton.disabled=false}
+ };
+ const pdfButton=button(receipt,'Download factuur-PDF',fetchPdf);
+ await fetchPdf();
  }finally{setDraftBusy(false)}});
  node('h3','Bestaande facturen',out);
  if(!issued.length)node('p','Nog geen facturen.',out);
@@ -642,11 +661,7 @@ f.onsubmit=run(async e=>{
  for(const title of ['Nummer','Klant','Totaal','Documenten'])node('th',title,head);
  for(const inv of issued){const tr=node('tr',undefined,table);node('td',inv.number,tr);node('td',inv.customer||'',tr);node('td',typeof inv.total_cents==='number'?(inv.total_cents/100).toFixed(2):'',tr);
  const cell=node('td',undefined,tr);
- for(const [kind,title] of ((inv.kind==='uren'||(inv.kind==null&&inv.week!=null))?[['invoice','Factuur-PDF'],['weekstaat','Weekstaat-PDF']]:[['invoice','Factuur-PDF']]))button(cell,title,async()=>{
-  const res=await fetch('/invoices/'+encodeURIComponent(inv.number)+'/documents/'+kind+(kind==='email'&&confirm('Weekstaat bijvoegen bij de e-mail?')?'?weekstaat=1':''),{headers:{Authorization:'Bearer '+token},redirect:'error'});
-  if(!res.ok)throw Error('Download mislukt');const url=URL.createObjectURL(await res.blob()),link=node('a');
-  link.href=url;link.download=kind+'-'+inv.number+'.pdf';link.click();setTimeout(()=>URL.revokeObjectURL(url),3000);
- });
+ for(const [kind,title] of ((inv.kind==='uren'||(inv.kind==null&&inv.week!=null))?[['invoice','Factuur-PDF'],['weekstaat','Weekstaat-PDF']]:[['invoice','Factuur-PDF']]))button(cell,title,()=>downloadInvoiceDocument(inv.number,kind));
  }}
  return
 }

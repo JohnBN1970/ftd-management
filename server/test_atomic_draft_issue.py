@@ -75,6 +75,27 @@ class AtomicDraftIssueTests(test_api.ApiTest):
             self.assertEqual(row['archived'],1)
             self.assertEqual(row['issued_number'],r.json['number'])
 
+    def test_issued_pdf_available_for_download(self):
+        self.prepare()
+        result = self.issue()
+        self.assertEqual(result.status_code, 201)
+        number = result.json['number']
+        with server.db() as c:
+            archived = c.execute(
+                'SELECT invoice,invoice_hash FROM invoice_documents WHERE number=?',
+                (number,)
+            ).fetchone()
+            self.assertIsNotNone(archived)
+            self.assertTrue(archived['invoice'].startswith(b'%PDF-'))
+            import hashlib
+            self.assertEqual(hashlib.sha256(archived['invoice']).hexdigest(), archived['invoice_hash'])
+        with patch('documents.render', side_effect=AssertionError('Do not regenerate an archived PDF')):
+            response = self.client.get('/invoices/'+number+'/documents/invoice', headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, 'application/pdf')
+        self.assertEqual(response.data, archived['invoice'])
+        self.assertIn(number+'.pdf', response.headers['Content-Disposition'])
+
     def test_stale_draft_blocked(self):
         self.prepare()
         self.assertEqual(
@@ -150,7 +171,9 @@ class AtomicDraftIssueTests(test_api.ApiTest):
             'documents.archive',
             side_effect=RuntimeError('Test document failure')
         ):
-            self.assertEqual(self.issue().status_code,409)
+            response = self.issue()
+            self.assertEqual(response.status_code,409)
+            self.assertIn('Factuur-PDF',response.json['error'])
 
         with server.db() as c:
             self.assertEqual(
