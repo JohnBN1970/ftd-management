@@ -96,6 +96,73 @@ class AtomicDraftIssueTests(test_api.ApiTest):
         self.assertEqual(response.data, archived['invoice'])
         self.assertIn(number+'.pdf', response.headers['Content-Disposition'])
 
+    def test_credit_preserves_original_and_creates_editable_replacement(self):
+        self.prepare()
+        result = self.issue()
+        self.assertEqual(result.status_code, 201)
+        number = result.json['number']
+        original = self.client.get('/invoices/'+number+'/documents/invoice', headers=self.headers).data
+        response = self.client.post('/invoices/'+number+'/credit', headers=self.headers,
+                                    json={'reason':'Bedrag corrigeren','replacement':True})
+        self.assertEqual(response.status_code, 201)
+        credit = response.json['number']
+        self.assertNotEqual(number, credit)
+        self.assertIsNotNone(response.json['draft_id'])
+        listing = self.client.get('/invoices', headers=self.headers).json
+        self.assertEqual(listing[0]['credited_by'], credit)
+        self.assertEqual(listing[1]['credit_for'], number)
+        self.assertEqual(listing[1]['total_cents'], -result.json['total_cents'])
+        ledger = self.client.get('/finance/ledger', headers=self.headers).json
+        self.assertEqual([r['status'] for r in ledger], ['gecrediteerd','creditnota'])
+        self.assertEqual(sum(r['open_cents'] for r in ledger), 0)
+        self.assertEqual(sum(r['paid_cents'] for r in ledger), 0)
+        self.assertEqual(sum(r['net_cents'] for r in ledger), 0)
+        self.assertEqual(self.client.get('/invoices/'+number+'/documents/invoice', headers=self.headers).data, original)
+        self.assertTrue(self.client.get('/invoices/'+credit+'/documents/invoice', headers=self.headers).data.startswith(b'%PDF-'))
+        drafts = self.client.get('/invoices/drafts', headers=self.headers).json
+        replacement = next(d for d in drafts if d['id']==response.json['draft_id'])
+        self.assertIn(number, replacement['lines'][0]['description'])
+        self.assertEqual(replacement['lines'][0]['amount'], '100.00')
+        self.assertEqual(self.client.post('/invoices/'+number+'/credit', headers=self.headers,
+                         json={'reason':'Nogmaals'}).status_code, 409)
+        self.assertEqual(self.client.post('/invoices/'+credit+'/credit', headers=self.headers,
+                         json={'reason':'Nogmaals'}).status_code, 409)
+        # Issue the edited replacement through the normal guarded draft chain.
+        edited = {k:v for k,v in replacement.items() if k not in ('id','archived','issued_number')}
+        edited['lines'][0].update(amount='80.00',rate='80.00')
+        self.assertEqual(self.client.post('/invoices/drafts',headers=self.headers,
+                         json=dict(edited,id=replacement['id'])).status_code,200)
+        issued = self.client.post('/invoices/manual',headers=self.headers,
+                                  json=dict(edited,draft_id=replacement['id'],expected_draft=edited))
+        self.assertEqual(issued.status_code,201)
+        ledger = self.client.get('/finance/ledger',headers=self.headers).json
+        self.assertEqual(sum(r['open_cents'] for r in ledger),9680)
+
+    def test_paid_invoice_cannot_be_credited_by_simple_correction(self):
+        self.prepare()
+        number = self.issue().json['number']
+        from datetime import date
+        payment = self.client.post('/finance/payments',headers=self.headers,json={
+            'number':number,'reference':'TEST-PAYMENT','day':date.today().isoformat(),
+            'amount_cents':100,'account':'regular'})
+        self.assertEqual(payment.status_code,200)
+        response = self.client.post('/invoices/'+number+'/credit',headers=self.headers,
+                                    json={'reason':'Correctie'})
+        self.assertEqual(response.status_code,409)
+        self.assertEqual(len(self.client.get('/invoices',headers=self.headers).json),1)
+
+    def test_credit_document_failure_rolls_back(self):
+        self.prepare()
+        number = self.issue().json['number']
+        with patch('documents.render',side_effect=RuntimeError('PDF failure')):
+            response=self.client.post('/invoices/'+number+'/credit',headers=self.headers,
+                                      json={'reason':'Test','replacement':True})
+        self.assertEqual(response.status_code,409)
+        with server.db() as c:
+            self.assertEqual(c.execute('SELECT count(*) FROM invoices').fetchone()[0],1)
+            self.assertEqual(c.execute('SELECT count(*) FROM invoice_credits').fetchone()[0],0)
+            self.assertEqual(c.execute('SELECT count(*) FROM invoice_drafts').fetchone()[0],1)
+
     def test_stale_draft_blocked(self):
         self.prepare()
         self.assertEqual(

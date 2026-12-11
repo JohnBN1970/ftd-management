@@ -187,6 +187,76 @@ function planningWeeks(year){
  new Date(Date.UTC(year,0,1)).getUTCDay()===4 ? 53 : 52;
 }
 
+async function invoicePdf(number,kind='invoice'){
+  const res=await fetch('/invoices/'+encodeURIComponent(number)+'/documents/'+kind,{headers:{Authorization:'Bearer '+token},redirect:'error',cache:'no-store'});
+  if(!res.ok){
+   const err=await res.json().catch(()=>({}));
+   throw Error(err.error||'PDF ophalen mislukt (HTTP '+res.status+')');
+  }
+  const pdf=await res.blob();
+  if(!pdf.size||!pdf.type.startsWith('application/pdf')||await pdf.slice(0,5).text()!=='%PDF-')throw Error('De server heeft geen geldig PDF-bestand teruggegeven.');
+  return pdf;
+}
+async function downloadInvoiceDocument(number,kind='invoice'){
+  const pdf=await invoicePdf(number,kind);
+  const url=URL.createObjectURL(pdf),link=node('a');
+  link.href=url;link.download=(kind==='invoice'?'Factuur':'Weekstaat')+'-'+number+'.pdf';
+  document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+
+let openInvoiceDraft=null;
+const invoiceMoney=cents=>new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(Number(cents||0)/100);
+const invoiceDate=value=>value?String(value).split('-').reverse().join('-'):'—';
+const canViewInvoice=()=>screenRights.invoices!==false&&moduleRights.invoices?.view!==false&&!denied.includes('invoice_list');
+const canViewInvoicePdf=()=>canViewInvoice()&&!denied.includes('invoice_document');
+async function openInvoiceDetail(number,container,ledgerRow=null){
+ const requestEpoch=epoch;
+ const records=await api('/invoices');
+ if(requestEpoch!==epoch)return;
+ const inv=records.find(i=>String(i.number)===String(number));
+ if(!inv)throw Error('Factuur niet gevonden');
+ container.querySelector('.invoice-detail')?.remove();
+ const panel=node('section',undefined,container);panel.className='invoice-detail';
+ container.prepend(panel);
+ const top=node('div',undefined,panel);top.className='action-toolbar';
+ node('h3',(inv.kind==='credit'?'Creditnota ':'Factuur ')+inv.number,top);
+ let previewUrl=null;
+ const release=()=>{if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null}};
+ button(top,'Sluiten',()=>{release();panel.remove()});
+ const facts=node('div',undefined,panel);facts.className='invoice-detail-facts';
+ const fields=[['Klant',inv.customer],['Factuurdatum',invoiceDate(inv.issued)],['Vervaldatum',ledgerRow?invoiceDate(ledgerRow.due):inv.issued?invoiceDate(new Date(Date.parse(inv.issued+'T00:00:00Z')+Number(inv.term)*86400000).toISOString().slice(0,10)):'—'],['Status',inv.credited_by?'Gecrediteerd · '+inv.credited_by:ledgerRow?.status||'Definitief'],['Adres',[inv.invoice_address,[inv.invoice_postcode,inv.invoice_city].filter(Boolean).join(' ')].filter(Boolean).join(', ')],['Factuurcontact',inv.invoice_contact],['E-mailadres',inv.invoice_email],['Betaaltermijn',inv.term+' dagen']];
+ if(inv.credit_for)fields.push(['Correctie op',inv.credit_for],['Reden',inv.credit_reason]);
+ for(const [label,value] of fields){const field=node('div',undefined,facts);node('small',label,field);node('strong',value||'—',field)}
+ const table=node('table',undefined,panel),head=node('tr',undefined,table);
+ for(const title of ['Omschrijving','Aantal','Eenheid','Tarief','Bedrag excl. btw'])node('th',title,head);
+ for(const line of inv.lines||[]){const row=node('tr',undefined,table);for(const value of [line.description||[line.name,line.day].filter(Boolean).join(' '),line.quantity??line.hours??'—',line.unit??(line.hours!=null?'uur':'—'),line.rate!=null?invoiceMoney(Number(line.rate)*100):line.rate_cents!=null?invoiceMoney(line.rate_cents):'—',invoiceMoney(line.amount_cents)])node('td',String(value??''),row)}
+ const totals=node('div',undefined,panel);totals.className='invoice-detail-facts';
+ for(const [label,value] of [['Excl. btw',inv.net_cents],['Btw',inv.vat_cents],['Incl. btw',inv.total_cents],...(ledgerRow?[['Betaald',ledgerRow.paid_cents],['Openstaand',ledgerRow.open_cents]]:[])]){const field=node('div',undefined,totals);node('small',label,field);node('strong',invoiceMoney(value),field)}
+ const actions=node('div',undefined,panel);actions.className='action-toolbar';
+ if(canViewInvoicePdf()){
+  button(actions,'PDF inzien',async()=>{const pdf=await invoicePdf(inv.number);if(!panel.isConnected)return;release();previewUrl=URL.createObjectURL(pdf);let frame=panel.querySelector('iframe');if(!frame){frame=node('iframe',undefined,panel);frame.className='invoice-pdf-preview';frame.title='Factuur-PDF '+inv.number}frame.src=previewUrl;frame.scrollIntoView({block:'nearest'})});
+  button(actions,'PDF downloaden',()=>downloadInvoiceDocument(inv.number));
+  if(inv.kind==='uren'||(inv.kind==null&&inv.week!=null))button(actions,'Weekstaat downloaden',()=>downloadInvoiceDocument(inv.number,'weekstaat'));
+ }
+ if(role==='directie'&&!inv.credited_by&&inv.kind!=='credit'&&(!ledgerRow||!ledgerRow.paid_cents)){
+  const correction=async replacement=>{
+   const reason=prompt(replacement?'Reden voor de factuurcorrectie':'Reden voor het verwijderen (crediteren) van deze factuur');
+   if(!reason?.trim())return;
+   if(!confirm(replacement?'Factuur '+inv.number+' volledig crediteren en een nieuw bewerkbaar concept maken? De originele factuur blijft bewaard.':'Factuur '+inv.number+' volledig crediteren? Het oorspronkelijke document blijft in de historie.'))return;
+   actions.inert=true;
+   try{
+    const result=await api('/invoices/'+encodeURIComponent(inv.number)+'/credit',{reason:reason.trim(),replacement});
+    release();
+    if(replacement){openInvoiceDraft=result.draft_id;await show('/invoices/new','Facturatie')}
+    else{await show(current,el('heading').textContent);node('p','Creditnota '+result.number+' aangemaakt.',el('actions'))}
+   }finally{actions.inert=false}
+  };
+  button(actions,'Bewerken / corrigeren',()=>correction(true));
+  button(actions,'Verwijderen / crediteren',()=>correction(false));
+  node('p','Een definitieve factuur wordt niet overschreven of gewist. Correctie maakt een creditnota; bij bewerken wordt een vervangend concept geopend.',panel);
+ }else if(inv.credited_by)node('p','Deze factuur is gecrediteerd. Het oorspronkelijke document blijft beschikbaar.',panel);
+ panel.scrollIntoView({block:'start'});
+}
 async function show(path,label){
  if(path==='/finance/dashboard'&&current!==path)dashboardTab='operations';
  document.getElementById('expense-panel')?.remove();
@@ -550,19 +620,8 @@ const vat=node('select',undefined,node('label','BTW ',f));for(const v of ['21','
 
  draftFilter.onchange=renderDrafts;
  renderDrafts();
+ if(openInvoiceDraft!==null){const selected=drafts.find(d=>d.id===openInvoiceDraft&&!d.archived&&!d.issued_number);openInvoiceDraft=null;if(selected)loadDraft(selected);}
 
- const downloadInvoiceDocument=async(number,kind='invoice')=>{
-  const res=await fetch('/invoices/'+encodeURIComponent(number)+'/documents/'+kind,{headers:{Authorization:'Bearer '+token},redirect:'error',cache:'no-store'});
-  if(!res.ok){
-   const err=await res.json().catch(()=>({}));
-   throw Error(err.error||'PDF ophalen mislukt (HTTP '+res.status+')');
-  }
-  const pdf=await res.blob();
-  if(!pdf.size||!pdf.type.startsWith('application/pdf')||await pdf.slice(0,5).text()!=='%PDF-')throw Error('De server heeft geen geldig PDF-bestand teruggegeven.');
-  const url=URL.createObjectURL(pdf),link=node('a');
-  link.href=url;link.download=(kind==='invoice'?'Factuur':'Weekstaat')+'-'+number+'.pdf';
-  document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
- };
  const invoiceConfirmation=()=>{
   const money=n=>new Intl.NumberFormat(
    'nl-NL',{style:'currency',currency:'EUR'}
@@ -661,6 +720,7 @@ f.onsubmit=run(async e=>{
  for(const title of ['Nummer','Klant','Totaal','Documenten'])node('th',title,head);
  for(const inv of issued){const tr=node('tr',undefined,table);node('td',inv.number,tr);node('td',inv.customer||'',tr);node('td',typeof inv.total_cents==='number'?(inv.total_cents/100).toFixed(2):'',tr);
  const cell=node('td',undefined,tr);
+ if(canViewInvoice())button(cell,'Openen',()=>openInvoiceDetail(inv.number,out));
  for(const [kind,title] of ((inv.kind==='uren'||(inv.kind==null&&inv.week!=null))?[['invoice','Factuur-PDF'],['weekstaat','Weekstaat-PDF']]:[['invoice','Factuur-PDF']]))button(cell,title,()=>downloadInvoiceDocument(inv.number,kind));
  }}
  return
@@ -1361,7 +1421,36 @@ if(path==='/hours'){
 });
 ws.dataset.last=ws.value;week.dataset.last=week.value;employee.dataset.last=employee.value;refreshLock();return}
 if(false&&path==='/hours'&&role!=='planner')form([workField,personField,dayField,['hours','Uren','number']],async d=>{const work=+d.work,person=+d.person;await api(path,{work,person,day:d.day,hours:+d.hours,expected:rows.find(r=>r.work===work&&r.person===person&&r.day===d.day)?.hours??null})},'Uren opslaan');
-if(path==='/finance/ledger'&&admin())form([['number','Factuurnummer','text'],['reference','Bankreferentie','text'],dayField,['amount','Bedrag EUR','number'],['account','Rekening','',[{id:'regular',name:'Regulier'},{id:'g',name:'G-rekening'}]]],async d=>{const cents=Math.round(Number(d.amount)*100);if(cents<=0)throw Error('Bedrag moet positief zijn');if(!confirm('Betaling registreren?'))return;await api('/finance/payments',{number:d.number,reference:d.reference,day:d.day,amount_cents:cents,account:d.account})},'Betaling boeken');
+if(path==='/finance/ledger'){
+ const out=el('data'),a=el('actions');
+ const filters=node('div',undefined,a);filters.className='action-toolbar';
+ const search=node('input',undefined,filters);search.type='search';search.placeholder='Zoek factuurnummer of klant';search.setAttribute('aria-label','Facturen zoeken');
+ const status=node('select',undefined,filters);status.setAttribute('aria-label','Factuurstatus');
+ for(const [v,t] of [['','Alle facturen'],['open','Openstaand'],['vervallen','Vervallen'],['betaald','Betaald'],['gecrediteerd','Gecrediteerd'],['creditnota','Creditnota']])node('option',t,status).value=v;
+ const tableWrap=node('div',undefined,out);
+ const draw=()=>{
+  tableWrap.replaceChildren();const table=node('table',undefined,tableWrap),head=node('tr',undefined,table);
+  for(const title of ['Factuurnummer','Klant','Factuurdatum','Vervaldatum','Excl. btw','Incl. btw','Betaald','Openstaand','G-rekening open','Status','Acties'])node('th',title,head);
+  const matching=rows.filter(r=>(!status.value||r.status===status.value)&&[r.number,r.customer].join(' ').toLowerCase().includes(search.value.trim().toLowerCase()));
+  for(const r of matching){const tr=node('tr',undefined,table);
+   for(const value of [r.number,r.customer,invoiceDate(r.issued),invoiceDate(r.due),invoiceMoney(r.net_cents),invoiceMoney(r.total_cents),invoiceMoney(r.paid_cents),invoiceMoney(r.open_cents),invoiceMoney(r.g_open_cents),({open:'Openstaand',vervallen:'Vervallen',betaald:'Betaald',gecrediteerd:'Gecrediteerd',creditnota:'Creditnota'})[r.status]||r.status])node('td',String(value),tr);
+   const actions=node('td',undefined,tr);
+   if(canViewInvoice())button(actions,'Openen',()=>openInvoiceDetail(r.number,out,r));
+   if(canViewInvoicePdf())button(actions,'PDF',()=>downloadInvoiceDocument(r.number));
+   if(admin()&&moduleRights.ledger?.payment!==false&&!denied.includes('finance_payment')&&r.open_cents>0)button(actions,'Betaling boeken',()=>openPayment(r));
+  }
+  if(!matching.length)node('p','Geen facturen gevonden.',tableWrap);
+ };
+ const openPayment=r=>{
+  a.querySelector('form')?.remove();
+  const accounts=[{id:'regular',name:'Regulier'},{id:'g',name:'G-rekening'}].filter(v=>r[v.id+'_open_cents']>0);
+  form([['number','Factuurnummer','text'],['reference','Bankreferentie','text'],dayField,['amount','Bedrag EUR','number'],['account','Rekening','',accounts]],async d=>{const cents=Math.round(Number(d.amount)*100);if(cents<=0)throw Error('Bedrag moet positief zijn');if(!confirm('Betaling registreren?'))return;await api('/finance/payments',{number:r.number,reference:d.reference,day:d.day,amount_cents:cents,account:d.account})},'Betaling boeken');
+  const f=a.querySelector('form');f.elements.number.value=r.number;f.elements.number.readOnly=true;f.elements.day.value=new Date().toISOString().slice(0,10);f.elements.amount.step='0.01';f.elements.amount.min='0.01';f.elements.amount.value=(r[accounts[0].id+'_open_cents']/100).toFixed(2);
+  f.elements.account.onchange=()=>{f.elements.amount.value=(r[f.elements.account.value+'_open_cents']/100).toFixed(2)};
+  button(f,'Annuleren',()=>f.remove());f.scrollIntoView({block:'nearest'});
+ };
+ search.oninput=draw;status.onchange=draw;draw();return;
+}
 if(path==='/invoices'&&admin())button(el('actions'),'Factuur aanmaken',()=>show('/invoices/new','Facturatie'));
 if(path==='/billing/settings'&&admin())form([workField,['customer','Klant','text'],["invoice_address","Straat en huisnummer","text"],["invoice_postcode","Postcode","text"],["invoice_city","Plaats","text"],["invoice_contact","Contactpersoon","text"],["invoice_email","Factuur-e-mailadres","text"],['g_percent','G-rekening %','number'],['vat','BTW','',[{id:'verlegd',name:'Verlegd'},{id:'21',name:'21%'},{id:'9',name:'9%'},{id:'0',name:'0%'}]],['term','Betaaltermijn dagen','number']],async d=>{const work=+d.work;await api(path,{work,customer:d.customer,invoice_address:d.invoice_address,invoice_postcode:d.invoice_postcode,invoice_city:d.invoice_city,invoice_contact:d.invoice_contact,invoice_email:d.invoice_email,g_percent:+d.g_percent,vat:d.vat,term:+d.term,expected:rows.find(r=>r.work===work)??null})},'Instellingen opslaan');
 if(path==='/finance/dashboard'){

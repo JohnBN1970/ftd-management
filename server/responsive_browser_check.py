@@ -103,6 +103,10 @@ def main():
                         assert not draft['archived']
                         draft.update(archived=1, issued_number=number)
                         route.fulfill(status=201, json={'number': number})
+                    elif path == '/invoices' and req.method == 'GET':
+                        route.fulfill(json=[dict(number=f'TEST{i:03d}',customer='Testklant',kind='overig',issued='2026-12-10',term=30,lines=[{'description':'Montage','amount_cents':10000}],net_cents=10000,vat_cents=2100,total_cents=12100) for i in range(1,len(issued_payloads)+1)])
+                    elif path == '/finance/ledger':
+                        route.fulfill(json=[dict(number='TEST001',customer='Testklant',issued='2026-12-10',due='2027-01-09',net_cents=10000,total_cents=12100,paid_cents=0,open_cents=12100,regular_open_cents=12100,g_open_cents=0,status='open')])
                     elif path.endswith('/documents/invoice'):
                         pdf_requests.append(path)
                         if 'TEST002' in path and pdf_requests.count(path) == 1:
@@ -149,6 +153,22 @@ def main():
                 assert retry.value.suggested_filename == 'Factuur-TEST002.pdf'
                 assert len(issued_payloads) == 2
                 assert len(pdf_requests) == 3
+                if not page.locator('#nav').is_visible():
+                    page.locator('#nav-toggle').click()
+                page.locator('#nav').get_by_role('button',name='Debiteuren',exact=True).click()
+                page.get_by_role('columnheader',name='Factuurnummer',exact=True).wait_for()
+                page.get_by_role('button',name='Openen',exact=True).click()
+                detail = page.locator('.invoice-detail')
+                detail.get_by_role('heading',name='Factuur TEST001',exact=True).wait_for()
+                assert detail.get_by_text('Montage',exact=True).is_visible()
+                assert detail.get_by_role('button',name='Bewerken / corrigeren',exact=True).is_visible()
+                assert detail.get_by_role('button',name='Verwijderen / crediteren',exact=True).is_visible()
+                detail.get_by_role('button',name='PDF inzien',exact=True).click()
+                expect(detail.locator('iframe')).to_have_attribute('title','Factuur-PDF TEST001')
+                detail.get_by_role('button',name='Sluiten',exact=True).click()
+                page.get_by_role('button',name='Betaling boeken',exact=True).click()
+                assert page.get_by_label('Factuurnummer',exact=True).input_value() == 'TEST001'
+                page.get_by_role('button',name='Annuleren',exact=True).click()
                 page.unroute(invoice_pattern, invoice_route)
                 assert not errors, errors
                 # Expenses must replace the invoice workspace, not overlay it.

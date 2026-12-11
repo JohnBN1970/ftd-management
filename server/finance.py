@@ -4,11 +4,24 @@ from datetime import date,timedelta
 def init_finance(c):
  c.execute('''CREATE TABLE IF NOT EXISTS payments(id INTEGER PRIMARY KEY, invoice_id INTEGER NOT NULL REFERENCES invoices(id), reference TEXT NOT NULL UNIQUE, day TEXT NOT NULL, amount_cents INTEGER NOT NULL CHECK(amount_cents>0), account TEXT NOT NULL CHECK(account IN ('regular','g')), actor TEXT NOT NULL)''')
 
+def init_credits(c):
+ c.execute("""CREATE TABLE IF NOT EXISTS invoice_credits(
+  original_id INTEGER PRIMARY KEY REFERENCES invoices(id),
+  credit_id INTEGER NOT NULL UNIQUE REFERENCES invoices(id),
+  replacement_draft_id INTEGER REFERENCES invoice_drafts(id) ON DELETE SET NULL,
+  reason TEXT NOT NULL, actor TEXT NOT NULL)""")
+
 def ledger(c,today=None):
  today=today or date.today(); out=[]
+ credits={}
+ if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='invoice_credits'").fetchone():
+  for link in c.execute('SELECT original_id,credit_id FROM invoice_credits'):
+   credits[link[0]]='gecrediteerd'; credits[link[1]]='creditnota'
  for r in c.execute('SELECT id,number,work,issued,snapshot FROM invoices ORDER BY id'):
   s=json.loads(r['snapshot']); due=date.fromisoformat(r['issued'])+timedelta(days=s['term']); paid=dict(c.execute('SELECT account,SUM(amount_cents) FROM payments WHERE invoice_id=? GROUP BY account',(r['id'],)).fetchall()); regular=s['regular_cents']-paid.get('regular',0); g=s['g_cents']-paid.get('g',0); balance=regular+g
-  out.append(dict(number=r['number'],work=r['work'],customer=s['customer'],issued=r['issued'],due=str(due),net_cents=s['net_cents'],total_cents=s['total_cents'],paid_cents=s['total_cents']-balance,open_cents=balance,regular_open_cents=regular,g_open_cents=g,status='betaald' if not balance else 'vervallen' if due<today else 'open'))
+  paid_total=sum(paid.values()); status=credits.get(r['id'])
+  if status: regular=g=balance=0
+  out.append(dict(number=r['number'],work=r['work'],customer=s['customer'],issued=r['issued'],due=str(due),net_cents=s['net_cents'],total_cents=s['total_cents'],paid_cents=paid_total,open_cents=balance,regular_open_cents=regular,g_open_cents=g,status=status or ('betaald' if not balance else 'vervallen' if due<today else 'open')))
  return out
 
 def payment(c,number,reference,day,amount,account,actor):

@@ -38,6 +38,8 @@ def init():
    id INTEGER PRIMARY KEY, actor TEXT NOT NULL REFERENCES users(name),
    payload TEXT NOT NULL, updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
   install_invoice_draft_archive(c)
+  from finance import init_credits
+  init_credits(c)
   c.execute("CREATE TABLE IF NOT EXISTS user_restrictions(name TEXT PRIMARY KEY REFERENCES users(name), denied TEXT NOT NULL DEFAULT '[]', person INTEGER REFERENCES people(id))")
   from employee_scope import install
   install(c)
@@ -1121,7 +1123,11 @@ def invoice_branding():
 @app.get('/invoices')
 def invoice_list():
  auth('directie','administratie')
- with db() as c: return jsonify([json.loads(r[0]) for r in c.execute('SELECT snapshot FROM invoices ORDER BY id')])
+ with db() as c:
+  return jsonify([dict(json.loads(r['snapshot']),work=r['work'],issued=r['issued'],credited_by=r['credited_by'],replacement_draft_id=r['replacement_draft_id']) for r in c.execute("""
+   SELECT i.snapshot,i.work,i.issued,credit.number AS credited_by,l.replacement_draft_id
+   FROM invoices i LEFT JOIN invoice_credits l ON l.original_id=i.id
+   LEFT JOIN invoices credit ON credit.id=l.credit_id ORDER BY i.id""")])
 @app.get('/works/<int:work>/hours-report.pdf')
 def work_hours_report_pdf(work):
  auth('directie','administratie','planner')
@@ -1132,6 +1138,65 @@ def work_hours_report_pdf(work):
  except ValueError: abort(400)
  except LookupError: abort(404)
  return Response(pdf,mimetype='application/pdf',headers={'Content-Disposition':f'attachment; filename="urenrapport-werk-{work}.pdf"','Cache-Control':'no-store'})
+
+@app.post('/invoices/<number>/credit')
+def invoice_credit(number):
+ u=auth('directie'); d=payload()
+ reason=d.get('reason')
+ replacement=d.get('replacement',False)
+ if not number.isdigit() or not isinstance(reason,str) or not reason.strip() or len(reason)>500 or type(replacement) is not bool: abort(400)
+ from datetime import date
+ from decimal import Decimal, ROUND_HALF_UP
+ def eur(cents):
+  return str((Decimal(cents)/100).quantize(Decimal('0.01')))
+ try:
+  with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   original=c.execute('SELECT * FROM invoices WHERE number=?',(number,)).fetchone()
+   if not original: abort(404)
+   s=json.loads(original['snapshot']); ident=original['id']
+   if s.get('kind')=='credit' or c.execute('SELECT 1 FROM invoice_credits WHERE original_id=? OR credit_id=?',(ident,ident)).fetchone():
+    return jsonify(error='Deze factuur is al gecrediteerd of is zelf een creditnota.'),409
+   if c.execute('SELECT 1 FROM payments WHERE invoice_id=?',(ident,)).fetchone():
+    return jsonify(error='Er is al een betaling geboekt. Deze factuur vereist afzonderlijke financiële correctie.'),409
+   if c.execute('SELECT 1 FROM billing_invoice_links WHERE invoice_id=?',(ident,)).fetchone():
+    return jsonify(error='Contractfacturen vereisen een correctie vanuit het contract.'),409
+   archive_issued_invoice(c,number)
+   seq=c.execute('SELECT COALESCE(MAX(id),0)+1 FROM invoices').fetchone()[0]
+   credit_number=f'{date.today().year}{seq:03d}'
+   original_lines=s['lines']
+   def description(line):
+    return line.get('description') or (str(line.get('name','Werkzaamheden'))+' '+str(line.get('day',''))).strip()
+   credit={k:s[k] for k in ('customer','vat_regime','term')}
+   credit.update({k:s.get(k,'') for k in ('invoice_address','invoice_postcode','invoice_city','invoice_contact','invoice_email')})
+   credit.update(number=credit_number,kind='credit',week=None,credit_for=number,credit_reason=reason.strip(),lines=[dict(description=description(line),amount_cents=-line['amount_cents']) for line in original_lines])
+   credit.update({k:-s[k] for k in ('net_cents','vat_cents','total_cents','g_cents','regular_cents')})
+   new=c.execute('INSERT INTO invoices(number,work,issued,actor,snapshot) VALUES(?,?,?,?,?)',(credit_number,original['work'],str(date.today()),u['name'],json.dumps(credit,ensure_ascii=False))).lastrowid
+   draft_id=None
+   if replacement:
+    draft_lines=[]
+    for i,line in enumerate(original_lines):
+     desc=description(line)
+     if i==0: desc=('Correctie factuur '+number+' — '+desc)[:1000]
+     candidate=dict(description=desc,amount=eur(line['amount_cents']),quantity=line.get('quantity',str(line.get('hours',1))),unit=line.get('unit','uur' if 'hours' in line else 'st'),rate=line.get('rate',eur(line.get('rate_cents',line['amount_cents']))))
+     from manual_invoice import line_amount
+     try: line_amount(candidate)
+     except (ValueError,TypeError,ArithmeticError): candidate.update(quantity='1',unit='st',rate=candidate['amount'])
+     draft_lines.append(candidate)
+    # An hours invoice is corrected commercially; its original approved
+    # hours remain linked to the original invoice and cannot be billed twice.
+    prior=c.execute('SELECT payload FROM invoice_drafts WHERE issued_number=?',(number,)).fetchone()
+    old_draft=json.loads(prior[0]) if prior else {}
+    percent=int((Decimal(s['g_cents'])*100/Decimal(s['net_cents'])).quantize(Decimal('1'),rounding=ROUND_HALF_UP)) if s['net_cents'] else 0
+    data=dict(type=s['kind'] if s.get('kind') in ('regie','termijn','overig') else 'overig',work=original['work'],customer=s['customer'],lines=draft_lines,vat=s['vat_regime'],g_percent=old_draft.get('g_percent',percent),term=s['term'],year=s.get('year') or date.today().isocalendar().year,week=s.get('week') or date.today().isocalendar().week,billing_address=invoice_address_snapshot(c,original['work']))
+    if len(draft_lines)>100: raise ValueError('Te veel factuurregels')
+    draft_id=c.execute('INSERT INTO invoice_drafts(actor,payload) VALUES(?,?)',(u['name'],json.dumps(data,ensure_ascii=False))).lastrowid
+   c.execute('INSERT INTO invoice_credits(original_id,credit_id,replacement_draft_id,reason,actor) VALUES(?,?,?,?,?)',(ident,new,draft_id,reason.strip(),u['name']))
+   archive_issued_invoice(c,credit_number)
+   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],json.dumps(dict(action='factuur gecrediteerd',original=number,credit=credit_number,replacement_draft_id=draft_id,reason=reason.strip()))))
+ except InvoiceDocumentError as exc: return jsonify(error=str(exc)),409
+ except (ValueError,TypeError,KeyError,sqlite3.IntegrityError): return jsonify(error='Creditnota kon niet worden gemaakt.'),409
+ return jsonify(number=credit_number,draft_id=draft_id),201
 
 @app.get('/invoices/<number>/documents/<kind>')
 def invoice_document(number,kind):
