@@ -21,7 +21,7 @@ def ledger(c,today=None):
   s=json.loads(r['snapshot']); due=date.fromisoformat(r['issued'])+timedelta(days=s['term']); paid=dict(c.execute('SELECT account,SUM(amount_cents) FROM payments WHERE invoice_id=? GROUP BY account',(r['id'],)).fetchall()); regular=s['regular_cents']-paid.get('regular',0); g=s['g_cents']-paid.get('g',0); balance=regular+g
   paid_total=sum(paid.values()); status=credits.get(r['id'])
   if status: regular=g=balance=0
-  out.append(dict(number=r['number'],work=r['work'],customer=s['customer'],issued=r['issued'],due=str(due),net_cents=s['net_cents'],total_cents=s['total_cents'],paid_cents=paid_total,open_cents=balance,regular_open_cents=regular,g_open_cents=g,status=status or ('betaald' if not balance else 'vervallen' if due<today else 'open'))
+  out.append(dict(number=r['number'],work=r['work'],customer=s['customer'],issued=r['issued'],due=str(due),net_cents=s['net_cents'],total_cents=s['total_cents'],paid_cents=paid_total,open_cents=balance,regular_open_cents=regular,g_open_cents=g,status=status or ('betaald' if not balance else 'vervallen' if due<today else 'open')))
  return out
 
 def payment(c,number,reference,day,amount,account,actor):
