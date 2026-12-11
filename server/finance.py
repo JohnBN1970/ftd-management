@@ -8,7 +8,7 @@ def init_credits(c):
  c.execute("""CREATE TABLE IF NOT EXISTS invoice_credits(
   original_id INTEGER PRIMARY KEY REFERENCES invoices(id),
   credit_id INTEGER NOT NULL UNIQUE REFERENCES invoices(id),
-  replacement_draft_id INTEGER REFERENCES invoice_drafts(id),
+  replacement_draft_id INTEGER REFERENCES invoice_drafts(id) ON DELETE SET NULL,
   reason TEXT NOT NULL, actor TEXT NOT NULL)""")
 
 def ledger(c,today=None):
