@@ -1178,7 +1178,11 @@ def invoice_credit(number):
     for i,line in enumerate(original_lines):
      desc=description(line)
      if i==0: desc=('Correctie factuur '+number+' — '+desc)[:1000]
-     draft_lines.append(dict(description=desc,amount=eur(line['amount_cents']),quantity='1',unit='st',rate=eur(line['amount_cents'])))
+     candidate=dict(description=desc,amount=eur(line['amount_cents']),quantity=line.get('quantity',str(line.get('hours',1))),unit=line.get('unit','uur' if 'hours' in line else 'st'),rate=line.get('rate',eur(line.get('rate_cents',line['amount_cents']))))
+     from manual_invoice import line_amount
+     try: line_amount(candidate)
+     except (ValueError,TypeError,ArithmeticError): candidate.update(quantity='1',unit='st',rate=candidate['amount'])
+     draft_lines.append(candidate)
     # An hours invoice is corrected commercially; its original approved
     # hours remain linked to the original invoice and cannot be billed twice.
     prior=c.execute('SELECT payload FROM invoice_drafts WHERE issued_number=?',(number,)).fetchone()
