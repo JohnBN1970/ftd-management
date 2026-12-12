@@ -8,6 +8,8 @@ app=Flask(__name__)
 install(app)
 app.config['MAX_CONTENT_LENGTH']=2*1024*1024
 DB=os.environ.get('FTD_DB','ftd.sqlite')
+from companycontrol_hours_export import install_hours_export
+install_hours_export(app, lambda: DB)
 def db():
  c=sqlite3.connect(DB,timeout=15); c.row_factory=sqlite3.Row; c.execute('PRAGMA foreign_keys=ON'); return c
 def init():
@@ -26,6 +28,8 @@ def init():
   records.install(c)
   from lifecycle_archive import install as install_archive
   install_archive(c)
+  from companycontrol_hour_identity import install as install_hour_identity
+  install_hour_identity(c)
   from planning_year import migrate
   migrate(c)
   if 'display_name' not in {r['name'] for r in c.execute('PRAGMA table_info(users)')}:
