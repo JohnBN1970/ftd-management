@@ -16,6 +16,7 @@ from pathlib import Path
 
 from flask import abort, jsonify, request
 from planning_year import valid_week
+from companycontrol_hour_identity import verify_schema
 
 SCHEMA = "ftd-written-hours/v1"
 MAX_IDENTITIES = 400
@@ -113,6 +114,7 @@ def export_week(database, raw_scope, year, week):
         tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if not required.issubset(tables):
             raise ValueError("Incomplete source schema")
+        verify_schema(c)
         works, people = dict(scope["works"]), dict(scope["people"])
         work_archive = _verify_identities(c, "works", scope["works"])
         person_archive = _verify_identities(c, "people", scope["people"])
@@ -121,23 +123,34 @@ def export_week(database, raw_scope, year, week):
             raise ValueError("Ambiguous week state")
         lock_state = locks[0]["status"] if locks else "open"
         wi, pi = ",".join("?" for _ in works), ",".join("?" for _ in people)
-        where = f" WHERE h.day BETWEEN ? AND ? AND h.work IN ({wi}) AND h.person IN ({pi})"
-        args = (start, end, *works, *people)
+        # Validate all dates in the configured identity scope *before* a lexical
+        # ISO-week range filter. Noncanonical dates must never look like withdrawals.
+        scoped = f" WHERE h.work IN ({wi}) AND h.person IN ({pi})"
+        scoped_args = (*works, *people)
+        for (day,) in c.execute("SELECT DISTINCT h.day FROM hours h" + scoped, scoped_args):
+            if (not isinstance(day, str) or date.fromisoformat(day).isoformat() != day
+                    or not 2020 <= date.fromisoformat(day).isocalendar().year <= 2100):
+                raise ValueError("Noncanonical scoped hour date")
+        where = scoped + " AND h.day BETWEEN ? AND ?"
+        args = (*scoped_args, start, end)
         count = c.execute("SELECT COUNT(*) FROM hours h" + where, args).fetchone()[0]
         if count > MAX_ROWS:
             raise ValueError("Scope too large for complete snapshot")
         rows = c.execute(
-            "SELECT h.id,h.person,h.work,h.day,h.hours,h.status,"
+            "SELECT h.id,h.person,h.work,h.day,h.hours,h.status,g.generation,"
             "EXISTS(SELECT 1 FROM invoice_hours i WHERE i.hour_id=h.id) AS invoiced "
-            "FROM hours h" + where + " ORDER BY h.day,h.work,h.person,h.id", args
+            "FROM hours h LEFT JOIN companycontrol_hour_identity g ON g.hour_id=h.id "
+            "AND g.person IS h.person AND g.work IS h.work AND g.day IS h.day"
+            + where + " ORDER BY h.day,h.work,h.person,h.id", args
         )
-        records, ids, natural = [], set(), set()
+        records, ids, natural, generations = [], set(), set(), set()
         totals = {}
         for row in rows:
             ident, person, work, day = row["id"], row["person"], row["work"], row["day"]
-            value, status = row["hours"], row["status"]
+            value, status, generation = row["hours"], row["status"], row["generation"]
             key = (person, work, day)
             if (not _positive(ident) or ident in ids or key in natural or
+                    not _positive(generation) or generation in generations or
                     person not in people or work not in works or
                     not isinstance(day, str) or date.fromisoformat(day).isoformat() != day or
                     not start <= day <= end or type(value) not in (int, float) or
@@ -155,8 +168,10 @@ def export_week(database, raw_scope, year, week):
                 raise ValueError("Invoiced hour not approved")
             ids.add(ident)
             natural.add(key)
+            generations.add(generation)
             record = {
-                "source_id": ident, "person_id": person, "person_generation": people[person],
+                "source_id": ident, "source_generation": generation,
+                "person_id": person, "person_generation": people[person],
                 "project_id": work, "project_generation": works[work],
                 "person_archived": person_archive[person], "project_archived": work_archive[work],
                 "work_date": day, "written_hours_decimal": format(quantity, "f"),

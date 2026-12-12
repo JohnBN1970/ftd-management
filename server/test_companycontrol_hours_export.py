@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from flask import Flask
 import record_controls
+import companycontrol_hour_identity as identities
 from companycontrol_hours_export import export_week, install_hours_export, SCHEMA
 
 
@@ -37,6 +38,7 @@ class CompanyControlHoursExportTest(unittest.TestCase):
             INSERT INTO invoice_hours VALUES(15,100);
         """)
         record_controls.install(self.c)
+        identities.install(self.c)
         self.c.commit()
         self.scope = {
             "source_instance": "ftd-test",
@@ -81,10 +83,67 @@ class CompanyControlHoursExportTest(unittest.TestCase):
         updated = self.snapshot()
         self.assertEqual(updated["row_count"], 2)
         self.assertEqual(updated["records"][0]["source_id"], 10)
+        self.assertEqual(updated["records"][0]["source_generation"], first["records"][0]["source_generation"])
         self.assertEqual(updated["records"][0]["written_hours_decimal"], "7.25")
         self.assertNotEqual(first["records"][0]["content_sha256"], updated["records"][0]["content_sha256"])
         self.assertNotEqual(first["snapshot_sha256"], updated["snapshot_sha256"])
         self.assertEqual(first["scope_sha256"], updated["scope_sha256"])
+
+    def test_noncanonical_scoped_dates_fail_before_week_filter(self):
+        for bad in ("20261207", "2026-W50-1", "2026-02-30"):
+            with self.subTest(day=bad):
+                with self.c:
+                    self.c.execute("UPDATE hours SET day=? WHERE id=10", (bad,))
+                with self.assertRaises(ValueError):
+                    self.snapshot()
+                with patch.dict(os.environ, self.env):
+                    self.assertEqual(self.get(token=self.token).status_code, 503)
+        with self.c:
+            self.c.execute("UPDATE hours SET day='2026-12-07' WHERE id=10")
+            self.c.execute("UPDATE hours SET day='20261207' WHERE id=12")
+        self.assertEqual(self.snapshot()["row_count"], 3)
+
+    def test_hour_id_reuse_and_restart_do_not_reuse_generation(self):
+        first = self.snapshot()["records"][0]
+        with self.c:
+            self.c.execute("DELETE FROM hours WHERE id=10")
+            self.c.execute("INSERT INTO hours VALUES(10,1,1,'2026-12-07',8,'owner-secret','submitted')")
+        recreated = self.snapshot()["records"][0]
+        self.assertEqual(first["source_id"], recreated["source_id"])
+        self.assertNotEqual(first["source_generation"], recreated["source_generation"])
+        self.assertNotEqual(first["content_sha256"], recreated["content_sha256"])
+        with self.c:
+            identities.install(self.c)
+        self.assertEqual(recreated, self.snapshot()["records"][0])
+        with self.c:
+            self.c.execute("UPDATE hours SET day='2026-12-10' WHERE id=10")
+        rekeyed = next(r for r in self.snapshot()["records"] if r["source_id"] == 10)
+        self.assertNotEqual(recreated["source_generation"], rekeyed["source_generation"])
+
+    def test_replace_and_restore_get_new_active_generation(self):
+        first = self.snapshot()["records"][0]
+        with self.c:
+            self.c.execute("INSERT OR REPLACE INTO hours VALUES(20,1,1,'2026-12-07',8,'owner-secret','submitted')")
+            identities.install(self.c)
+        replacement = self.snapshot()["records"][0]
+        self.assertNotEqual(first["source_generation"], replacement["source_generation"])
+        with self.c:
+            self.c.execute("DELETE FROM hours WHERE id=20")
+            self.c.execute("INSERT INTO hours VALUES(20,1,1,'2026-12-07',8,'owner-secret','submitted')")
+        self.assertNotEqual(replacement["source_generation"], self.snapshot()["records"][0]["source_generation"])
+
+    def test_broken_identity_registry_fails_closed(self):
+        with self.c:
+            self.c.execute("DELETE FROM companycontrol_hour_identity WHERE hour_id=10")
+        with self.assertRaises(ValueError):
+            self.snapshot()
+        with self.assertRaises(ValueError):
+            with self.c:
+                identities.install(self.c)
+        with self.c:
+            self.c.execute("DROP TRIGGER companycontrol_hour_identity_insert")
+        with self.assertRaises(ValueError):
+            self.snapshot()
 
     def test_generation_reuse_and_schema_failure(self):
         with self.c:

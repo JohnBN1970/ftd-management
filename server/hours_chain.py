@@ -3,6 +3,7 @@ import math
 
 def record(c, person, work, day, hours, actor, expected=None):
     d=date.fromisoformat(day)
+    if d.isoformat()!=day: raise ValueError('Gebruik datum JJJJ-MM-DD')
     if not 2020<=d.isocalendar().year<=2100 or type(person) is not int or type(work) is not int or type(hours) not in (int,float) or not math.isfinite(hours) or not 0<=hours<=24: raise ValueError('Ongeldige uren')
     if not c.in_transaction: c.execute('BEGIN IMMEDIATE')
     from lifecycle_archive import guard_active

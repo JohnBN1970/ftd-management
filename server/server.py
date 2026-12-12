@@ -28,6 +28,8 @@ def init():
   records.install(c)
   from lifecycle_archive import install as install_archive
   install_archive(c)
+  from companycontrol_hour_identity import install as install_hour_identity
+  install_hour_identity(c)
   from planning_year import migrate
   migrate(c)
   if 'display_name' not in {r['name'] for r in c.execute('PRAGMA table_info(users)')}:

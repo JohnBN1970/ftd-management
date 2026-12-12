@@ -28,12 +28,12 @@ successful empty snapshot.
 
 Each response is one consistent SQLite read-only snapshot with complete=true,
 exact scope and its SHA-256, ISO period, row_count, FTD week status, records with
-source hour ID and project/person ID + generation, archive flags, date, exact
+source hour ID **and source_generation** plus project/person ID + generation, archive flags, date, exact
 decimal written hours from the stored SQLite value (not silently rounded to minutes),
 FTD open/submitted/approved and invoiced flags. Names, owners, rates, invoice IDs,
 amounts, and comments are excluded. Content and snapshot digests are computed
 from canonical JSON (sorted keys, compact separators, ASCII escapes); timestamp is
-excluded from the snapshot digest. Digests are not sequence numbers.
+excluded from the snapshot digest. Digests are not sequence numbers. Active hour identity is source_instance + source_id + source_generation. The additive SQLite startup migration assigns durable AUTOINCREMENT generations and tracks physical inserts, deletes and natural-key changes; corrections of quantity or status retain the generation. Archive restoration is a new active incarnation, explicitly reconciled with previous history, never an automatic duplicate booking. Missing tracking or noncanonical dates anywhere in the authorized project/person scope fail closed before week selection. New manual writes reject noncanonical dates. Restore of an older database backup requires controlled reconciliation and a new source-instance identity before exposing snapshots; never silently reuse the former sequence namespace.
 
 CompanyControl must reconcile a complete identical scope and week idempotently,
 retain source evidence and mark absence as a possible withdrawal only after verified
