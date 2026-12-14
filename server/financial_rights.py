@@ -1,6 +1,6 @@
 """Financial dependencies for complete documents and derived per-person margins."""
 LABELS = {
-    'ftd_buy_view': 'FTD-inkooptarief bekijken',
+    'ftd_buy_view': 'Opslag in margeoverzicht bekijken',
     'revenue_view': 'Omzet bekijken',
     'cost_view': 'Kosten bekijken',
     'supplier_margin_view': 'Leveranciersmarge bekijken',
@@ -10,11 +10,12 @@ LABELS = {
 }
 RATE_FIELDS = {
     'original_cost_cents': ('inkoop_view',),
-    'ftd_buy_cents': ('ftd_buy_view',),
-    'customer_sell_cents': ('verkoop_view',),
-    'supplier_margin_cents': ('supplier_margin_view','inkoop_view','ftd_buy_view'),
-    'ftd_margin_cents': ('ftd_margin_view','ftd_buy_view','verkoop_view'),
-    'total_margin_cents': ('total_margin_view','inkoop_view','verkoop_view'),
+    'ftd_buy_cents': ('ftd_buy_view','verkoop_view'),
+    'legacy_ftd_buy_cents': ('ftd_buy_view','verkoop_view'),
+    'customer_sell_cents': ('customer_sell_view',),
+    'supplier_margin_cents': ('supplier_margin_view','inkoop_view','ftd_buy_view','verkoop_view'),
+    'ftd_margin_cents': ('ftd_margin_view','ftd_buy_view','verkoop_view','customer_sell_view'),
+    'total_margin_cents': ('total_margin_view','inkoop_view','customer_sell_view'),
 }
 # Amounts and hours on customer documents also reveal the selling rate.
 DOCUMENT_ROUTES = {

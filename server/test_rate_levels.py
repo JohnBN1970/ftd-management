@@ -1,6 +1,6 @@
 import sqlite3
 import unittest
-from rate_levels import init_rates, set_ftd_rate, director_rates
+from rate_levels import init_rates, set_ftd_rate, set_customer_sell, director_rates
 
 class RateLevelsTests(unittest.TestCase):
  def setUp(self):
@@ -11,6 +11,7 @@ class RateLevelsTests(unittest.TestCase):
  def test_three_levels_and_margins(self):
   self.assertIsNone(director_rates(self.c)[0]['ftd_margin_cents'])
   set_ftd_rate(self.c,1,38)
+  set_customer_sell(self.c,1,52,'test')
   row=director_rates(self.c)[0]
   self.assertEqual((row['original_cost_cents'],row['ftd_buy_cents'],row['customer_sell_cents']),(3000,3800,5200))
   self.assertEqual((row['supplier_margin_cents'],row['ftd_margin_cents'],row['total_margin_cents']),(800,1400,2200))

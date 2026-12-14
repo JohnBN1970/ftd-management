@@ -18,7 +18,8 @@ class InvoiceDraftAPITests(unittest.TestCase):
   self.headers={}
   with ftd.db() as c:
    c.execute("INSERT INTO works(name) VALUES('Testwerk')")
-   c.execute("INSERT INTO people(name,inkoop,verkoop) VALUES('Testpersoon',30,52)")
+   c.execute("INSERT INTO people(name,inkoop,verkoop) VALUES('Testpersoon',30,35)")
+   c.execute("INSERT INTO employee_sales_rates(person,rate_cents,changed_by) VALUES(1,5200,'test')")
    for name,role in [('director','directie'),('admin','administratie'),('other','administratie'),('planner','planner')]:
     c.execute("INSERT INTO users(name,password,role) VALUES(?,?,?)",(name,'unused',role))
     token='token-'+name

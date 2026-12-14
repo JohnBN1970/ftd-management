@@ -1,7 +1,42 @@
-"""Separate rate levels; never include margin information in invoice snapshots."""
+"""Three rate levels. Legacy people.verkoop is Opslag (FTD purchase cost), never customer revenue."""
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
+def init_sales_rates(c):
+ c.execute("""CREATE TABLE IF NOT EXISTS employee_sales_rates(
+  person INTEGER PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE,
+  rate_cents INTEGER NOT NULL CHECK(rate_cents>0),
+  changed_by TEXT NOT NULL, changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+ c.execute("""CREATE TABLE IF NOT EXISTS approved_hour_sales(
+  hour_id INTEGER PRIMARY KEY REFERENCES hours(id) ON DELETE CASCADE,
+  rate_cents INTEGER NOT NULL CHECK(rate_cents>0),
+  approved_by TEXT NOT NULL, approved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+
+def set_customer_sell(c,person,rate,actor):
+ if type(person) is not int or not c.execute('SELECT 1 FROM people WHERE id=?',(person,)).fetchone():
+  raise ValueError('Onbekende medewerker')
+ if rate is None:
+  c.execute('DELETE FROM employee_sales_rates WHERE person=?',(person,))
+  return
+ amount=cents(rate)
+ if amount<=0: raise ValueError('Verkooptarief moet positief zijn')
+ c.execute("""INSERT INTO employee_sales_rates(person,rate_cents,changed_by) VALUES(?,?,?)
+ ON CONFLICT(person) DO UPDATE SET rate_cents=excluded.rate_cents,changed_by=excluded.changed_by,changed_at=CURRENT_TIMESTAMP""",(person,amount,actor))
+
+def customer_sell(c,person):
+ row=c.execute('SELECT rate_cents FROM employee_sales_rates WHERE person=?',(person,)).fetchone()
+ return row[0]/100 if row else None
+
+def assign_approved_sales(c,person,actor):
+ """Explicit director action only. Never change a frozen or invoiced hour."""
+ return c.execute("""INSERT INTO approved_hour_sales(hour_id,rate_cents,approved_by)
+ SELECT h.id,r.rate_cents,? FROM hours h JOIN employee_sales_rates r ON r.person=h.person
+ WHERE h.person=? AND h.status='approved' AND h.hours>0
+ AND NOT EXISTS(SELECT 1 FROM approved_hour_sales a WHERE a.hour_id=h.id)
+ AND NOT EXISTS(SELECT 1 FROM invoice_hours i WHERE i.hour_id=h.id)""",(actor,person)).rowcount
+
 def init_rates(c):
+ init_sales_rates(c)
+ # Keep the older, separately entered FTD purchase values for historical review.
  c.execute("""CREATE TABLE IF NOT EXISTS ftd_rate_levels(
   person INTEGER PRIMARY KEY REFERENCES people(id),
   ftd_buy_cents INTEGER NOT NULL CHECK(ftd_buy_cents>=0))""")
@@ -17,18 +52,19 @@ def set_ftd_rate(c,person,rate):
  if type(person) is not int or not c.execute('SELECT 1 FROM people WHERE id=?',(person,)).fetchone():
   raise ValueError('Onbekende medewerker')
  amount=cents(rate)
- c.execute('INSERT INTO ftd_rate_levels(person,ftd_buy_cents) VALUES(?,?) ON CONFLICT(person) DO UPDATE SET ftd_buy_cents=excluded.ftd_buy_cents',(person,amount))
+ c.execute('UPDATE people SET verkoop=? WHERE id=?',(amount/100,person))
 
 def director_rates(c):
- rows=c.execute("""SELECT p.id,p.name,p.inkoop,p.verkoop,r.ftd_buy_cents
- FROM people p LEFT JOIN ftd_rate_levels r ON r.person=p.id ORDER BY p.name""").fetchall()
+ rows=c.execute("""SELECT p.id,p.name,p.inkoop,p.verkoop,r.ftd_buy_cents AS legacy_ftd_buy_cents,s.rate_cents AS customer_sell_cents
+ FROM people p LEFT JOIN ftd_rate_levels r ON r.person=p.id
+ LEFT JOIN employee_sales_rates s ON s.person=p.id ORDER BY p.name""").fetchall()
  result=[]
  for row in rows:
   cost=cents(row['inkoop']) if row['inkoop'] is not None else None
-  ftd=row['ftd_buy_cents']
-  customer=cents(row['verkoop']) if row['verkoop'] is not None else None
+  ftd=cents(row['verkoop']) if row['verkoop'] is not None else None
+  customer=row['customer_sell_cents']
   result.append(dict(person=row['id'],name=row['name'],
-   original_cost_cents=cost,ftd_buy_cents=ftd,customer_sell_cents=customer,
+   original_cost_cents=cost,ftd_buy_cents=ftd,customer_sell_cents=customer,legacy_ftd_buy_cents=row['legacy_ftd_buy_cents'],
    supplier_margin_cents=ftd-cost if ftd is not None and cost is not None else None,
    ftd_margin_cents=customer-ftd if ftd is not None and customer is not None else None,
    total_margin_cents=customer-cost if cost is not None and customer is not None else None))
