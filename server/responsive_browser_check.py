@@ -248,14 +248,16 @@ def main():
                     page.locator('#manage-toggle').click()
                     rate=page.get_by_label('Verkooptarief Beheer testpersoon',exact=True)
                     rate.wait_for()
-                    assert rate.input_value()=='50'
+                    assert rate.input_value()==''
+                    assert page.get_by_label('Opslag Beheer testpersoon',exact=True).input_value()=='50'
                     rate.fill('57.50')
                     with page.expect_response(lambda r: '/people/manage' in r.url and r.request.method=='POST') as saved:
-                        page.locator('#management-tariffs').get_by_role('button',name='Tarief opslaan',exact=True).click()
+                        page.locator('#management-tariffs').get_by_role('button',name='Tarieven opslaan',exact=True).click()
                     assert saved.value.ok
-                    page.get_by_text('Beheer testpersoon · verkooptarief opgeslagen:',exact=False).wait_for()
+                    page.get_by_text('Beheer testpersoon · tarieven opgeslagen',exact=False).wait_for()
                     with ftd.db() as conn:
-                        assert conn.execute('SELECT verkoop FROM people WHERE id=90').fetchone()[0]==57.50
+                        assert conn.execute('SELECT verkoop FROM people WHERE id=90').fetchone()[0]==50
+                        assert conn.execute('SELECT rate_cents FROM employee_sales_rates WHERE person=90').fetchone()[0]==5750
                     page.locator('#management-work-billing').get_by_role('button',name='Facturatiemethode instellen',exact=True).click()
                     page.get_by_label('Facturatiemethode',exact=True).wait_for()
                     assert page.get_by_label('Werk',exact=True).input_value()=='90'
