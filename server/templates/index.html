@@ -497,7 +497,7 @@ if(path==='/customers'){
    }
    const relation=node('div',undefined,lf);relation.className='contact-company-fields';relation.hidden=true;
    const fn=node('input',undefined,node('label','Functie ',relation));fn.maxLength=500;
-   const rr=node('select',undefined,node('label','Rol ',relation));
+   const rr=node('select',undefined,node('label','Rol ',relation));rr.setAttribute('aria-label','Rol');
    for(const [v,title] of Object.entries(contactRoleLabels))node('option',title,rr).value=v;
    const submit=node('button','Contactpersoon koppelen',lf);submit.type='submit';submit.hidden=true;
    let saving=false;
