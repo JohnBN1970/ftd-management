@@ -297,6 +297,20 @@ def main():
                         page.get_by_role('button',name='Financieel',exact=True).click()
                         assert page.get_by_text('Betaaltermijn',exact=True).is_visible()
                         page.get_by_role('button',name='Algemeen',exact=True).click()
+                    else:
+                        picker=page.locator('.contact-editor .relation-picker')
+                        trigger=picker.locator('.relation-picker-trigger')
+                        assert picker.locator('.relation-picker-popup').is_hidden()
+                        trigger.click()
+                        search=picker.get_by_label('Bedrijf zoeken',exact=True)
+                        assert search.is_focused()
+                        assert picker.locator('.relation-picker-option').first.inner_text()=='+ Nieuw bedrijf aanmaken'
+                        search.fill('onbekend-bedrijf-999')
+                        assert picker.locator('.relation-picker-option').first.inner_text()=='+ Nieuw bedrijf aanmaken'
+                        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                        search.press('Escape')
+                        assert picker.locator('.relation-picker-popup').is_hidden()
+                        assert trigger.is_focused()
                     page.get_by_role('button',name='Annuleren',exact=True).click()
                     assert not page.locator('#data form:visible').count()
                     assert not errors, errors
@@ -306,7 +320,8 @@ def main():
                     page.locator('#actions').get_by_role('button',name='Nieuwe contactpersoon',exact=True).click()
                     editor=page.locator('.contact-editor')
                     editor.get_by_label('Naam',exact=True).fill('Contact A')
-                    editor.get_by_label('Bedrijf koppelen',exact=True).select_option('new')
+                    editor.locator('.relation-picker-trigger').click()
+                    editor.get_by_role('button',name='+ Nieuw bedrijf aanmaken',exact=True).click()
                     editor.get_by_label('Bedrijfsnaam',exact=True).fill('Contacttest BV')
                     editor.get_by_label('Functie',exact=True).fill('Administratie')
                     editor.get_by_label('Rol',exact=True).select_option('billing')
@@ -321,21 +336,43 @@ def main():
                     page.locator('.customer-list > div').filter(has_text='Contacttest BV').get_by_role('button',name='Bewerken',exact=True).click()
                     page.locator('#data .customer-tabs').get_by_role('button',name='Contactpersonen',exact=True).click()
                     page.get_by_role('heading',name='Gekoppelde contactpersonen (1)',exact=True).wait_for()
-                    page.get_by_role('button',name='Nieuwe contactpersoon',exact=True).click()
-                    editor.get_by_label('Naam',exact=True).fill('Contact B')
-                    assert editor.get_by_label('Bestaand bedrijf',exact=True).input_value()==str(company_id)
-                    editor.get_by_label('Functie',exact=True).fill('Projectleider')
-                    editor.get_by_label('Rol',exact=True).select_option('project')
-                    editor.get_by_role('button',name='Contactpersoon opslaan',exact=True).click()
+                    picker=page.locator('.contact-link-form .relation-picker')
+                    picker.locator('.relation-picker-trigger').click()
+                    assert picker.locator('.relation-picker-option').first.inner_text()=='+ Nieuwe contactpersoon aanmaken'
+                    picker.get_by_role('button',name='+ Nieuwe contactpersoon aanmaken',exact=True).click()
+                    link_form=page.locator('.contact-link-form')
+                    assert page.locator('#heading').inner_text()=='Klanten'
+                    link_form.get_by_label('Naam',exact=True).fill('Contact B')
+                    link_form.get_by_label('Functie',exact=True).fill('Projectleider')
+                    link_form.get_by_label('Rol',exact=True).select_option('project')
+                    link_form.get_by_role('button',name='Contactpersoon opslaan',exact=True).click()
                     page.get_by_role('heading',name='Gekoppelde contactpersonen (2)',exact=True).wait_for()
-                    page.get_by_label('Bestaande contactpersoon',exact=True).select_option(str(standalone))
-                    page.get_by_role('button',name='Contactpersoon koppelen',exact=True).click()
+                    picker.locator('.relation-picker-trigger').click()
+                    picker.get_by_label('Contactpersoon zoeken',exact=True).fill('Contact C')
+                    assert picker.locator('.relation-picker-option').first.inner_text()=='+ Nieuwe contactpersoon aanmaken'
+                    assert picker.locator('[data-kind=record]').count()==1
+                    picker.get_by_role('button',name='Contact C',exact=True).click()
+                    link_form.get_by_role('button',name='Contactpersoon koppelen',exact=True).click()
                     page.get_by_role('heading',name='Gekoppelde contactpersonen (3)',exact=True).wait_for()
                     assert page.locator('.customer-contact-row').count()==3
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                     with ftd.db() as conn:
                         assert conn.execute('SELECT COUNT(*) FROM contact_customer_links WHERE customer=?',(company_id,)).fetchone()[0]==3
                         assert conn.execute('SELECT COUNT(*) FROM customer_contacts WHERE customer=?',(company_id,)).fetchone()[0]==3
+                    # Direct existing-company choice from a new contact, without a mode switch.
+                    page.locator('#nav').get_by_role('button',name='Contactpersonen',exact=True).click()
+                    page.locator('#actions').get_by_role('button',name='Nieuwe contactpersoon',exact=True).click()
+                    editor.get_by_label('Naam',exact=True).fill('Contact D')
+                    picker=editor.locator('.relation-picker')
+                    picker.locator('.relation-picker-trigger').click()
+                    picker.get_by_label('Bedrijf zoeken',exact=True).fill('Contacttest')
+                    assert picker.locator('.relation-picker-option').first.inner_text()=='+ Nieuw bedrijf aanmaken'
+                    picker.get_by_role('button',name='Contacttest BV',exact=True).click()
+                    assert editor.get_by_label('Bedrijfsnaam',exact=True).is_hidden()
+                    editor.get_by_role('button',name='Contactpersoon opslaan',exact=True).click()
+                    editor.get_by_text('Contactpersoon en bedrijfskoppeling opgeslagen.',exact=True).wait_for()
+                    with ftd.db() as conn:
+                        assert conn.execute('SELECT COUNT(*) FROM contact_customer_links WHERE customer=?',(company_id,)).fetchone()[0]==4
                     assert not errors, errors
                 page.locator('#profile-toggle').click()
                 page.locator('#profile-logout').click()
