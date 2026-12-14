@@ -21,21 +21,27 @@ async function apiDelete(path){const r=await fetch(path,{method:'DELETE',headers
 function run(fn){return async e=>{if(e)e.preventDefault();el('error').textContent='';try{await fn(e)}catch(err){el('error').textContent=err.message}}}
 function button(parent,label,fn){const b=node('button',label,parent);b.type='button';b.onclick=run(fn);return b}
 const admin=()=>['directie','administratie'].includes(role),planner=()=>['directie','planner'].includes(role);
-const menuEndpoint={'/expenses':'expenses_read','/supervisor/dashboard':'hours_read','/supervisor/works':'hours_read','/supervisor/people':'hours_read','/planning':'planning','/assignments':'assignments_read','/hours':'hours_read','/billing/contracts':'billing_contracts_read','/billing/settings':'billing_settings_read','/invoices':'invoice_list','/finance/ledger':'finance_ledger'};
+const menuEndpoint={'/contacts':'contacts_read','/expenses':'expenses_read','/supervisor/dashboard':'hours_read','/supervisor/works':'hours_read','/supervisor/people':'hours_read','/planning':'planning','/assignments':'assignments_read','/hours':'hours_read','/billing/contracts':'billing_contracts_read','/billing/settings':'billing_settings_read','/invoices':'invoice_list','/finance/ledger':'finance_ledger'};
 const screenForPath={'/expenses':'expenses','/supervisor/dashboard':'hours','/supervisor/works':'hours','/supervisor/people':'hours','/contacts':'invoices','/customers':'invoices','/users/manage':'manage','/import':'import','/works':'works','/people':'people','/planning':'planning','/hours':'hours','/invoices/new':'invoices','/finance/ledger':'ledger','/finance/dashboard':'dashboard'};
 let supervisorEntry={view:'work',week:null};
  let dashboardTab='operations';
-const menus=[['Dashboard','/supervisor/dashboard',()=>role==='uitvoerder'],['Werken','/supervisor/works',()=>role==='uitvoerder'],['Medewerkers','/supervisor/people',()=>role==='uitvoerder'],['Dashboard','/finance/dashboard',()=>role==='directie'],['Declaraties','/expenses',()=>['directie','administratie','uitvoerder'].includes(role)&&moduleRights.expenses?.view!==false],['Klanten','/customers',admin],['Contactpersonen','/contacts',admin],['Werken','/works',()=>role!=='uitvoerder'],['Medewerkers','/people',()=>role!=='uitvoerder'],['Jaarplanning','/planning',()=>role!=='uitvoerder'],['Uren','/hours',()=>role!=='uitvoerder'],['Facturatie','/invoices/new',admin],['Debiteuren','/finance/ledger',admin]];
+const menus=[['Dashboard','/supervisor/dashboard',()=>role==='uitvoerder'],['Werken','/supervisor/works',()=>role==='uitvoerder'],['Medewerkers','/supervisor/people',()=>role==='uitvoerder'],['Dashboard','/finance/dashboard',()=>role==='directie'],['Declaraties','/expenses',()=>['directie','administratie','uitvoerder'].includes(role)&&moduleRights.expenses?.view!==false],['Klanten','/customers',admin],['Contactpersonen','/contacts',canReadContacts],['Werken','/works',()=>role!=='uitvoerder'],['Medewerkers','/people',()=>role!=='uitvoerder'],['Jaarplanning','/planning',()=>role!=='uitvoerder'],['Uren','/hours',()=>role!=='uitvoerder'],['Facturatie','/invoices/new',admin],['Debiteuren','/finance/ledger',admin]];
 let moduleRights={};
 let selectedImportKind='people';
 let selectedBillingWork=null;
+let contactEntry=null,customerEntry=null;
+const contactRoleLabels={general:'Algemeen',project:'Project',billing:'Facturatie'};
+const canReadContacts=()=>admin()&&screenRights.invoices!==false&&moduleRights.invoices?.view!==false&&!denied.includes('contacts_read');
+const canSaveContacts=()=>canReadContacts()&&moduleRights.invoices?.edit!==false&&!['contacts_save','customers_contact_save'].some(k=>denied.includes(k));
+const canLinkContacts=()=>canReadContacts()&&moduleRights.invoices?.edit!==false&&!['contacts_link','customers_contact_save'].some(k=>denied.includes(k));
+const canCreateCompany=()=>admin()&&screenRights.invoices!==false&&moduleRights.invoices?.edit!==false&&!denied.includes('customers_save');
 el('login').onsubmit=run(async e=>{const f=e.target;const d=await api('/login',Object.fromEntries(new FormData(f)));token=d.token;role=d.role;accountName=d.account_name;denied=d.denied||[];screenRights=d.screens||{};moduleRights=d.functions||{};f.reset();f.hidden=true;el('workspace').hidden=false;el('nav').replaceChildren();el('header-tools').hidden=false;el('profile-name').textContent=d.display_name||d.account_name;el('profile-role').textContent=role;el('manage-toggle').hidden=!(role==='directie'&&screenRights.manage!==false);for(const [label,path,allowed] of menus)if(allowed()&&screenRights[screenForPath[path]]!==false&&!denied.includes(menuEndpoint[path]))button(el('nav'),label,()=>show(path,label));const first=menus.find(([label,path,allowed])=>allowed()&&screenRights[screenForPath[path]]!==false&&!denied.includes(menuEndpoint[path]));if(first)await show(first[1],first[0])});
 function closeProfile(){el('profile-panel').hidden=true;el('profile-toggle').setAttribute('aria-expanded','false')}
 el('profile-toggle').onclick=()=>{const open=el('profile-panel').hidden;el('profile-panel').hidden=!open;el('profile-toggle').setAttribute('aria-expanded',String(open))};
 document.addEventListener('click',e=>{if(!e.target.closest('.profile-wrap'))closeProfile()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!el('profile-panel').hidden){closeProfile();el('profile-toggle').focus()}});
 el('manage-toggle').onclick=run(()=>show('/users/manage','Beheer'));
-el('profile-logout').onclick=run(async()=>{try{await api('/logout',{})}finally{token='';role='';accountName='';epoch++;closeProfile();el('header-tools').hidden=true;el('manage-toggle').hidden=true;el('profile-name').textContent='';el('profile-role').textContent='';el('workspace').hidden=true;el('nav').replaceChildren();el('data').replaceChildren();el('actions').replaceChildren();el('login').hidden=false;el('login').querySelector('input').focus()}});
+el('profile-logout').onclick=run(async()=>{try{await api('/logout',{})}finally{token='';role='';accountName='';contactEntry=null;customerEntry=null;epoch++;closeProfile();el('header-tools').hidden=true;el('manage-toggle').hidden=true;el('profile-name').textContent='';el('profile-role').textContent='';el('workspace').hidden=true;el('nav').replaceChildren();el('data').replaceChildren();el('actions').replaceChildren();el('login').hidden=false;el('login').querySelector('input').focus()}});
 function form(fields,submit,label){const f=node('form',undefined,el('actions'));for(const [key,title,type,options] of fields){const l=node('label',title+' ',f);let i;if(options){i=node('select',undefined,l);for(const r of options){const o=node('option',r.name,i);o.value=r.id}}else{i=node('input',undefined,l);i.type=type;if(type==='number')i.step='any'}i.name=key;i.required=true}const b=node('button',label,f);b.type='submit';f.onsubmit=run(async()=>{b.disabled=true;try{await submit(Object.fromEntries(new FormData(f)));await show(current,el('heading').textContent)}finally{b.disabled=false}})}
 const workField=['work','Werk','',[]],personField=['person','Medewerker','',[]],dayField=['day','Datum','date'];
 function lifecycleDeletePanel(parent,title,records,describe,remove){
@@ -274,31 +280,131 @@ if(['/planning','/assignments','/hours'].includes(path)){
 }
 
 if(path==='/contacts'){
+ const requested=contactEntry;contactEntry=null;
  const a=el('data'), toolbar=node('div',undefined,a);toolbar.className='customer-toolbar';
- const search=node('input',undefined,toolbar);search.placeholder='Zoek contactpersoon';
+ const search=node('input',undefined,toolbar);search.type='search';search.placeholder='Zoek contactpersoon of bedrijf';search.setAttribute('aria-label','Contactpersoon zoeken');
  const archived=node('input',undefined,node('label','Archief ',toolbar));archived.type='checkbox';
  const list=node('div',undefined,a);list.className='customer-list';
- const editor=node('section',undefined,a);editor.className='customer-panel';editor.hidden=true;
- const render=()=>{list.replaceChildren();for(const c of data.contacts.filter(c=>Boolean(c.archived)===archived.checked&&[c.name,c.email,c.phone,c.mobile].join(' ').toLowerCase().includes(search.value.toLowerCase()))){
- const row=node('div',undefined,list);node('strong',c.name,row);node('span',' '+c.email+' | '+c.phone,row);button(row,'Bewerken',()=>edit(c));button(row,c.archived?'Herstellen':'Archiveren',async()=>{if(confirm('Contactstatus wijzigen?')){await api('/contacts',{...c,archived:!c.archived});await show(path,label)}});}};
- const close=()=>{editor.hidden=true;list.hidden=false;toolbar.hidden=false;};
- const edit=c=>{editor.replaceChildren();editor.hidden=false;list.hidden=true;toolbar.hidden=true;node('h3',c?'Contactpersoon bewerken':'Nieuwe contactpersoon',editor);
- const f=node('form',undefined,editor),fields={};
- for(const [k,l] of Object.entries({name:'Naam',phone:'Telefoon',mobile:'Mobiel',email:'E-mail'})){const v=node('input',undefined,node('label',l,f));v.value=c?.[k]||'';v.maxLength=500;fields[k]=v;}fields.name.required=true;
- node('button','Opslaan',f).type='submit';button(f,'Annuleren',close);
- f.onsubmit=run(async()=>{const d=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value]));if(c)Object.assign(d,{id:c.id,revision:c.revision,archived:Boolean(c.archived)});await api('/contacts',d);await show(path,label)});
- if(!c||c.archived)return;
- node('h3','Gekoppelde klanten',editor);
- for(const link of data.links.filter(l=>l.contact===c.id)){const customer=data.customers.find(x=>x.id===link.customer);node('p',(customer?.name||'Klant '+link.customer)+' | '+link.function+' | '+link.role,editor);}
- const lf=node('form',undefined,editor);const customer=node('select',undefined,node('label','Klant',lf));node('option','Selecteer klant',customer).value='';for(const x of data.customers.filter(x=>!x.archived))node('option',x.name,customer).value=x.id;customer.required=true;
- const fn=node('input',undefined,node('label','Functie',lf));const role=node('select',undefined,node('label','Rol',lf));for(const [v,l] of [['general','Algemeen'],['project','Project'],['billing','Facturatie']])node('option',l,role).value=v;
- customer.onchange=()=>{const link=data.links.find(l=>l.contact===c.id&&l.customer===Number(customer.value));fn.value=link?.function||'';role.value=link?.role||'general';};
- node('button','Koppeling opslaan',lf).type='submit';lf.onsubmit=run(async()=>{await api('/contacts/link',{contact:c.id,customer:Number(customer.value),function:fn.value,role:role.value});await show(path,label)});
+ const editor=node('section',undefined,a);editor.className='customer-panel contact-editor';editor.hidden=true;
+ const companyName=id=>data.customers.find(x=>x.id===id)?.name||'Bedrijf '+id;
+ const linked=c=>data.links.filter(l=>l.contact===c.id);
+ let context=null;
+ const backToCompany=id=>{customerEntry={id,tab:'contacts'};return show('/customers','Klanten')};
+ const render=()=>{
+  list.replaceChildren();
+  const matches=data.contacts.filter(c=>Boolean(c.archived)===archived.checked&&
+   [c.name,c.email,c.phone,c.mobile,...linked(c).map(l=>companyName(l.customer))].join(' ').toLowerCase().includes(search.value.trim().toLowerCase()));
+  for(const c of matches){
+   const row=node('div',undefined,list);node('strong',c.name,row);
+   node('span',[c.email,c.phone,c.mobile].filter(Boolean).join(' | '),row);
+   node('span',linked(c).map(l=>companyName(l.customer)).join(' · ')||'Geen bedrijf gekoppeld',row);
+   if(canSaveContacts())button(row,'Bewerken',()=>edit(c));
+   if(canSaveContacts())button(row,c.archived?'Herstellen':'Archiveren',async()=>{
+    if(confirm('Contactstatus wijzigen?')){await api('/contacts',{...c,archived:!c.archived});await show(path,label)}
+   });
+  }
+  if(!matches.length)node('p','Geen contactpersonen in deze selectie.',list);
  };
- search.oninput=render;archived.onchange=render;button(el('actions'),'Nieuwe contactpersoon',()=>edit(null));render();return;
+ const close=()=>{if(context?.customerId)return backToCompany(context.customerId);editor.hidden=true;list.hidden=false;toolbar.hidden=false;context=null};
+ const edit=(c,entry=null)=>{
+  context=entry;editor.replaceChildren();editor.hidden=false;list.hidden=true;toolbar.hidden=true;
+  node('h3',c?'Contactpersoon bewerken':'Nieuwe contactpersoon',editor);
+  if(entry?.message){const status=node('p',entry.message,editor);status.setAttribute('role','status')}
+  if(entry?.customerId)node('p','Bedrijf: '+companyName(entry.customerId),editor);
+  if(c&&linked(c).length){
+   const companies=node('section',undefined,editor);companies.className='contact-linked-companies';
+   node('h4','Gekoppelde bedrijven',companies);
+   for(const link of linked(c))node('p',[companyName(link.customer),link.function,contactRoleLabels[link.role]||link.role].filter(Boolean).join(' · '),companies);
+  }else if(c)node('p','Nog geen bedrijf gekoppeld.',editor);
+  const f=node('form',undefined,editor);f.className='contact-person-form';
+  const fields={};
+  for(const [key,caption] of Object.entries({name:'Naam',phone:'Telefoon',mobile:'Mobiel',email:'E-mail'})){
+   const input=node('input',undefined,node('label',caption+' ',f));input.maxLength=500;input.value=c?.[key]||'';input.setAttribute('aria-label',caption);fields[key]=input;
+  }
+  fields.name.required=true;
+  const association=node('fieldset',undefined,f);association.className='contact-association';
+  node('legend','Bedrijf en functie',association);
+  node('p','Een contactpersoon kan aan meerdere bedrijven gekoppeld zijn. Functie en rol worden per bedrijf vastgelegd.',association);
+  const mode=node('select',undefined,node('label','Bedrijf koppelen ',association));mode.setAttribute('aria-label','Bedrijf koppelen');
+  node('option',c?'Geen wijziging aan bestaande koppelingen':'Geen bedrijf koppelen',mode).value='none';
+  const linkAllowed=canLinkContacts()&&!c?.archived;
+  if(linkAllowed)node('option','Bestaand bedrijf koppelen',mode).value='existing';
+  if(linkAllowed&&canCreateCompany())node('option','Nieuw bedrijf aanmaken en koppelen',mode).value='new';
+  const existing=node('div',undefined,association);existing.className='contact-company-fields';
+  const companySearch=node('input',undefined,node('label','Bedrijf zoeken ',existing));companySearch.type='search';
+  const company=node('select',undefined,node('label','Bestaand bedrijf ',existing));company.setAttribute('aria-label','Bestaand bedrijf');
+  const fillCompanies=(selected=company.value)=>{
+   company.replaceChildren();node('option','Selecteer een bedrijf',company).value='';
+   for(const item of data.customers.filter(x=>!x.archived)){
+    if(String(item.id)!==String(selected)&&!item.name.toLowerCase().includes(companySearch.value.trim().toLowerCase()))continue;
+    node('option',item.name,company).value=item.id;
+   }
+   company.value=selected||'';
+  };
+  fillCompanies();companySearch.oninput=()=>fillCompanies();
+  const create=node('div',undefined,association);create.className='contact-company-fields';
+  const companyFields={};
+  for(const [key,caption] of Object.entries({name:'Bedrijfsnaam',kvk:'KvK',address:'Straat en huisnummer',postcode:'Postcode',city:'Plaats',country:'Land',phone:'Bedrijfstelefoon',email:'Algemeen e-mailadres',invoice_email:'Factuur-e-mailadres',vat_number:'Btw-nummer'})){
+   const field=node('input',undefined,node('label',caption+' ',create));field.maxLength=500;field.setAttribute('aria-label',caption);field.value=key==='country'?'Nederland':'';companyFields[key]=field;
+  }
+  node('p','De gebruikelijke standaardfactuurinstellingen worden toegepast; die zijn later bij Klanten te wijzigen.',create);
+  const relation=node('div',undefined,association);relation.className='contact-company-fields';
+  const fn=node('input',undefined,node('label','Functie ',relation));fn.maxLength=500;fn.setAttribute('aria-label','Functie');
+  const linkRole=node('select',undefined,node('label','Rol ',relation));linkRole.setAttribute('aria-label','Rol');
+  for(const [v,title] of Object.entries(contactRoleLabels))node('option',title,linkRole).value=v;
+  const currentLink=()=>c?linked(c).find(l=>l.customer===Number(company.value)):null;
+  const fillRelation=()=>{const l=mode.value==='existing'?currentLink():null;fn.value=l?.function||'';linkRole.value=l?.role||'general'};
+  const refresh=()=>{
+   const selectExisting=mode.value==='existing',addCompany=mode.value==='new';
+   existing.hidden=!selectExisting;create.hidden=!addCompany;relation.hidden=!(selectExisting||addCompany);
+   company.disabled=!selectExisting||!!context?.customerId;companySearch.disabled=company.disabled;
+   companySearch.parentElement.hidden=!!context?.customerId;
+   company.required=selectExisting;
+   for(const field of Object.values(companyFields))field.disabled=!addCompany;
+   companyFields.name.required=addCompany;
+   fn.disabled=linkRole.disabled=relation.hidden;
+   fillRelation();
+  };
+  mode.onchange=refresh;company.onchange=fillRelation;
+  if(entry?.customerId&&linkAllowed){mode.value='existing';mode.disabled=true;fillCompanies(String(entry.customerId))}
+  else if(!linkAllowed)mode.disabled=true;
+  refresh();
+  const save=node('button','Contactpersoon opslaan',f);save.type='submit';save.disabled=!canSaveContacts();
+  button(f,'Annuleren',close);
+  let saving=false;
+  f.onsubmit=run(async e=>{
+   e.preventDefault();if(saving)return;
+   const d=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value]));
+   if(c)Object.assign(d,{id:c.id,revision:c.revision,archived:Boolean(c.archived)});
+   if(mode.value==='existing'){
+    if(!company.value)throw Error('Selecteer een bestaand bedrijf');
+    const l=currentLink();d.association={customer:Number(company.value),function:fn.value,role:linkRole.value,expected:l?{function:l.function,role:l.role}:null};
+   }else if(mode.value==='new'){
+    d.association={new_customer:Object.fromEntries(Object.entries(companyFields).map(([k,v])=>[k,v.value])),function:fn.value,role:linkRole.value,expected:null};
+   }
+   saving=true;save.disabled=true;f.inert=true;
+   try{
+    const result=await api('/contacts',d);
+    if(ticket!==epoch)return;
+    if(context?.customerId){await backToCompany(context.customerId);return;}
+    contactEntry={contactId:result.id,message:result.customer_id?'Contactpersoon en bedrijfskoppeling opgeslagen.':'Contactpersoon opgeslagen.'};
+    await show(path,label);
+   }finally{saving=false;f.inert=false;save.disabled=false}
+  });
+ };
+ search.oninput=render;archived.onchange=render;
+ if(canSaveContacts())button(el('actions'),'Nieuwe contactpersoon',()=>edit(null));
+ render();
+ if(requested&&canSaveContacts()){
+  const contact=requested.contactId?data.contacts.find(x=>x.id===requested.contactId):null;
+  if((!requested.contactId||contact)&&(!requested.customerId||data.customers.some(x=>x.id===requested.customerId&&!x.archived)))edit(contact,requested);
+  else node('p','De gekozen contactpersoon of het bedrijf is niet meer beschikbaar.',a);
+ }
+ return;
 }
 if(path==='/customers'){
- const customerWorks=await api('/works?status=all');if(ticket!==epoch)return;
+ const requested=customerEntry;customerEntry=null;
+ const [customerWorks,contactData]=await Promise.all([api('/works?status=all'),canReadContacts()?api('/contacts').catch(()=>null):Promise.resolve(null)]);if(ticket!==epoch)return;
  works=customerWorks;
  const a=el('data'), customers=data.customers||[], links=data.links||[];
  const toolbar=node('div',undefined,a);toolbar.className='customer-toolbar';const search=node('input',undefined,toolbar);search.placeholder='Zoek klant';
@@ -308,19 +414,59 @@ if(path==='/customers'){
  let selected=null;const fields={};let activeTab='general';const tabs=node('div',undefined,a);tabs.className='customer-tabs';a.insertBefore(tabs,form);const tabButtons={};const switchTab=k=>{activeTab=k;form.hidden=!['general','financial'].includes(k);general.hidden=k!=='general';financial.hidden=k!=='financial';contactPanel.hidden=k!=='contacts'||!selected;workPanel.hidden=k!=='works'||!selected;for(const [key,btn] of Object.entries(tabButtons))btn.setAttribute('aria-pressed',String(key===k));};
  const editorTitle=node('h3','Nieuwe klant',form);
  const general=node('fieldset',undefined,form);general.className='customer-fields';node('legend','Algemene gegevens',general);
+ node('p','Meerdere contactpersonen? Gebruik het tabblad Contactpersonen.',general);
  const financial=node('fieldset',undefined,form);financial.className='customer-fields';node('legend','Financiële gegevens',financial);
- const labels={name:'Bedrijfsnaam',address:'Straat en huisnummer',postcode:'Postcode',city:'Plaats',country:'Land',contact:'Contactpersoon',phone:'Telefoon',email:'Algemeen e-mailadres',invoice_email:'Factuur-e-mailadres',kvk:'KvK',vat_number:'Btw-nummer',term:'Betaaltermijn',vat:'Btw-regime',g_percent:'G-rekening %'};
+ const labels={name:'Bedrijfsnaam',address:'Straat en huisnummer',postcode:'Postcode',city:'Plaats',country:'Land',contact:'Algemeen contact (optioneel)',phone:'Telefoon',email:'Algemeen e-mailadres',invoice_email:'Factuur-e-mailadres',kvk:'KvK',vat_number:'Btw-nummer',term:'Betaaltermijn',vat:'Btw-regime',g_percent:'G-rekening %'};
  for(const [key,label] of Object.entries(labels)){const input=node('input',undefined,node('label',label+' ',['invoice_email','kvk','vat_number','term','vat','g_percent'].includes(key)?financial:general));input.maxLength=500;input.parentElement.dataset.field=key;fields[key]=input;if(['term','g_percent'].includes(key))input.type='number';if(key==='name')input.required=true;}
  const edit=c=>{selected=c;toolbar.hidden=true;list.hidden=true;tabs.hidden=false;editorTitle.textContent=c?'Klant bewerken – '+c.name:'Nieuwe klant';showContacts();showWorks();for(const [k,input] of Object.entries(fields))input.value=c?.[k]??({country:'Nederland',term:8,vat:'21',g_percent:0}[k]??'');for(const k of ['contacts','works'])tabButtons[k].disabled=!c;switchTab('general');};
- const render=()=>{list.replaceChildren();for(const c of customers.filter(c=>Boolean(c.archived)===archived.checked&&[c.name,c.city,c.email,String(c.id)].join(' ').toLowerCase().includes(search.value.toLowerCase()))){const row=node('div',undefined,list);node('strong','K'+c.id+' – '+c.name,row);node('span',' | '+c.city+' | '+links.filter(l=>l.customer===c.id).length+' werken ',row);if(!c.archived)button(row,'Bewerken',()=>edit(c));button(row,c.archived?'Herstellen':'Archiveren',async()=>{if(confirm('Klantstatus wijzigen?')){await api('/customers/'+c.id+'/archive',{revision:c.revision,archived:!c.archived});await show(path,label)}});}};
+ const render=()=>{list.replaceChildren();for(const c of customers.filter(c=>Boolean(c.archived)===archived.checked&&[c.name,c.city,c.email,String(c.id)].join(' ').toLowerCase().includes(search.value.toLowerCase()))){const row=node('div',undefined,list);node('strong','K'+c.id+' – '+c.name,row);node('span',' | '+c.city+' | '+links.filter(l=>l.customer===c.id).length+' werken · '+(data.contacts||[]).filter(p=>p.customer===c.id&&!p.archived).length+' contactpersonen ',row);if(!c.archived)button(row,'Bewerken',()=>edit(c));button(row,c.archived?'Herstellen':'Archiveren',async()=>{if(confirm('Klantstatus wijzigen?')){await api('/customers/'+c.id+'/archive',{revision:c.revision,archived:!c.archived});await show(path,label)}});}};
  for(const [k,l] of [['general','Algemeen'],['financial','Financieel'],['contacts','Contactpersonen'],['works','Werken']]){tabButtons[k]=button(tabs,l,()=>switchTab(k));}button(tabs,'Terug naar klanten',()=>closeEditor());
  const contactPanel=node('section',undefined,a);contactPanel.className='customer-panel';
- const showContacts=()=>{contactPanel.replaceChildren();contactPanel.hidden=!selected;if(!selected)return;
- node('h3','Gekoppelde contactpersonen',contactPanel);
- const contacts=(data.contacts||[]).filter(c=>c.customer===selected.id&&!c.archived);
- for(const c of contacts){const row=node('div',undefined,contactPanel);node('strong',c.name,row);node('span',' | '+c.function+' | '+c.email,row);}
- if(!contacts.length)node('p','Geen contactpersonen gekoppeld.',contactPanel);
- button(contactPanel,'Contactpersonen beheren',()=>show('/contacts','Contactpersonen'));
+ const showContacts=()=>{
+  contactPanel.replaceChildren();contactPanel.hidden=!selected;if(!selected)return;
+  const companyId=selected.id;
+  const contacts=(data.contacts||[]).filter(c=>c.customer===companyId&&!c.archived);
+  node('h3','Gekoppelde contactpersonen ('+contacts.length+')',contactPanel);
+  node('p','Koppel meerdere contactpersonen aan dit bedrijf. Een contactpersoon kan ook bij andere bedrijven een eigen functie en rol hebben.',contactPanel);
+  for(const c of contacts){
+   const row=node('div',undefined,contactPanel);row.classList.add('customer-contact-row');
+   node('strong',c.name,row);node('span',[c.function,contactRoleLabels[c.role]||c.role,c.email,c.phone,c.mobile].filter(Boolean).join(' · '),row);
+   const link=contactData?.links.find(l=>l.legacy_id===c.id);
+   if(link&&canSaveContacts()&&canLinkContacts())button(row,'Bewerken',()=>{contactEntry={contactId:link.contact,customerId:companyId};return show('/contacts','Contactpersonen')});
+  }
+  if(!contacts.length)node('p','Geen contactpersonen gekoppeld.',contactPanel);
+  if(!contactData){if(canReadContacts())node('p','Het contactregister is momenteel niet beschikbaar. Vernieuw de pagina om te koppelen.',contactPanel);return}
+  if(canSaveContacts()&&canLinkContacts())button(contactPanel,'Nieuwe contactpersoon',()=>{contactEntry={customerId:companyId};return show('/contacts','Contactpersonen')});
+  if(canLinkContacts()){
+   const linkedIds=new Set(contactData.links.filter(l=>l.customer===companyId).map(l=>l.contact));
+   const available=contactData.contacts.filter(c=>!c.archived&&!linkedIds.has(c.id));
+   const lf=node('form',undefined,contactPanel);lf.className='contact-link-form';
+   node('h4','Bestaande contactpersoon koppelen',lf);
+   const find=node('input',undefined,node('label','Contactpersoon zoeken ',lf));find.type='search';
+   const person=node('select',undefined,node('label','Bestaande contactpersoon ',lf));person.setAttribute('aria-label','Bestaande contactpersoon');person.required=true;
+   const fill=()=>{
+    const old=person.value;person.replaceChildren();node('option','Selecteer contactpersoon',person).value='';
+    for(const c of available.filter(c=>[c.name,c.email,c.phone].join(' ').toLowerCase().includes(find.value.trim().toLowerCase())))node('option',c.name+(c.email?' · '+c.email:''),person).value=c.id;
+    person.value=old;
+   };
+   find.oninput=fill;fill();
+   const fn=node('input',undefined,node('label','Functie ',lf));fn.maxLength=500;
+   const rr=node('select',undefined,node('label','Rol ',lf));
+   for(const [v,title] of Object.entries(contactRoleLabels))node('option',title,rr).value=v;
+   const submit=node('button','Contactpersoon koppelen',lf);submit.type='submit';submit.disabled=!available.length;
+   if(!available.length)node('p','Alle actieve contactpersonen zijn al gekoppeld, of er zijn nog geen contactpersonen.',lf);
+   let saving=false;
+   lf.onsubmit=run(async e=>{
+    e.preventDefault();if(saving||!person.value)return;
+    saving=true;lf.inert=true;submit.disabled=true;
+    try{
+     await api('/contacts/link',{contact:Number(person.value),customer:companyId,function:fn.value,role:rr.value,expected:null});
+     if(ticket!==epoch)return;
+     customerEntry={id:companyId,tab:'contacts'};await show(path,label);
+    }finally{saving=false;lf.inert=false;submit.disabled=false}
+   });
+  }
+  button(contactPanel,'Alle contactpersonen beheren',()=>show('/contacts','Contactpersonen'));
  };
  const workPanel=node('section',undefined,a);workPanel.className='customer-panel';
 const showWorks=()=>{
@@ -362,8 +508,17 @@ const showWorks=()=>{
   await show(path,label);
  });
 };
-const closeEditor=()=>{selected=null;toolbar.hidden=false;list.hidden=false;tabs.hidden=true;form.hidden=true;contactPanel.hidden=true;workPanel.hidden=true;};search.oninput=render;archived.onchange=render;button(el('actions'),'Nieuwe klant',()=>edit(null));closeEditor();render();if(!customers.length)node('p','Nog geen klanten. Kies Nieuwe klant om te beginnen.',list);
- const save=node('button','Klant opslaan',form);save.type='submit';button(form,'Annuleren',closeEditor);form.onsubmit=run(async()=>{const d=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,['term','g_percent'].includes(k)?Number(v.value):v.value]));if(!fields.name.value.trim()){switchTab('general');fields.name.focus();return;}if(selected){d.id=selected.id;d.revision=selected.revision;}await api('/customers',d);await show(path,label)});
+const closeEditor=()=>{selected=null;toolbar.hidden=false;list.hidden=false;tabs.hidden=true;form.hidden=true;contactPanel.hidden=true;workPanel.hidden=true;};search.oninput=render;archived.onchange=render;if(canCreateCompany())button(el('actions'),'Nieuwe klant',()=>edit(null));closeEditor();render();if(!customers.length)node('p','Nog geen klanten. Kies Nieuwe klant om te beginnen.',list);
+ const save=node('button','Klant opslaan',form);save.type='submit';save.disabled=!canCreateCompany();button(form,'Annuleren',closeEditor);
+ form.onsubmit=run(async e=>{
+  e.preventDefault();if(save.disabled)return;
+  const d=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,['term','g_percent'].includes(k)?Number(v.value):v.value]));
+  if(!fields.name.value.trim()){switchTab('general');fields.name.focus();return;}
+  if(selected){d.id=selected.id;d.revision=selected.revision;}
+  const tab=selected?activeTab:'contacts';save.disabled=true;
+  try{const result=await api('/customers',d);if(ticket!==epoch)return;customerEntry={id:result.id,tab};await show(path,label)}finally{save.disabled=false}
+ });
+ if(requested){const target=customers.find(c=>c.id===requested.id&&!c.archived);if(target){edit(target);switchTab(requested.tab||'contacts')}}
  return;
 }
 if(path==='/invoices/new'){
@@ -1150,6 +1305,10 @@ if(path==='/users/manage'){
  ['Manuren activeren',['hours_lifecycle_restore']],
  ['Manuren archief bekijken',['hours_lifecycle_archive_view']],
 ['Manuren goedkeuren',['approve']],['Facturen bekijken',['invoice_list','invoice_document']],['Facturen aanmaken',['invoice_issue']],
+ ['Contactpersonen bekijken',['contacts_read']],
+ ['Contactpersonen wijzigen en koppelen',['contacts_save','contacts_link','customers_contact_save']],
+ ['Bedrijven aanmaken en wijzigen',['customers_save']],
+ ['Bedrijven archiveren',['customers_archive']],
  ['Automatische urenconcepten synchroniseren',['invoice_hours_drafts_sync']],
  ['Facturatiemethode bekijken',['billing_contracts_read']],
  ['Facturatiemethode vastleggen',['billing_contracts_write']],

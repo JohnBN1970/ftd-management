@@ -69,14 +69,20 @@ def save_independent_contact(c,d,actor):
     c.execute("INSERT INTO audit(actor,action) VALUES(?,?)",(actor,f'contact save {ident}'))
     return ident
 
-def link_independent_contact(c,contact,customer,function,role,actor):
+_UNCHANGED = object()
+
+def link_independent_contact(c,contact,customer,function,role,actor,expected=_UNCHANGED):
     install(c)
     row=c.execute("SELECT * FROM contacts WHERE id=? AND archived=0",(contact,)).fetchone()
     if not row or not c.execute("SELECT id FROM customers WHERE id=? AND archived=0",(customer,)).fetchone():
         raise ValueError('Contact of klant niet actief')
     if not isinstance(function,str) or len(function)>500 or role not in ('general','project','billing'):
         raise ValueError('Ongeldige rol')
-    old=c.execute("SELECT legacy_id FROM contact_customer_links WHERE contact=? AND customer=?",(contact,customer)).fetchone()
+    old=c.execute("SELECT legacy_id,function,role FROM contact_customer_links WHERE contact=? AND customer=?",(contact,customer)).fetchone()
+    if expected is not _UNCHANGED:
+        actual={'function':old['function'],'role':old['role']} if old else None
+        if expected != actual:
+            raise ValueError('Koppeling gewijzigd of bestaat al; vernieuw het overzicht')
     if old:
         c.execute("UPDATE customer_contacts SET function=?,role=?,revision=revision+1 WHERE id=?",(function,role,old[0]))
         c.execute("UPDATE contact_customer_links SET function=?,role=? WHERE contact=? AND customer=?",(function,role,contact,customer))
@@ -86,6 +92,47 @@ def link_independent_contact(c,contact,customer,function,role,actor):
         c.execute("INSERT INTO contact_customer_links(contact,customer,legacy_id,function,role) VALUES(?,?,?,?,?)",
             (contact,customer,legacy,function,role))
     c.execute("INSERT INTO audit(actor,action) VALUES(?,?)",(actor,f'contact link {contact} {customer}'))
+
+def save_contact_with_company(c,d,actor):
+    """Save contact and optional company association atomically; caller owns transaction.
+
+    Never convert a contact link into a single company field. Existing company
+    links and the legacy IDs used for invoice contacts remain intact.
+    """
+    if not c.in_transaction:
+        raise RuntimeError('Transactie vereist')
+    install(c)
+    association=d.get('association')
+    if association is None:
+        return dict(id=save_independent_contact(c,d,actor),customer_id=None)
+    if not isinstance(association,dict) or d.get('archived',False):
+        raise ValueError('Ongeldige bedrijfskoppeling')
+    function=association.get('function','')
+    role=association.get('role','general')
+    if not isinstance(function,str) or len(function)>500 or role not in ('general','project','billing'):
+        raise ValueError('Ongeldige rol of functie')
+    customer=association.get('customer')
+    new=association.get('new_customer')
+    if (customer is None)==(new is None):
+        raise ValueError('Kies een bestaand bedrijf of maak een nieuw bedrijf aan')
+    if new is not None:
+        if not isinstance(new,dict) or any(k not in FIELDS for k in new):
+            raise ValueError('Ongeldige bedrijfsgegevens')
+        name=new.get('name')
+        kvk=new.get('kvk','')
+        if not isinstance(name,str) or not name.strip() or not isinstance(kvk,str):
+            raise ValueError('Bedrijfsnaam ontbreekt of KvK is ongeldig')
+        normalize=lambda v:' '.join(v.split()).casefold()
+        for row in c.execute('SELECT name,kvk,archived FROM customers'):
+            if normalize(row['name'])==normalize(name) or (kvk.strip() and normalize(row['kvk'])==normalize(kvk)):
+                raise ValueError('Bedrijf bestaat al; kies het bestaande bedrijf of herstel het uit het archief')
+        customer=save(c,new,actor)
+    elif type(customer) is not int or customer<=0:
+        raise ValueError('Ongeldig bedrijf')
+    ident=save_independent_contact(c,d,actor)
+    link_independent_contact(c,ident,customer,function,role,actor,
+        expected=None if new is not None else association.get('expected',_UNCHANGED))
+    return dict(id=ident,customer_id=customer)
 
 def link_work(c,work,customer,contact_id,expected,actor):
     install(c)
