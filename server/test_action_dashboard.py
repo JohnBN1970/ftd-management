@@ -38,6 +38,8 @@ def test_forecast_and_indexation():
  c.execute('CREATE TABLE people(id INTEGER,verkoop REAL)')
  c.execute('CREATE TABLE hours(id INTEGER PRIMARY KEY,person INTEGER,status TEXT,hours REAL,day TEXT)')
  c.execute('CREATE TABLE billing_settings(work INTEGER PRIMARY KEY,term INTEGER)')
+ c.execute('CREATE TABLE employee_sales_rates(person INTEGER PRIMARY KEY,rate_cents INTEGER)')
+ c.execute('CREATE TABLE approved_hour_sales(hour_id INTEGER PRIMARY KEY,rate_cents INTEGER)')
  c.execute('INSERT INTO billing_settings VALUES(1,8)')
  c.execute('INSERT INTO planning VALUES(2027,1,2,1)')
  c.execute('INSERT INTO people VALUES(1,40)')
@@ -45,6 +47,10 @@ def test_forecast_and_indexation():
  assert planning_forecast(c,2027)['periods'][0]['net_cents'] is None
  assert add_customer_rate(c,2026,50,0,'test')==5000
  assert add_customer_rate(c,2027,None,10,'test')==5500
+ assert planning_forecast(c,2027)['periods'][0]['actual_sales_cents'] is None
+ c.execute('INSERT INTO employee_sales_rates VALUES(1,7000)')
+ assert planning_forecast(c,2027)['periods'][0]['actual_sales_cents'] is None
+ c.execute('INSERT INTO approved_hour_sales VALUES(1,5500)')
  d=planning_forecast(c,2027)
  assert d['hours']==80
  assert d['fte']==80/1760

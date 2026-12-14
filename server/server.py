@@ -168,11 +168,13 @@ FUNCTIONS['invoices']['draft_restore']=(
 FUNCTION_ENDPOINTS={endpoint:(screen,operation) for screen,operations in FUNCTIONS.items() for operation,(_,endpoints) in operations.items() for endpoint in endpoints}
 # Field permissions use the existing expandable role matrix.
 FUNCTIONS['people']['inkoop_view']=('Inkooptarief bekijken',())
-FUNCTIONS['people']['verkoop_view']=('Verkooptarief bekijken',())
-FIELD_DEFAULTS={'inkoop_view':{'directie'},'verkoop_view':{'directie','administratie'}}
+FUNCTIONS['people']['verkoop_view']=('Opslagtarief bekijken',())
+FUNCTIONS['people']['customer_sell_view']=('Verkooptarief bekijken',())
+FIELD_DEFAULTS={'inkoop_view':{'directie'},'verkoop_view':{'directie','administratie'},'customer_sell_view':{'directie','administratie'}}
 FUNCTIONS['people']['inkoop_edit']=('Inkooptarief wijzigen',())
-FUNCTIONS['people']['verkoop_edit']=('Verkooptarief wijzigen',())
-FIELD_DEFAULTS.update({'inkoop_edit':{'directie'},'verkoop_edit':{'directie'}})
+FUNCTIONS['people']['verkoop_edit']=('Opslagtarief wijzigen',())
+FUNCTIONS['people']['customer_sell_edit']=('Verkooptarief wijzigen',())
+FIELD_DEFAULTS.update({'inkoop_edit':{'directie'},'verkoop_edit':{'directie'},'customer_sell_edit':{'directie'}})
 for key,label in financial_rights.LABELS.items():
  FUNCTIONS['people'][key]=(label,())
  FIELD_DEFAULTS[key]={'directie','administratie'} if key in ('revenue_view','totals_view') else {'directie'}
@@ -334,7 +336,7 @@ def auth(*roles):
   if any(request.endpoint in endpoints and not permitted[screen] for screen,endpoints in SCREEN_ENDPOINTS.items()): abort(403)
   if request.endpoint in financial_rights.DOCUMENT_ROUTES:
    with db() as c: fields=function_permissions(c,u['role'])['people']
-   if not all(fields[key] for key in ('revenue_view','totals_view','verkoop_view')): abort(403)
+   if not all(fields[key] for key in ('revenue_view','totals_view','verkoop_view','customer_sell_view')): abort(403)
   function_rule=rule
   if function_rule:
    screen,operation=function_rule
@@ -426,7 +428,12 @@ def people():
  with db() as c:
   rights=function_permissions(c,u['role'])['people']
   cols=['id','name']+[k for k in ('inkoop','verkoop') if u['role']!='uitvoerder' and rights[k+'_view']]
-  return list_records(c,u,'people',cols)
+  response=list_records(c,u,'people',cols)
+  if u['role']=='uitvoerder' or not rights['customer_sell_view']: return response
+  from rate_levels import customer_sell
+  rows=response.get_json()
+  for row in rows: row['customer_sell']=customer_sell(c,row['id'])
+  return jsonify(rows)
 @app.get('/finance/customer-rates')
 def customer_rates_read():
  auth('directie')
@@ -457,8 +464,13 @@ def finance_rates_write():
  from rate_levels import set_ftd_rate
  try:
   with db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   old=c.execute('SELECT verkoop FROM people WHERE id=?',(d.get('person'),)).fetchone()
+   state=records.state(c,'people',d.get('person'))
+   if old is None or state is None or state['archived']: abort(409)
+   if 'expected' in d and d['expected']!=old['verkoop']: abort(409)
    set_ftd_rate(c,d.get('person'),d.get('ftd_buy'))
-   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'ftd rate updated for person '+str(d.get('person'))))
+   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],json.dumps({'action':'Opslagtarief medewerker gewijzigd','person':d.get('person'),'before':old['verkoop'],'after':float(d['ftd_buy'])})))
  except (ValueError,TypeError): abort(400)
  return jsonify(ok=True)
 
@@ -582,6 +594,7 @@ def correct_hour_record(ident):
   c.execute("UPDATE hours SET hours=?,status='submitted' WHERE id=?",(value,ident))
   if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='approved_hour_costs'").fetchone():
    c.execute('DELETE FROM approved_hour_costs WHERE hour_id=?',(ident,))
+  c.execute('DELETE FROM approved_hour_sales WHERE hour_id=?',(ident,))
   from hour_invoice_drafts import sync_hour
   sync_hour(c,ident,u['name'])
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],
@@ -750,6 +763,7 @@ def hours_release(id):
   c.execute("UPDATE hours SET status='open' WHERE id=?",(id,))
   c.execute('CREATE TABLE IF NOT EXISTS approved_hour_costs(hour_id INTEGER PRIMARY KEY REFERENCES hours(id) ON DELETE CASCADE, rate_cents INTEGER NOT NULL, approved_by TEXT NOT NULL, approved_at TEXT DEFAULT CURRENT_TIMESTAMP)')
   c.execute('DELETE FROM approved_hour_costs WHERE hour_id=?',(id,))
+  c.execute('DELETE FROM approved_hour_sales WHERE hour_id=?',(id,))
   from hour_invoice_drafts import sync_hour
   sync_hour(c,id,u['name'])
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f"hours released {id}: {reason.strip()}"))
@@ -763,6 +777,8 @@ def approve(id):
   if r.rowcount!=1: abort(409)
   c.execute('CREATE TABLE IF NOT EXISTS approved_hour_costs(hour_id INTEGER PRIMARY KEY REFERENCES hours(id) ON DELETE CASCADE, rate_cents INTEGER NOT NULL, approved_by TEXT NOT NULL, approved_at TEXT DEFAULT CURRENT_TIMESTAMP)')
   c.execute("INSERT OR REPLACE INTO approved_hour_costs(hour_id,rate_cents,approved_by) SELECT h.id,CAST(ROUND(p.verkoop*100) AS INTEGER),? FROM hours h JOIN people p ON p.id=h.person WHERE h.id=? AND p.verkoop IS NOT NULL AND p.verkoop>0",(u['name'],id))
+  c.execute("""INSERT INTO approved_hour_sales(hour_id,rate_cents,approved_by)
+   SELECT h.id,r.rate_cents,? FROM hours h JOIN employee_sales_rates r ON r.person=h.person WHERE h.id=?""",(u['name'],id))
   from hour_invoice_drafts import sync_hour
   sync_hour(c,id,u['name'])
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'approved {id}'))
@@ -1311,6 +1327,9 @@ def manage_person():
  name=d.get('name')
  if not isinstance(name,str) or not name.strip() or len(name)>200: abort(400)
  import math
+ from rate_levels import customer_sell,set_customer_sell,assign_approved_sales,cents
+ apply_existing=d.get('assign_existing_sales',False)
+ if type(apply_existing) is not bool or (apply_existing and (u['role']!='directie' or 'customer_sell' not in d or d['customer_sell'] is None)): abort(400)
  try:
   with db() as c:
    c.execute('BEGIN IMMEDIATE')
@@ -1319,6 +1338,9 @@ def manage_person():
     if not state or state['archived'] or d.get('generation',state['generation'])!=state['generation']: abort(409)
    rights=function_permissions(c,u['role'])['people']
    fields=[k for k in ('inkoop','verkoop') if k in d]
+   if 'customer_sell' in d:
+    if not (rights['customer_sell_view'] and rights['customer_sell_edit']): abort(403)
+    if d['customer_sell'] is not None and (type(d['customer_sell']) not in (int,float) or cents(d['customer_sell'])<=0): abort(400)
    for k in fields:
     if not (rights[k+'_view'] and rights[k+'_edit']): abort(403)
     v=d[k]
@@ -1332,10 +1354,26 @@ def manage_person():
     current=c.execute('SELECT name,inkoop,verkoop FROM people WHERE id=?',(ident,)).fetchone()
     if current is None or current['name']!=old.get('name') or any(k not in old or current[k]!=old[k] for k in fields): abort(409)
     c.execute('UPDATE people SET name=?'+''.join(','+k+'=?' for k in fields)+' WHERE id=?',[name.strip()]+[d[k] for k in fields]+[ident])
+    if 'verkoop' in fields and current['verkoop']!=d['verkoop']:
+     c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],json.dumps({'action':'Opslagtarief medewerker gewijzigd','person':ident,'before':current['verkoop'],'after':d['verkoop']},ensure_ascii=False)))
+   assigned=0
+   if 'customer_sell' in d:
+    before=customer_sell(c,ident)
+    if d.get('id') is not None and ('customer_sell' not in old or old['customer_sell']!=before): abort(409)
+    set_customer_sell(c,ident,d['customer_sell'],u['name'])
+    after=customer_sell(c,ident)
+    if before!=after:
+     c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],json.dumps({'action':'verkooptarief medewerker gewijzigd','person':ident,'before':before,'after':after},ensure_ascii=False)))
+    if apply_existing:
+     assigned=assign_approved_sales(c,ident,u['name'])
+     c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],json.dumps({'action':'verkooptarief expliciet vastgelegd voor bestaande goedgekeurde uren','person':ident,'rate':after,'count':assigned},ensure_ascii=False)))
+     from hour_invoice_drafts import sync_all
+     sync_all(c,u['name'])
    records.event(c,records.state(c,'people',ident)['generation'],u['name'],'add' if d.get('id') is None else 'edit')
    c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'person manage {ident}'))
+ except ValueError: abort(400)
  except sqlite3.IntegrityError: abort(409)
- return jsonify(id=ident)
+ return jsonify(id=ident,assigned_sales=assigned)
 @app.get('/billing/contracts')
 def billing_contracts_read():
  auth('directie','administratie')

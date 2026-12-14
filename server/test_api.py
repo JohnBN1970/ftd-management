@@ -83,6 +83,28 @@ class ApiTest(unittest.TestCase):
         planner=self.login('planner')
         self.assertEqual(self.client.post('/people/manage',headers=planner,json={'id':ident,'name':'Rate test','inkoop':35,'expected':{'name':'Rate test','inkoop':30}}).status_code,403)
 
+    def test_management_employee_rate_update_is_guarded_and_preserves_approval(self):
+        with server.db() as c:
+            c.execute("INSERT INTO people(id,name,inkoop,verkoop) VALUES(1,'Rate test',25,50)")
+            c.execute("INSERT INTO works(id,name) VALUES(1,'Regiewerk')")
+            c.execute("INSERT INTO hours(id,person,work,day,hours,owner,status) VALUES(1,1,1,'2027-01-04',8,'worker','submitted')")
+            c.execute("INSERT INTO employee_sales_rates(person,rate_cents,changed_by) VALUES(1,6000,'test')")
+        director=self.login('director')
+        self.assertEqual(self.client.post('/approve/1',json={},headers=director).status_code,200)
+        row=self.client.get('/people?status=active',headers=director).json[0]
+        data=dict(id=row['id'],generation=row['generation'],name=row['name'],
+                  expected=dict(name=row['name'],customer_sell=row['customer_sell']),customer_sell=57.50)
+        self.assertEqual(self.client.post('/people/manage',json=data,headers=director).status_code,200)
+        self.assertEqual(self.client.post('/people/manage',json=data,headers=director).status_code,409)
+        with server.db() as c:
+            self.assertEqual(tuple(c.execute('SELECT inkoop,verkoop FROM people WHERE id=1').fetchone()),(25,50))
+            self.assertEqual(c.execute('SELECT rate_cents FROM employee_sales_rates WHERE person=1').fetchone()[0],5750)
+            self.assertEqual(c.execute('SELECT rate_cents FROM approved_hour_sales WHERE hour_id=1').fetchone()[0],6000)
+            self.assertEqual(c.execute('SELECT rate_cents FROM approved_hour_costs WHERE hour_id=1').fetchone()[0],5000)
+            import json
+            audit=c.execute("SELECT action FROM audit WHERE action LIKE '%verkooptarief medewerker gewijzigd%'").fetchone()
+            self.assertEqual(json.loads(audit[0])['after'],57.5)
+
     def test_logout(self):
         h=self.login('director')
         self.assertEqual(self.client.post('/logout',headers=h).status_code,200)

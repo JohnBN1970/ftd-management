@@ -57,6 +57,16 @@ class SeparateImports(unittest.TestCase):
         self.assertEqual(result['people'],1)
         with sqlite3.connect(self.db) as c:
             self.assertEqual(c.execute('SELECT name,inkoop,verkoop FROM people').fetchone(),('Test',25,50))
+    def test_opslagtarief_header_and_legacy_mapping(self):
+        for caption in ('Opslagtarief per uur','Opslag per uur','Verkoop per uur'):
+            with self.subTest(caption=caption):
+                source=io.BytesIO(('Medewerker;Inkoop per uur;'+caption+'\nTest;30;35\n').encode())
+                mapping={'Medewerker':'Medewerker','Inkoop per uur':'Inkoop per uur',caption:caption}
+                result=run_separate(self.db,source,'people',2027,True,'test',csv_source=True,mapping=mapping)
+                self.assertEqual(result['people'],1)
+                with sqlite3.connect(self.db) as c:
+                    self.assertEqual(c.execute('SELECT inkoop,verkoop FROM people').fetchone(),(30,35))
+                rollback_batch(self.db,result['batch_id'],'test')
     def test_csv_people(self):
         source=io.BytesIO('Medewerker;Inkoop per uur;Verkoop per uur\nTest;25,50;50,75\n'.encode('utf-8-sig'))
         result=run_separate(self.db,source,'people',2027,True,'test',csv_source=True)

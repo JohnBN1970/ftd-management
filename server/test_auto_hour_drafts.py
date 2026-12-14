@@ -7,7 +7,8 @@ import server
 class AutoHourDraftTests(InvoiceDraftAPITests):
  def seed(self):
   with server.db() as c:
-   c.execute("INSERT INTO people(id,name,inkoop,verkoop) VALUES(2,'Tweede',30,65)")
+   c.execute("INSERT INTO people(id,name,inkoop,verkoop) VALUES(2,'Tweede',30,40)")
+   c.execute("INSERT INTO employee_sales_rates(person,rate_cents,changed_by) VALUES(2,6500,'test')")
    c.execute("INSERT INTO works(id,name) VALUES(2,'Aangenomen werk')")
    c.executemany("INSERT INTO billing_settings(work,customer,g_percent,vat,term) VALUES(?, 'Klant',0,'21',30)",[(1,),(2,)])
    c.execute("INSERT INTO billing_contracts(work,mode,fixed_price_cents) VALUES(1,'regie',0)")
@@ -31,7 +32,7 @@ class AutoHourDraftTests(InvoiceDraftAPITests):
   self.assertEqual(self.call('GET','/invoices/hours-preview?work=2&year=2027&week=1').status_code,400)
   with server.db() as c:
    self.assertEqual(c.execute('SELECT COUNT(*) FROM invoices').fetchone()[0],0)
-   c.execute('UPDATE people SET verkoop=99 WHERE id=1')
+   c.execute('UPDATE employee_sales_rates SET rate_cents=9900 WHERE person=1')
   self.assertEqual(self.call('POST','/invoices/hours-drafts/sync',data={}).status_code,200)
   self.assertEqual(self.call('GET','/invoices/drafts').json,drafts)
  def test_release_updates_concept_and_stale_issue_rejected(self):
@@ -49,7 +50,7 @@ class AutoHourDraftTests(InvoiceDraftAPITests):
   self.assertEqual(len(self.call('GET','/invoices/drafts').json),1)
  def test_missing_rate_does_not_prevent_approval(self):
   self.seed()
-  with server.db() as c:c.execute('UPDATE people SET verkoop=NULL WHERE id=1')
+  with server.db() as c:c.execute('DELETE FROM employee_sales_rates WHERE person=1')
   self.approve(1)
   self.assertEqual(self.call('GET','/invoices/drafts').json,[])
   self.assertTrue(self.call('POST','/invoices/hours-drafts/sync',data={}).json['warnings'])
@@ -86,5 +87,27 @@ class AutoHourDraftTests(InvoiceDraftAPITests):
        data=dict(expected=c,mode='aanneemsom',fixed_price=1000,terms=[dict(label='Oplevering',basis_points=10000)]))
   self.assertEqual(r.status_code,200,r.get_data(as_text=True))
   self.assertEqual(self.call('GET','/invoices/drafts').json,[])
+
+ def test_legacy_opslag_is_not_sale_and_explicit_backfill_is_guarded(self):
+  self.seed()
+  with server.db() as c:c.execute('DELETE FROM employee_sales_rates WHERE person=1')
+  self.approve(1)
+  self.assertEqual(self.call('GET','/invoices/drafts').json,[])
+  self.assertEqual(self.call('GET','/invoices/hours-preview?work=1&year=2027&week=1').status_code,400)
+  person=self.call('GET','/people?status=active',who='director').json[0]
+  data=dict(id=person['id'],generation=person['generation'],name=person['name'],
+            expected={'name':person['name'],'customer_sell':None},customer_sell=45)
+  self.assertEqual(person['verkoop'],35)
+  self.assertEqual(self.call('POST','/people/manage',who='director',data=data).status_code,200)
+  self.assertEqual(self.call('GET','/invoices/drafts').json,[])
+  data['expected']['customer_sell']=45
+  data['assign_existing_sales']=True
+  self.assertEqual(self.call('POST','/people/manage',who='director',data=data).json['assigned_sales'],1)
+  draft=self.call('GET','/invoices/drafts').json[0]
+  self.assertEqual(draft['lines'][0]['rate'],'45.00')
+  self.assertEqual(draft['lines'][0]['amount'],'360.00')
+  with server.db() as c:
+   self.assertEqual(c.execute('SELECT rate_cents FROM approved_hour_costs WHERE hour_id=1').fetchone()[0],3500)
+   self.assertEqual(c.execute('SELECT rate_cents FROM approved_hour_sales WHERE hour_id=1').fetchone()[0],4500)
 
 if __name__=='__main__': unittest.main()

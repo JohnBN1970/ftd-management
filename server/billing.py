@@ -3,6 +3,8 @@ from datetime import date
 import json
 
 def init_billing(c):
+ from rate_levels import init_sales_rates
+ init_sales_rates(c)
  c.executescript('''CREATE TABLE IF NOT EXISTS billing_settings(work INTEGER PRIMARY KEY REFERENCES works(id), customer TEXT NOT NULL, g_percent INTEGER NOT NULL CHECK(g_percent BETWEEN 0 AND 100), vat TEXT NOT NULL CHECK(vat IN ('verlegd','21','9','0')), term INTEGER NOT NULL CHECK(term BETWEEN 1 AND 365)); CREATE TABLE IF NOT EXISTS invoices(id INTEGER PRIMARY KEY, number TEXT UNIQUE NOT NULL, work INTEGER NOT NULL REFERENCES works(id), issued TEXT NOT NULL, actor TEXT NOT NULL, snapshot TEXT NOT NULL); CREATE TABLE IF NOT EXISTS invoice_hours(hour_id INTEGER PRIMARY KEY REFERENCES hours(id), invoice_id INTEGER NOT NULL REFERENCES invoices(id));''')
 
  for field in ('invoice_address','invoice_postcode','invoice_city','invoice_contact','invoice_email'):
@@ -28,9 +30,9 @@ def assert_hours_billable(c,work):
   raise ValueError('Gemengd werk: regie-uren moeten afzonderlijk worden aangeduid')
 
 def eligible_rows(c,work,start,end):
- frozen=table_exists(c,'approved_hour_costs')
- rate='COALESCE(a.rate_cents,ROUND(p.verkoop*100))' if frozen else 'ROUND(p.verkoop*100)'
- join=' LEFT JOIN approved_hour_costs a ON a.hour_id=h.id' if frozen else ''
+ # No fallback to Opslag, legacy annual rate or mutable employee rate.
+ rate='a.rate_cents'
+ join=' LEFT JOIN approved_hour_sales a ON a.hour_id=h.id'
  return c.execute(
   'SELECT h.id,h.day,h.hours,p.name,'+rate+',h.person FROM hours h JOIN people p ON p.id=h.person'+join+
   " WHERE h.work=? AND h.day BETWEEN ? AND ? AND h.status='approved' AND h.hours>0 AND NOT EXISTS(SELECT 1 FROM invoice_hours i WHERE i.hour_id=h.id) ORDER BY h.id",
@@ -39,7 +41,7 @@ def eligible_rows(c,work,start,end):
 def source_lines(rows):
  lines=[]
  for r in rows:
-  if r[4] is None or r[4]<=0: raise ValueError('Verkooptarief ontbreekt voor '+r[3])
+  if r[4] is None or r[4]<=0: raise ValueError('Vastgelegd verkooptarief ontbreekt voor '+r[3]+'; controleer de medewerkerstarieven in Beheer')
   rate=int(r[4])
   amount=int((Decimal(str(r[2]))*rate).quantize(Decimal('1'),rounding=ROUND_HALF_UP))
   lines.append(dict(id=r[0],day=r[1],hours=r[2],name=r[3],rate_cents=rate,amount_cents=amount))
