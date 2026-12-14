@@ -28,6 +28,7 @@ let supervisorEntry={view:'work',week:null};
 const menus=[['Dashboard','/supervisor/dashboard',()=>role==='uitvoerder'],['Werken','/supervisor/works',()=>role==='uitvoerder'],['Medewerkers','/supervisor/people',()=>role==='uitvoerder'],['Dashboard','/finance/dashboard',()=>role==='directie'],['Declaraties','/expenses',()=>['directie','administratie','uitvoerder'].includes(role)&&moduleRights.expenses?.view!==false],['Klanten','/customers',admin],['Contactpersonen','/contacts',admin],['Werken','/works',()=>role!=='uitvoerder'],['Medewerkers','/people',()=>role!=='uitvoerder'],['Jaarplanning','/planning',()=>role!=='uitvoerder'],['Uren','/hours',()=>role!=='uitvoerder'],['Facturatie','/invoices/new',admin],['Debiteuren','/finance/ledger',admin]];
 let moduleRights={};
 let selectedImportKind='people';
+let selectedBillingWork=null;
 el('login').onsubmit=run(async e=>{const f=e.target;const d=await api('/login',Object.fromEntries(new FormData(f)));token=d.token;role=d.role;accountName=d.account_name;denied=d.denied||[];screenRights=d.screens||{};moduleRights=d.functions||{};f.reset();f.hidden=true;el('workspace').hidden=false;el('nav').replaceChildren();el('header-tools').hidden=false;el('profile-name').textContent=d.display_name||d.account_name;el('profile-role').textContent=role;el('manage-toggle').hidden=!(role==='directie'&&screenRights.manage!==false);for(const [label,path,allowed] of menus)if(allowed()&&screenRights[screenForPath[path]]!==false&&!denied.includes(menuEndpoint[path]))button(el('nav'),label,()=>show(path,label));const first=menus.find(([label,path,allowed])=>allowed()&&screenRights[screenForPath[path]]!==false&&!denied.includes(menuEndpoint[path]));if(first)await show(first[1],first[0])});
 function closeProfile(){el('profile-panel').hidden=true;el('profile-toggle').setAttribute('aria-expanded','false')}
 el('profile-toggle').onclick=()=>{const open=el('profile-panel').hidden;el('profile-panel').hidden=!open;el('profile-toggle').setAttribute('aria-expanded',String(open))};
@@ -361,7 +362,13 @@ const closeEditor=()=>{selected=null;toolbar.hidden=false;list.hidden=false;tabs
  return;
 }
 if(path==='/invoices/new'){
- const a=el('actions'),out=el('data');const [projects,issued,drafts,branding,billingSettings,customerData]=await Promise.all([api('/works'),api('/invoices'),api('/invoices/drafts?status=all'),api('/invoices/branding'),api('/billing/settings'),api('/customers')]);
+ const a=el('actions'),out=el('data');
+ let syncWarnings=[];
+ if(moduleRights.invoices?.edit){
+  try{const syncResult=await api('/invoices/hours-drafts/sync',{});syncWarnings=syncResult.warnings||[]}
+  catch(e){syncWarnings=[{message:'Automatische urenconcepten konden niet worden bijgewerkt; controleer de bronuren vóór uitgifte.'}]}
+ }
+ const [projects,issued,drafts,branding,billingSettings,customerData]=await Promise.all([api('/works'),api('/invoices'),api('/invoices/drafts?status=all'),api('/invoices/branding'),api('/billing/settings'),api('/customers')]);
  if(ticket!==epoch)return;
  const layout=node('div',undefined,a);
  layout.className='invoice-workspace';
@@ -382,7 +389,7 @@ if(path==='/invoices/new'){
  const currentPeriod=()=>{const now=new Date(),d=new Date(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate()));d.setUTCDate(d.getUTCDate()+4-(d.getUTCDay()||7));return {year:d.getUTCFullYear(),week:Math.ceil(((d-Date.UTC(d.getUTCFullYear(),0,1))/86400000+1)/7)}};
  const year=node('input',undefined,node('label','Jaar ',hourFields));year.type='number';year.min=2020;year.max=2100;year.value=currentPeriod().year;
  const week=node('input',undefined,node('label','Weeknummer ',hourFields));week.type='number';week.min=1;week.max=53;week.value=currentPeriod().week;
- const note=node('p','Urenfacturen gebruiken uitsluitend goedgekeurde, nog niet gefactureerde uren. De bestaande ingestelde klanttarieven worden gebruikt.',hourFields);
+ const note=node('p','Urenfacturen gebruiken uitsluitend goedgekeurde, nog niet gefactureerde uren. Het goedgekeurde verkooptarief per medewerker wordt gebruikt.',hourFields);
 
  const customer=node('input',undefined,node('label','Klant ',f));customer.required=true;customer.maxLength=500;
  const addressFields={};for(const [key,label] of [["invoice_address","Straat en huisnummer"],["invoice_postcode","Postcode"],["invoice_city","Plaats"],["invoice_contact","Contactpersoon"],["invoice_email","Factuur-e-mailadres"]]){const field=node('input',undefined,node('label',label+' ',f));field.maxLength=500;field.readOnly=true;addressFields[key]=field;}
@@ -440,7 +447,7 @@ const vat=node('select',undefined,node('label','BTW ',f));for(const v of ['21','
  const totals=node('div',undefined,f);totals.className='invoice-totals';totals.setAttribute('aria-live','polite');
  let previewTicket=0;
  let hoursSource=null;
- const loadHours=async()=>{const ticket=++previewTicket;hoursSource=null;if(type.value!=='uren')return;if([...lines.children].some(row=>row.children[0].value||row.children[4].value)&&!confirm('Bestaande factuurregels vervangen door de uren van het geselecteerde werk en week?'))return;try{const data=await api('/invoices/hours-preview?work='+encodeURIComponent(project.value)+'&year='+encodeURIComponent(year.value)+'&week='+encodeURIComponent(week.value));if(ticket!==previewTicket||type.value!=='uren')return;hoursSource=data;lines.replaceChildren();addLine();const row=lines.lastElementChild;row.children[0].value='Uitgevoerde werkzaamheden – week '+week.value;row.children[2].value=data.total_hours;row.children[3].value='uur';row.children[4].value=data.suggested_rate;row.children[4].dispatchEvent(new Event('input',{bubbles:true}));refreshTotals()}catch(e){hoursSource=null;alert('Urenvoorcalculatie niet beschikbaar.')}};
+ const loadHours=async()=>{const ticket=++previewTicket;hoursSource=null;if(type.value!=='uren')return;if([...lines.children].some(row=>row.children[0].value||row.children[4].value)&&!confirm('Bestaande factuurregels vervangen door de uren van het geselecteerde werk en week?'))return;try{const data=await api('/invoices/hours-preview?work='+encodeURIComponent(project.value)+'&year='+encodeURIComponent(year.value)+'&week='+encodeURIComponent(week.value));if(ticket!==previewTicket||type.value!=='uren')return;hoursSource=data;lines.replaceChildren();for(const line of data.commercial_lines){addLine();const row=lines.lastElementChild;row.children[0].value=line.description;row.children[1].value=line.amount;row.children[2].value=line.quantity;row.children[3].value=line.unit;row.children[4].value=line.rate}if(!lines.children.length)addLine();sync();refreshTotals()}catch(e){hoursSource=null;alert('Urenvoorcalculatie niet beschikbaar.')}};
  const refreshTotals=()=>{
   totals.replaceChildren();
   const today=new Date();const due=new Date(today);due.setDate(due.getDate()+Number(term.value));
@@ -476,7 +483,7 @@ const vat=node('select',undefined,node('label','BTW ',f));for(const v of ['21','
  const draftStatus=node('p','Nieuwe factuur · nog niet opgeslagen',toolbar);draftStatus.setAttribute('role','status');
  const draftData=()=>({billing_address:Object.fromEntries(Object.entries(addressFields).map(([key,field])=>[key,field.value])),type:type.value,work:+project.value,customer:customer.value,vat:vat.value,g_percent:gToggle.checked?+g.value:0,term:+term.value,week:+week.value,year:+year.value,lines:[...lines.children].map(row=>linePayload(row))});
  const loadDraft=d=>{
-  activeDraft=d.id??null;type.value=d.type||'overig';project.value=d.work;applyBillingSettings();draftStatus.textContent=activeDraft===null?'Nieuwe factuur':'Concept '+activeDraft+' geopend';
+  activeDraft=d.id??null;type.value=d.type||'overig';project.value=d.work;applyBillingSettings();draftStatus.textContent=activeDraft===null?'Nieuwe factuur':d.automatic?'Automatisch urenconcept '+activeDraft+' · controleer en geef uit; bronregels worden automatisch bijgewerkt':'Concept '+activeDraft+' geopend';
   const currentAddress=billingSettings.find(b=>Number(b.work)===Number(d.work));for(const [key,field] of Object.entries(addressFields))field.value=currentAddress?.[key]??'';
   if(d.billing_address&&Object.keys(addressFields).some(key=>d.billing_address[key]!==addressFields[key].value))alert('Factuuradres gewijzigd. Controleer het actuele adres en sla het concept opnieuw op.');
   customer.value=d.customer||'';vat.value=d.vat||'21';g.value=d.g_percent??0;gToggle.checked=Number(g.value)>0;term.value=d.term??30;week.value=d.week??1;year.value=d.year??planningYear;
@@ -520,6 +527,8 @@ const vat=node('select',undefined,node('label','BTW ',f));for(const v of ['21','
   try{await persistDraft(expected)}finally{setDraftBusy(false)}
  });
  const draftsSection=node('section',undefined,a);draftsSection.className='invoice-drafts';node('h3','Conceptfacturen',draftsSection);
+ node('p','Goedgekeurde, nog niet gefactureerde regie-uren worden automatisch per werk en week klaargezet. Aangenomen en gemengde werken worden niet automatisch gefactureerd.',draftsSection);
+ for(const warning of syncWarnings)node('p',(warning.work?(projects.find(w=>w.id===warning.work)?.name||'Werk '+warning.work)+' · '+warning.year+' / week '+warning.week+': ':'')+warning.message,draftsSection);
  const draftRights=moduleRights.invoices||{};
  const draftBlocked=typeof denied!=='undefined'
   ?Array.from(denied||[]):[];
@@ -556,7 +565,7 @@ const vat=node('select',undefined,node('label','BTW ',f));for(const v of ['21','
    const line=node('p',
     'Concept '+d.id+' — '+
     (projects.find(w=>w.id===d.work)?.name||'Werk '+d.work)+
-    ' — '+d.type+' ',draftList
+    ' — '+d.type+(d.automatic?' · automatisch · week '+d.week+' / '+d.year:'')+' ',draftList
    );
 
    if(d.issued_number){
@@ -567,7 +576,7 @@ const vat=node('select',undefined,node('label','BTW ',f));for(const v of ['21','
    if(d.archived){
     node('strong',' Gearchiveerd ',line);
 
-    if(draftAllowed('draft_restore','invoice_draft_restore')){
+    if(!d.automatic&&draftAllowed('draft_restore','invoice_draft_restore')){
      button(line,'Activeren',async()=>{
       if(!confirm('Factuurconcept activeren?'))return;
       await api('/invoices/drafts/'+d.id+'/restore',{
@@ -589,13 +598,13 @@ const vat=node('select',undefined,node('label','BTW ',f));for(const v of ['21','
 
     line.classList.add('clickable-row');
 
-    button(line,'Kopieren',()=>{
+    if(!d.automatic)button(line,'Kopieren',()=>{
      loadDraft(d);
      activeDraft=null;draftStatus.textContent='Kopie · nieuwe factuur';
     });
    }
 
-   if(draftAllowed('delete','invoice_drafts_delete')){
+   if(!d.automatic&&draftAllowed('delete','invoice_drafts_delete')){
     button(line,'Verwijderen',async()=>{
      if(!confirm('Concept definitief verwijderen?'))return;
      await apiDelete('/invoices/drafts/'+d.id);
@@ -603,7 +612,7 @@ const vat=node('select',undefined,node('label','BTW ',f));for(const v of ['21','
     });
    }
 
-   if(draftAllowed('draft_archive','invoice_draft_archive')){
+   if(!d.automatic&&draftAllowed('draft_archive','invoice_draft_archive')){
     button(line,'Archiveren',async()=>{
      if(!confirm(
       'Factuurconcept archiveren? Niet-opgeslagen wijzigingen gaan verloren.'
@@ -728,17 +737,24 @@ f.onsubmit=run(async e=>{
 if(path==='/billing/contracts'){
  const a=el('actions'),out=el('data');
  const contracts=rows;
+ const target=selectedBillingWork;selectedBillingWork=null;
  const projects=await api('/works');
  if(ticket!==epoch)return;
  const f=node('form',undefined,a);
- node('h3','Nieuw facturatiecontract',f);
- const project=node('select',undefined,node('label','Werk ',f));
- for(const w of projects){const o=node('option',w.name,project);o.value=w.id}
- const mode=node('select',undefined,node('label','Type ',f));
- for(const v of ['regie','aanneemsom','gemengd']){const o=node('option',v,mode);o.value=v}
+ node('h3','Facturatiemethode vastleggen',f);
+ button(a,'Terug naar werken',()=>show('/works','Werken'));
+ node('p','Regie: goedgekeurde uren worden een conceptfactuur. Aangenomen werk: termijnen; uren alleen voor nacalculatie. Gemengd: eerst regie-uren afzonderlijk classificeren.',f);
+ const project=node('select',undefined,node('label','Werk ',f));project.required=true;
+ node('option','Selecteer een werk',project).value='';
+ for(const w of projects.filter(w=>!contracts.some(c=>c.work===w.id))){const o=node('option',w.name,project);o.value=w.id}
+ if(target&&projects.some(w=>w.id===target)&&!contracts.some(c=>c.work===target))project.value=String(target);
+ const mode=node('select',undefined,node('label','Facturatiemethode ',f));mode.required=true;
+ node('option','Maak een keuze',mode).value='';
+ const modeLabels={regie:'Regie',aanneemsom:'Aangenomen werk',gemengd:'Gemengd'};
+ for(const v of ['regie','aanneemsom','gemengd']){const o=node('option',modeLabels[v],mode);o.value=v}
  const amount=node('input',undefined,node('label','Aanneemsom excl. btw ',f));amount.type='number';amount.step='0.01';amount.min='0';amount.value='0';
  const terms=node('input',undefined,node('label','Termijnen in procenten (komma gescheiden) ',f));terms.placeholder='20, 12.5, 67.5';
- const refresh=()=>{const fixed=mode.value!=='regie';amount.disabled=!fixed;terms.disabled=!fixed};mode.onchange=refresh;refresh();
+ const refresh=()=>{const fixed=['aanneemsom','gemengd'].includes(mode.value);amount.disabled=!fixed;terms.disabled=!fixed};mode.onchange=refresh;refresh();
  const save=node('button','Contract opslaan',f);save.type='submit';
  f.onsubmit=run(async e=>{e.preventDefault();const fixed=mode.value!=='regie';const values=fixed?terms.value.split(',').map(x=>x.trim()):[];if(fixed&&(!values.length||values.some(x=>!/^[0-9]+(\\.[0-9]{1,2})?$/.test(x))))throw Error('Voer geldige percentages in, bijvoorbeeld 20, 12.5, 67.5');const basis=values.map(x=>Math.round(Number(x)*100));if(fixed&&basis.reduce((x,y)=>x+y,0)!==10000)throw Error('Termijnen moeten samen 100% zijn');save.disabled=true;try{await api('/billing/contracts',{work:+project.value,mode:mode.value,fixed_price:fixed?amount.value:0,terms:basis.map((basis_points,i)=>({label:'Termijn '+(i+1),basis_points}))});await show(path,label)}finally{save.disabled=false}});
  const contractFilter=node('select',undefined,out);
@@ -753,7 +769,7 @@ if(path==='/billing/contracts'){
  const contractRows=[];
  for(const c of contracts){
   const section=node('section',undefined,out);section.classList.add('content-card');
-  node('h3',(projects.find(w=>w.id===c.work)?.name||'Werk '+c.work)+' — '+c.mode,section);
+  node('h3',(projects.find(w=>w.id===c.work)?.name||'Werk '+c.work)+' — '+modeLabels[c.mode],section);
   node('p','Aanneemsom: € '+(c.fixed_price_cents/100).toFixed(2),section);
   contractRows.push([section,c]);
   const rights=moduleRights.invoices||{};
@@ -1005,22 +1021,17 @@ if(x.status==='draft'&&!x.archived&&role==='directie')button(line,'Goedkeuren',a
   }
  };
  contractFilter.onchange=filterContracts;
+ if(target&&contracts.some(c=>c.work===target&&c.archived))contractFilter.value='all';
  filterContracts();
+ const selected=contractRows.find(([,c])=>c.work===target);if(selected)selected[0].scrollIntoView({block:'start'});
  return
 }
 if(path==='/users/manage'){
  const out=el('data'),a=el('actions'),[projects,access,restrictions,staff]=await Promise.all([api('/works'),api('/work-access'),api('/users/rights'),api('/people')]);if(ticket!==epoch)return;
  if(role==='directie'&&screenRights.import!==false){const imports=node('section',undefined,a);node('h3','Gegevensimport',imports);for(const [kind,label] of [['people','Medewerkers importeren'],['works','Werken importeren'],['planning','Planning importeren']])button(imports,label,()=>{selectedImportKind=kind;return show('/import','Beheer · '+label)});}
- const tariffs=node('section',undefined,a);node('h3','Uniform klanttarief FTD',tariffs);
+ const tariffs=node('section',undefined,a);node('h3','Verkooptarieven per medewerker',tariffs);node('p','Stel het verkooptarief in bij de betreffende medewerker. Historische algemene jaartarieven blijven ter inzage; deze zijn niet leidend voor urenfacturatie.',tariffs);button(tariffs,'Medewerkers en tarieven',()=>show('/people','Medewerkers'));
  const tariffRows=await api('/finance/customer-rates');if(ticket!==epoch)return;
  for(const row of tariffRows)node('p',row.year+' — '+(row.rate_cents/100).toLocaleString('nl-NL',{style:'currency',currency:'EUR'})+'/uur · index '+(row.index_basis_points/100)+'%',tariffs);
- const tf=node('form',undefined,tariffs);
- function tariffInput(label,value,step){const l=node('label',label,tf),i=node('input',undefined,l);i.type='number';i.step=step;i.value=value;return i}
- const yr=tariffInput('Tariefjaar',String(new Date().getFullYear()+1),'1');
- const rate=tariffInput('Vast klanttarief (EUR/uur, leeg bij indexering)','','0.01');
- const idx=tariffInput('Indexering ten opzichte van vorig jaar (%)','0','0.01');
- const tariffSave=node('button','Jaartarief vastleggen',tf);tariffSave.type='submit';
- tf.onsubmit=run(async e=>{e.preventDefault();if(!confirm('Jaartarief definitief vastleggen?'))return;await api('/finance/customer-rates',{year:Number(yr.value),rate:rate.value===''?null:Number(rate.value),index_percent:Number(idx.value)});await show(path,label)});
  const matrix=node('section',undefined,a);node('h3','Rechtenmatrix per rol en scherm',matrix);node('p','Alleen accounts met een rol krijgen deze rechten. Alle schermvinkjes zijn instelbaar door directie. Let op: bestaande serverrolgrenzen kunnen bepaalde functies nog weigeren; een aangevinkt vakje is dan geen garantie op toegang.',matrix);
  const roles=['administratie','planner','uitvoerder'],screens=[['expenses','Declaraties'],['works','Werken'],['people','Medewerkers'],['planning','Jaarplanning'],['hours','Uren'],['invoices','Facturatie'],['ledger','Debiteuren'],['dashboard','Dashboard'],['import','Gegevensimport'],['manage','Beheer']];
  const matrixData=await api('/roles/screens');if(ticket!==epoch)return;

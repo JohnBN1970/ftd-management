@@ -19,7 +19,7 @@ RATE_FIELDS = {
 # Amounts and hours on customer documents also reveal the selling rate.
 DOCUMENT_ROUTES = {
     'invoice_list','invoice_document','invoice_issue','manual_invoice_issue',
-    'invoice_drafts_list','invoice_drafts_save','billing_invoice_issue',
+    'invoice_drafts_list','invoice_drafts_save','invoice_hours_drafts_sync','invoice_hours_preview','billing_invoice_issue',
     'billing_contracts_read','billing_contracts_write','billing_change_create',
     'billing_milestone_reserve','billing_change_reserve','finance_dashboard',
     'finance_ledger','finance_payment',

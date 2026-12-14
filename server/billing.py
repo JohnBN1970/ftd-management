@@ -12,6 +12,58 @@ def init_billing(c):
 def cents(x):
  return int((Decimal(str(x))*100).quantize(Decimal('1'),rounding=ROUND_HALF_UP))
 
+def table_exists(c,name):
+ return c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(name,)).fetchone() is not None
+
+def contract_mode(c,work):
+ if not table_exists(c,'billing_contracts'): return None
+ row=c.execute('SELECT mode,archived FROM billing_contracts WHERE work=?',(work,)).fetchone()
+ return ('archived' if row[1] else row[0]) if row else None
+
+def assert_hours_billable(c,work):
+ mode=contract_mode(c,work)
+ if mode in ('aanneemsom','archived'):
+  raise ValueError('Dit werk wordt niet op uren gefactureerd')
+ if mode=='gemengd':
+  raise ValueError('Gemengd werk: regie-uren moeten afzonderlijk worden aangeduid')
+
+def eligible_rows(c,work,start,end):
+ frozen=table_exists(c,'approved_hour_costs')
+ rate='COALESCE(a.rate_cents,ROUND(p.verkoop*100))' if frozen else 'ROUND(p.verkoop*100)'
+ join=' LEFT JOIN approved_hour_costs a ON a.hour_id=h.id' if frozen else ''
+ return c.execute(
+  'SELECT h.id,h.day,h.hours,p.name,'+rate+',h.person FROM hours h JOIN people p ON p.id=h.person'+join+
+  " WHERE h.work=? AND h.day BETWEEN ? AND ? AND h.status='approved' AND h.hours>0 AND NOT EXISTS(SELECT 1 FROM invoice_hours i WHERE i.hour_id=h.id) ORDER BY h.id",
+  (work,str(start),str(end))).fetchall()
+
+def source_lines(rows):
+ lines=[]
+ for r in rows:
+  if r[4] is None or r[4]<=0: raise ValueError('Verkooptarief ontbreekt voor '+r[3])
+  rate=int(r[4])
+  amount=int((Decimal(str(r[2]))*rate).quantize(Decimal('1'),rounding=ROUND_HALF_UP))
+  lines.append(dict(id=r[0],day=r[1],hours=r[2],name=r[3],rate_cents=rate,amount_cents=amount))
+ return lines
+
+def commercial_hour_lines(rows,lines,week):
+ # Group by employee ID and frozen rate; preserve source-cent rounding exactly.
+ groups={}
+ for row,line in zip(rows,lines):
+  groups.setdefault((row[5],line['name'],line['rate_cents']),[]).append(line)
+ result=[]
+ def add(name,rate,quantity,amount,description):
+  result.append(dict(description=description,quantity=format(quantity,'f'),unit='uur',
+                     rate=format(Decimal(rate)/100,'.2f'),amount=format(Decimal(amount)/100,'.2f')))
+ for (_,name,rate),group in groups.items():
+  qty=sum((Decimal(str(x['hours'])) for x in group),Decimal(0))
+  amount=sum(x['amount_cents'] for x in group)
+  if int((qty*rate).quantize(Decimal('1'),rounding=ROUND_HALF_UP))==amount:
+   add(name,rate,qty,amount,'Werkzaamheden - '+name+' - week '+str(week))
+  else:
+   for line in group:
+    add(name,rate,Decimal(str(line['hours'])),line['amount_cents'],'Werkzaamheden - '+name+' - '+line['day'])
+ return result
+
 def preview(c,work,week,year=2027):
  if type(year) is not int or not 2020<=year<=2100 or type(week) is not int or not 1<=week<=53: raise ValueError('Ongeldig jaar of week')
  try:
@@ -19,16 +71,14 @@ def preview(c,work,week,year=2027):
  except ValueError: raise ValueError('Ongeldige ISO-week')
  s=c.execute('SELECT * FROM billing_settings WHERE work=?',(work,)).fetchone()
  if not s: raise ValueError('Factuurinstellingen ontbreken')
- rows=c.execute('''SELECT h.id,h.day,h.hours,p.name,p.verkoop FROM hours h JOIN people p ON p.id=h.person WHERE h.work=? AND h.day BETWEEN ? AND ? AND h.status='approved' AND h.hours>0 AND NOT EXISTS(SELECT 1 FROM invoice_hours i WHERE i.hour_id=h.id) ORDER BY h.id''',(work,str(start),str(end))).fetchall()
- lines=[]
- for r in rows:
-  if r[4] is None or r[4]<=0: raise ValueError('Verkooptarief ontbreekt')
-  lines.append(dict(id=r[0],day=r[1],hours=r[2],name=r[3],rate_cents=cents(r[4]),amount_cents=cents(Decimal(str(r[2]))*Decimal(str(r[4])))))
+ assert_hours_billable(c,work)
+ rows=eligible_rows(c,work,start,end)
+ lines=source_lines(rows)
  net=sum(r['amount_cents'] for r in lines); vat=0 if s['vat']=='verlegd' else cents(Decimal(net)*Decimal(s['vat'])/10000); gross=net+vat
  g=cents(Decimal(net)*s['g_percent']/10000)
  total_hours=sum((Decimal(str(line['hours'])) for line in lines),Decimal(0))
  suggested_rate=str((Decimal(net)/100/total_hours).quantize(Decimal('0.01'),rounding=ROUND_HALF_UP)) if total_hours else '0.00'
- return dict(total_hours=str(total_hours),suggested_rate=suggested_rate,lines=lines,net_cents=net,vat_cents=vat,total_cents=gross,g_cents=g,regular_cents=gross-g,customer=s['customer'],term=s['term'],vat_regime=s['vat'])
+ return dict(total_hours=str(total_hours),suggested_rate=suggested_rate,commercial_lines=commercial_hour_lines(rows,lines,week),lines=lines,net_cents=net,vat_cents=vat,total_cents=gross,g_cents=g,regular_cents=gross-g,customer=s['customer'],term=s['term'],vat_regime=s['vat'])
 
 def issue(c,work,week,actor,expected_ids,year=2027,commercial_lines=None,g_percent=None):
  if type(year) is not int or not 2020<=year<=2100 or type(week) is not int or not 1<=week<=53: raise ValueError('Ongeldig jaar of week')
@@ -38,13 +88,11 @@ def issue(c,work,week,actor,expected_ids,year=2027,commercial_lines=None,g_perce
  if not c.in_transaction: c.execute('BEGIN IMMEDIATE')
  s=c.execute('SELECT * FROM billing_settings WHERE work=?',(work,)).fetchone()
  if not s: raise ValueError('Factuurinstellingen ontbreken')
- rows=c.execute('''SELECT h.id,h.day,h.hours,p.name,p.verkoop FROM hours h JOIN people p ON p.id=h.person WHERE h.work=? AND h.day BETWEEN ? AND ? AND h.status='approved' AND h.hours>0 AND NOT EXISTS(SELECT 1 FROM invoice_hours i WHERE i.hour_id=h.id) ORDER BY h.id''',(work,str(start),str(end))).fetchall()
+ assert_hours_billable(c,work)
+ rows=eligible_rows(c,work,start,end)
  if not rows or [r[0] for r in rows]!=sorted(expected_ids): raise RuntimeError('Uren gewijzigd of reeds gefactureerd')
- lines=[]
- for r in rows:
-  if r[4] is None or r[4]<=0: raise ValueError('Verkooptarief ontbreekt')
-  lines.append(dict(id=r[0],day=r[1],hours=r[2],name=r[3],rate_cents=cents(r[4]),amount_cents=cents(Decimal(str(r[2]))*Decimal(str(r[4])))))
- source_lines=lines
+ lines=source_lines(rows)
+ source=lines
  if commercial_lines is not None:
   from manual_invoice import line_amount
   if not isinstance(commercial_lines,list) or not 1<=len(commercial_lines)<=100: raise ValueError('Factuurregels ontbreken')
@@ -59,8 +107,8 @@ def issue(c,work,week,actor,expected_ids,year=2027,commercial_lines=None,g_perce
  seq=c.execute('SELECT COALESCE(MAX(id),0)+1 FROM invoices').fetchone()[0]; number=f'{date.today().year}{seq:03d}'
  snap=dict(number=number,customer=s['customer'],week=week,year=year,kind='uren',lines=lines,net_cents=net,vat_cents=vat,total_cents=gross,g_cents=g,regular_cents=gross-g,vat_regime=s['vat'],term=s['term'])
  if commercial_lines is not None:
-  snap['source_hours']=source_lines
-  snap['approved_hours']=str(sum((Decimal(str(r['hours'])) for r in source_lines),Decimal(0)))
+  snap['source_hours']=source
+  snap['approved_hours']=str(sum((Decimal(str(r['hours'])) for r in source),Decimal(0)))
  snap.update({key:s[key] for key in ('invoice_address','invoice_postcode','invoice_city','invoice_contact','invoice_email')})
  cur=c.execute('INSERT INTO invoices(number,work,issued,actor,snapshot) VALUES(?,?,?,?,?)',(number,work,str(date.today()),actor,json.dumps(snap)))
- c.executemany('INSERT INTO invoice_hours VALUES(?,?)',[(r['id'],cur.lastrowid) for r in source_lines]); c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(actor,'factuur '+number)); return snap
+ c.executemany('INSERT INTO invoice_hours VALUES(?,?)',[(r['id'],cur.lastrowid) for r in source]); c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(actor,'factuur '+number)); return snap

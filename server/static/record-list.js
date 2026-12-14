@@ -9,6 +9,9 @@ async function renderRecordList(module, label, rights, ticket) {
   const editor = node('div', undefined, panel);
   let items = [], revision = 0;
   const captions = {name:'Naam', inkoop:'Inkooptarief', verkoop:'Verkooptarief'};
+  const billingLabels={regie:'Regie',aanneemsom:'Aangenomen werk',gemengd:'Gemengd',archived:'Contract gearchiveerd'};
+  const canOpenBilling=()=>['directie','administratie'].includes(role)&&screenRights.invoices!==false&&moduleRights.invoices?.view&&!denied.includes('billing_contracts_read');
+  const openBilling=row=>{selectedBillingWork=row.id;return show('/billing/contracts','Facturatiemethode per werk')};
   const actions = {archive:'Archiveren', activate:'Activeren', delete:'Verwijderen'};
   function open(row, editable) {
     editor.replaceChildren();
@@ -22,14 +25,19 @@ async function renderRecordList(module, label, rights, ticket) {
       input.required = !input.readOnly;
       if (key !== 'name') { input.type = 'number'; input.step = 'any'; input.min = '0'; }
     }
+    if(module==='works'&&row){
+      node('p','Facturatiemethode: '+(billingLabels[row.billing_mode]||'Nog niet ingesteld'),form);
+      if(!row.archived&&canOpenBilling())button(form,'Facturatiemethode instellen / bekijken',()=>openBilling(row));
+    }
     if (editable) {
       node('button','Opslaan',form).type = 'submit';
       form.onsubmit = run(async () => {
         const data = row ? {id:row.id, generation:row.generation, expected:row, expected_name:row.name} : {};
         for (const input of form.querySelectorAll('input'))
           if (!input.readOnly) data[input.name] = input.type === 'number' ? input.valueAsNumber : input.value;
-        await api('/'+module+'/manage', data);
+        const result=await api('/'+module+'/manage', data);
         await reload();
+        if(module==='works'&&!row&&canOpenBilling()&&moduleRights.invoices?.edit){selectedBillingWork=result.id;return show('/billing/contracts','Facturatiemethode per werk')}
       });
     }
     button(form, editable ? 'Annuleren' : 'Sluiten', () => editor.replaceChildren());
@@ -38,14 +46,16 @@ async function renderRecordList(module, label, rights, ticket) {
     output.replaceChildren();
     const table = node('table', undefined, output);
     const head = node('tr',undefined,node('thead',undefined,table));
-    for (const caption of ['Naam','Status','Acties']) node('th',caption,head);
+    for (const caption of ['Naam',...(module==='works'?['Facturatiemethode']:[]),'Status','Acties']) node('th',caption,head);
     const body = node('tbody',undefined,table);
     for (const row of items.filter(r => r.name.toLocaleLowerCase().includes(search.value.toLocaleLowerCase()))) {
       const tr = node('tr',undefined,body);
       node('td',row.name,tr);
+      if(module==='works')node('td',billingLabels[row.billing_mode]||'Nog niet ingesteld',tr);
       node('td',row.archived ? 'Gearchiveerd' : 'Actief',tr);
       const cell = node('td',undefined,tr);
       button(cell,'Bekijken',() => open(row,false));
+      if(module==='works'&&!row.archived&&canOpenBilling())button(cell,'Facturatiemethode',()=>openBilling(row));
       if (rights.edit && !row.archived) {
         button(cell,'✎ Bewerken',() => open(row,true));
         tr.ondblclick = e => { if (!e.target.closest('button')) open(row,true); };
