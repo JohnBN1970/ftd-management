@@ -23,7 +23,7 @@ DOCUMENT_ROUTES = {
     'invoice_drafts_list','invoice_drafts_save','invoice_hours_drafts_sync','invoice_hours_preview','billing_invoice_issue',
     'billing_contracts_read','billing_contracts_write','billing_change_create',
     'billing_milestone_reserve','billing_change_reserve','finance_dashboard',
-    'finance_ledger','finance_payment',
+    'finance_ledger','finance_payment','invoice_work_queue',
 }
 
 

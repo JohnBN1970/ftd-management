@@ -383,3 +383,6 @@ input[aria-invalid=true],select[aria-invalid=true],textarea[aria-invalid=true]{b
 @media(max-width:480px){.management-rate-row,.management-work-row{grid-template-columns:minmax(0,1fr)}}
 
 .management-rate-row.three-rates{grid-template-columns:repeat(3,minmax(0,1fr))}.three-rates>strong{grid-column:span 2}.three-rates>label:has(input[type=checkbox]),.three-rates>.management-rate-margins,.three-rates>button{grid-column:1/-1}.three-rates>label:has(input[type=checkbox]) input{width:auto}.management-rate-margins{font-size:13px;color:#444}@media(max-width:550px){.management-rate-row.three-rates{grid-template-columns:minmax(0,1fr)}.three-rates>strong{grid-column:auto}}
+
+/* Billing queue reuses the ledger's existing table and tabs. */
+.billing-queue-panel{padding:14px;background:#fff;border:1px solid #e8e2eb;border-radius:10px;min-width:0}.billing-queue-table{overflow-x:auto;max-width:100%}.billing-queue-table td{vertical-align:top}.billing-status{display:inline-block;padding:3px 7px;border-radius:5px;background:#eee9f0}.billing-status-blocked{color:#8f1b1b;background:#fce8e8}.billing-status-pending{color:#785416;background:#fff3d4}.billing-status-concept,.billing-status-ready,.billing-status-reserved{color:#205d35;background:#e6f4ea}.billing-queue-table td div{font-size:13px;margin-top:3px}.invoice-editor-panel{min-width:0}
