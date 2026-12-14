@@ -168,11 +168,11 @@ FUNCTIONS['invoices']['draft_restore']=(
 FUNCTION_ENDPOINTS={endpoint:(screen,operation) for screen,operations in FUNCTIONS.items() for operation,(_,endpoints) in operations.items() for endpoint in endpoints}
 # Field permissions use the existing expandable role matrix.
 FUNCTIONS['people']['inkoop_view']=('Inkooptarief bekijken',())
-FUNCTIONS['people']['verkoop_view']=('Opslag bekijken',())
+FUNCTIONS['people']['verkoop_view']=('Opslagtarief bekijken',())
 FUNCTIONS['people']['customer_sell_view']=('Verkooptarief bekijken',())
 FIELD_DEFAULTS={'inkoop_view':{'directie'},'verkoop_view':{'directie','administratie'},'customer_sell_view':{'directie','administratie'}}
 FUNCTIONS['people']['inkoop_edit']=('Inkooptarief wijzigen',())
-FUNCTIONS['people']['verkoop_edit']=('Opslag wijzigen',())
+FUNCTIONS['people']['verkoop_edit']=('Opslagtarief wijzigen',())
 FUNCTIONS['people']['customer_sell_edit']=('Verkooptarief wijzigen',())
 FIELD_DEFAULTS.update({'inkoop_edit':{'directie'},'verkoop_edit':{'directie'},'customer_sell_edit':{'directie'}})
 for key,label in financial_rights.LABELS.items():
@@ -470,7 +470,7 @@ def finance_rates_write():
    if old is None or state is None or state['archived']: abort(409)
    if 'expected' in d and d['expected']!=old['verkoop']: abort(409)
    set_ftd_rate(c,d.get('person'),d.get('ftd_buy'))
-   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],json.dumps({'action':'Opslag medewerker gewijzigd','person':d.get('person'),'before':old['verkoop'],'after':float(d['ftd_buy'])})))
+   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],json.dumps({'action':'Opslagtarief medewerker gewijzigd','person':d.get('person'),'before':old['verkoop'],'after':float(d['ftd_buy'])})))
  except (ValueError,TypeError): abort(400)
  return jsonify(ok=True)
 
@@ -1355,7 +1355,7 @@ def manage_person():
     if current is None or current['name']!=old.get('name') or any(k not in old or current[k]!=old[k] for k in fields): abort(409)
     c.execute('UPDATE people SET name=?'+''.join(','+k+'=?' for k in fields)+' WHERE id=?',[name.strip()]+[d[k] for k in fields]+[ident])
     if 'verkoop' in fields and current['verkoop']!=d['verkoop']:
-     c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],json.dumps({'action':'Opslag medewerker gewijzigd','person':ident,'before':current['verkoop'],'after':d['verkoop']},ensure_ascii=False)))
+     c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],json.dumps({'action':'Opslagtarief medewerker gewijzigd','person':ident,'before':current['verkoop'],'after':d['verkoop']},ensure_ascii=False)))
    assigned=0
    if 'customer_sell' in d:
     before=customer_sell(c,ident)

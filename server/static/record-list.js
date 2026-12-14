@@ -8,7 +8,7 @@ async function renderRecordList(module, label, rights, ticket) {
     node('option', title, filter).value = value;
   const editor = node('div', undefined, panel);
   let items = [], revision = 0;
-  const captions = {name:'Naam', inkoop:'Inkooptarief', verkoop:'Opslag', customer_sell:'Verkooptarief'};
+  const captions = {name:'Naam', inkoop:'Inkooptarief', verkoop:'Opslagtarief', customer_sell:'Verkooptarief'};
   const billingLabels={regie:'Regie',aanneemsom:'Aangenomen werk',gemengd:'Gemengd',archived:'Contract gearchiveerd'};
   const canOpenBilling=()=>['directie','administratie'].includes(role)&&screenRights.invoices!==false&&moduleRights.invoices?.view&&!denied.includes('billing_contracts_read');
   const openBilling=row=>{selectedBillingWork=row.id;return show('/billing/contracts','Facturatiemethode per werk')};

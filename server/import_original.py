@@ -178,10 +178,13 @@ def run_separate(db, source, kind, year=2027, apply=False, actor='import', csv_s
         data=list(csv.reader(raw.splitlines(),dialect))
         if not data: raise ValueError('Empty CSV')
         if mapping:
-            expected=['Medewerker','Inkoop per uur','Opslag per uur'] if kind=='people' else ['Opdrachtgever','Werk','Locatie','Categorie']
-            if kind=='people' and isinstance(mapping,dict) and set(mapping)=={'Medewerker','Inkoop per uur','Verkoop per uur'}:
-                # The old source column is the intermediary purchase cost, never the customer selling rate.
-                mapping={'Medewerker':mapping['Medewerker'],'Inkoop per uur':mapping['Inkoop per uur'],'Opslag per uur':mapping['Verkoop per uur']}
+            expected=['Medewerker','Inkoop per uur','Opslagtarief per uur'] if kind=='people' else ['Opdrachtgever','Werk','Locatie','Categorie']
+            if kind=='people' and isinstance(mapping,dict):
+                for legacy in ('Opslag per uur','Verkoop per uur'):
+                    if set(mapping)=={'Medewerker','Inkoop per uur',legacy}:
+                        # Old source columns remain the intermediary purchase cost.
+                        mapping={'Medewerker':mapping['Medewerker'],'Inkoop per uur':mapping['Inkoop per uur'],'Opslagtarief per uur':mapping[legacy]}
+                        break
             if not isinstance(mapping,dict) or set(mapping)!=set(expected):
                 raise ValueError('Invalid column mapping')
             indices=[data[0].index(mapping[key]) for key in expected]
@@ -202,7 +205,7 @@ def run_separate(db, source, kind, year=2027, apply=False, actor='import', csv_s
     else:
         data=rows(source,'Personeel' if kind=='people' else str(year)+' Planning')
     if kind=='people':
-        if tuple(data[0][:3]) not in (('Medewerker','Inkoop per uur','Opslag per uur'),('Medewerker','Inkoop per uur','Verkoop per uur')):
+        if tuple(data[0][:3]) not in (('Medewerker','Inkoop per uur','Opslagtarief per uur'),('Medewerker','Inkoop per uur','Opslag per uur'),('Medewerker','Inkoop per uur','Verkoop per uur')):
             raise ValueError('Unexpected personnel layout')
     elif tuple(data[1][:3])!=('Opdrachtgever','Werk','Locatie'):
         raise ValueError('Unexpected work layout')

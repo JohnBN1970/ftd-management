@@ -1,4 +1,4 @@
-"""Three rate levels. Legacy people.verkoop is Opslag (FTD purchase cost), never customer revenue."""
+"""Three rate levels. Legacy people.verkoop is Opslagtarief (FTD purchase cost), never customer revenue."""
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 def init_sales_rates(c):

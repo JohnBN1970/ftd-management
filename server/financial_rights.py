@@ -1,6 +1,6 @@
 """Financial dependencies for complete documents and derived per-person margins."""
 LABELS = {
-    'ftd_buy_view': 'Opslag in margeoverzicht bekijken',
+    'ftd_buy_view': 'Opslagtarief in margeoverzicht bekijken',
     'revenue_view': 'Omzet bekijken',
     'cost_view': 'Kosten bekijken',
     'supplier_margin_view': 'Leveranciersmarge bekijken',

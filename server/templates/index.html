@@ -1032,8 +1032,8 @@ if(path==='/users/manage'){
  const management=node('section',undefined,a);management.className='management-billing';
  const tariffs=node('section',undefined,management);tariffs.className='management-panel';tariffs.id='management-tariffs';
  node('h3','Tarieven per medewerker',tariffs);
- node('p','Inkooptarief = medewerker; Opslag = totaal inkoop inclusief koppelbaas; Verkooptarief = opdrachtgever. Alle bedragen per uur, excl. btw.',tariffs);
- node('p','Bestaande bedragen staan bij Opslag. Verkooptarief moet afzonderlijk worden ingevuld; zonder vastgelegd verkooptarief worden regie-uren niet gefactureerd.',tariffs);
+ node('p','Inkooptarief = medewerker; Opslagtarief = totaal inkoop inclusief koppelbaas; Verkooptarief = opdrachtgever. Alle bedragen per uur, excl. btw.',tariffs);
+ node('p','Bestaande bedragen staan bij Opslagtarief. Verkooptarief moet afzonderlijk worden ingevuld; zonder vastgelegd verkooptarief worden regie-uren niet gefactureerd.',tariffs);
  const currency=v=>Number(v).toLocaleString('nl-NL',{style:'currency',currency:'EUR'});
  const rateSearch=node('input',undefined,node('label','Medewerker zoeken ',tariffs));rateSearch.type='search';
  const onlyMissing=node('input',undefined,node('label','Alleen ontbrekende verkooptarieven ',tariffs));onlyMissing.type='checkbox';
@@ -1052,7 +1052,7 @@ if(path==='/users/manage'){
    const current=node('span',missingRate(person)?'Verkooptarief ontbreekt':currency(person.customer_sell)+'/uur verkoop',line);
    if(missingRate(person))current.className='management-missing';
    const inputs={};
-   for(const [key,caption] of [['inkoop','Inkooptarief'],['verkoop','Opslag'],['customer_sell','Verkooptarief']]){
+   for(const [key,caption] of [['inkoop','Inkooptarief'],['verkoop','Opslagtarief'],['customer_sell','Verkooptarief']]){
     const field=node('input',undefined,node('label',caption+' ',line));field.type='number';field.min=key==='customer_sell'?'0.01':'0';field.max='100000';field.step='0.01';field.required=key!=='customer_sell';field.value=person[key]==null?'':String(person[key]);field.setAttribute('aria-label',caption+' '+person.name);inputs[key]=field;
    }
    const apply=node('input',undefined,node('label','Ook eerder goedgekeurde, nog niet gefactureerde uren zonder vastgelegd verkooptarief aanvullen ',line));apply.type='checkbox';apply.setAttribute('aria-label','Eerdere uren aanvullen '+person.name);
@@ -1266,14 +1266,14 @@ if(path==='/import'){
   if(!Number.isInteger(year)||year<2020||year>2100)throw Error('Ongeldig jaar');
   const jan1=new Date(Date.UTC(year,0,1)).getUTCDay();
   const maxWeek=jan1===4||(jan1===3&&new Date(Date.UTC(year,1,29)).getUTCMonth()===1)?53:52;
-  const headers=kind==='customers'?['Bedrijfsnaam','Adres','Postcode','Plaats','Land','Contactpersoon','Telefoon','E-mail','Factuur-e-mail','KvK','BTW-nummer']:kind==='people'?['Medewerker','Inkoop per uur','Opslag per uur']:['Opdrachtgever','Werk','Locatie','Categorie',...(kind==='planning'?Array.from({length:maxWeek},(_,i)=>String(i+1)):[])];
+  const headers=kind==='customers'?['Bedrijfsnaam','Adres','Postcode','Plaats','Land','Contactpersoon','Telefoon','E-mail','Factuur-e-mail','KvK','BTW-nummer']:kind==='people'?['Medewerker','Inkoop per uur','Opslagtarief per uur']:['Opdrachtgever','Werk','Locatie','Categorie',...(kind==='planning'?Array.from({length:maxWeek},(_,i)=>String(i+1)):[])];
   const url=URL.createObjectURL(new Blob(['\uFEFF'+headers.join(';')+'\r\n'],{type:'text/csv;charset=utf-8'}));
   const a=document.createElement('a');a.href=url;a.download='ftd-'+kind+'-'+year+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  });
- if(kind==='people')node('p','Import vult Inkooptarief en Opslag. Bij oudere bestanden koppel de oude kolom Verkoop per uur aan Opslag per uur. Het nieuwe klantverkooptarief wordt afzonderlijk ingesteld.',f);
+ if(kind==='people')node('p','Import vult Inkooptarief en Opslagtarief. Bij oudere bestanden koppel de oude kolom Verkoop per uur aan Opslagtarief per uur. Het nieuwe klantverkooptarief wordt afzonderlijk ingesteld.',f);
  const mappingFields=node('fieldset',undefined,f);mappingFields.hidden=true;
  node('legend','CSV-kolomkoppeling (optioneel)',mappingFields);
- const fields=kind==='customers'?['Bedrijfsnaam','Adres','Postcode','Plaats','Land','Contactpersoon','Telefoon','E-mail','Factuur-e-mail','KvK','BTW-nummer']:kind==='people'?['Medewerker','Inkoop per uur','Opslag per uur']:['Opdrachtgever','Werk','Locatie','Categorie'];
+ const fields=kind==='customers'?['Bedrijfsnaam','Adres','Postcode','Plaats','Land','Contactpersoon','Telefoon','E-mail','Factuur-e-mail','KvK','BTW-nummer']:kind==='people'?['Medewerker','Inkoop per uur','Opslagtarief per uur']:['Opdrachtgever','Werk','Locatie','Categorie'];
  const mappingInputs=fields.map(key=>{const label=node('label',key+' ',mappingFields);const field=node('input',undefined,label);field.value=key;return field});
  i.onchange=()=>{mappingFields.hidden=!i.files[0]?.name.toLowerCase().endsWith('.csv')};
  const b=node('button','Proefimport uitvoeren',f);b.type='submit';
@@ -1440,7 +1440,7 @@ if(path==='/hours'){
  const closeButton=admin()?button(a,'Controleren en afsluiten',async()=>{if(dirty||planDirty)throw Error('Sla eerst de uren en inzet op');if(!confirm('Week '+week.value+' afsluiten? Alle uren moeten goedgekeurd zijn.'))return;await api('/week-locks/'+planningYear+'/'+week.value+'/close',{});await refreshLock()}):null;
  const releaseButton=button(a,'Week vrijgeven',async()=>{const reason=prompt('Reden van vrijgave');if(!reason||!reason.trim())return;await api('/week-locks/'+planningYear+'/'+week.value+'/release',{reason});await refreshLock()});
  let lockRequest=0;const refreshLock=async()=>{const request=++lockRequest;out.replaceChildren();node('p','Weekstaat laden…',out);const state=await api('/week-locks/'+planningYear+'/'+week.value);if(request!==lockRequest||ticket!==epoch)return;lockState=state;ws.dataset.last=ws.value;week.dataset.last=week.value;employee.dataset.last=employee.value;lockInfo.textContent=lockState.status==='closed'?'Week afgesloten':'Week open';if(closeButton)closeButton.hidden=lockState.status==='closed';releaseButton.hidden=lockState.status!=='closed'||!lockState.can_release;draw();await refreshApprovals()};
- const draw=()=>{dirty=false;planDirty=false;out.replaceChildren();const start=isoMonday(planningYear,+week.value);const days=Array.from({length:7},(_,i)=>{const d=new Date(start);d.setUTCDate(d.getUTCDate()+i);return d.toISOString().slice(0,10)});const t=node('table',undefined,out);t.className='hoursmatrix directie-hours-matrix';const h=node('tr',undefined,t);node('th','Medewerker',h);node('th','Project',h);days.forEach((d,i)=>node('th',['Ma','Di','Wo','Do','Vr','Za','Zo'][i]+' '+d.slice(8)+'/'+d.slice(5,7),h));node('th','Gepland',h).hidden=role==='uitvoerder';node('th',role==='uitvoerder'?'Totaal':'Werkelijk',h);node('th','Afwijking',h).hidden=role==='uitvoerder';if(rateMode&&role==='directie')for(const title of ['Inkoop','Opslag','Verkoop','Marge koppelbaas','Marge FTD','Totale marge',''])node('th',title,h);const demand=node('div',undefined,out);demand.hidden=true;
+ const draw=()=>{dirty=false;planDirty=false;out.replaceChildren();const start=isoMonday(planningYear,+week.value);const days=Array.from({length:7},(_,i)=>{const d=new Date(start);d.setUTCDate(d.getUTCDate()+i);return d.toISOString().slice(0,10)});const t=node('table',undefined,out);t.className='hoursmatrix directie-hours-matrix';const h=node('tr',undefined,t);node('th','Medewerker',h);node('th','Project',h);days.forEach((d,i)=>node('th',['Ma','Di','Wo','Do','Vr','Za','Zo'][i]+' '+d.slice(8)+'/'+d.slice(5,7),h));node('th','Gepland',h).hidden=role==='uitvoerder';node('th',role==='uitvoerder'?'Totaal':'Werkelijk',h);node('th','Afwijking',h).hidden=role==='uitvoerder';if(rateMode&&role==='directie')for(const title of ['Inkoop','Opslagtarief','Verkoop','Marge koppelbaas','Marge FTD','Totale marge',''])node('th',title,h);const demand=node('div',undefined,out);demand.hidden=true;
  const relevantPlan=yearPlan.filter(r=>Number(r.week)===Number(week.value)&&(!ws.value||String(r.work)===ws.value));
  const normByWork=new Map();for(const r of relevantPlan)normByWork.set(Number(r.work),(normByWork.get(Number(r.work))||0)+(Number(r.count)||0)*40);const demandHours=[...normByWork.values()].reduce((sum,n)=>sum+n,0);
  const assignedHours=roster.filter(r=>days.includes(r.day)&&(!ws.value||String(r.work)===ws.value)).reduce((sum,r)=>sum+(Number(r.planned)||0),0);
