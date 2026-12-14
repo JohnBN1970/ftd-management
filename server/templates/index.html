@@ -20,6 +20,63 @@ async function api(path,body){const h={};if(token)h.Authorization='Bearer '+toke
 async function apiDelete(path){const r=await fetch(path,{method:'DELETE',headers:{Authorization:'Bearer '+token},cache:'no-store',redirect:'error'});if(!r.ok)throw Error('Verwijderen mislukt ('+r.status+')');return r.json()}
 function run(fn){return async e=>{if(e)e.preventDefault();el('error').textContent='';try{await fn(e)}catch(err){el('error').textContent=err.message}}}
 function button(parent,label,fn){const b=node('button',label,parent);b.type='button';b.onclick=run(fn);return b}
+
+/* One searchable choice with a pinned creation action. No preliminary mode selector. */
+let relationPickerSequence=0;
+function relationPicker(parent,{caption,placeholder,searchLabel,newLabel,noneLabel,items=[],value='',disabled=false,onChange=()=>{}}){
+ const root=node('div',undefined,parent);root.className='relation-picker';
+ const id='relation-picker-'+(++relationPickerSequence);
+ const label=node('span',caption,root);label.id=id+'-label';label.className='relation-picker-label';
+ const trigger=node('button',undefined,root);trigger.type='button';trigger.className='relation-picker-trigger';trigger.disabled=disabled;
+ trigger.setAttribute('aria-expanded','false');trigger.setAttribute('aria-controls',id+'-panel');
+ const selectedText=node('span','',trigger);selectedText.id=id+'-value';
+ trigger.setAttribute('aria-labelledby',label.id+' '+selectedText.id);
+ const arrow=node('span','▾',trigger);arrow.setAttribute('aria-hidden','true');
+ const popup=node('div',undefined,root);popup.id=id+'-panel';popup.className='relation-picker-popup';popup.hidden=true;
+ const search=node('input',undefined,popup);search.type='search';search.placeholder=searchLabel;search.setAttribute('aria-label',searchLabel);search.autocomplete='off';
+ const choices=node('div',undefined,popup);choices.className='relation-picker-options';choices.setAttribute('role','group');choices.setAttribute('aria-label',caption+' opties');
+ let selected=String(value||'');
+ const display=()=>{selectedText.textContent=selected==='new'?newLabel:items.find(x=>String(x.id)===selected)?.label||placeholder};
+ const close=(focus=false)=>{popup.hidden=true;trigger.setAttribute('aria-expanded','false');if(focus)trigger.focus()};
+ const choose=next=>{selected=String(next);display();close(true);onChange(selected)};
+ const option=(val,title,kind)=>{
+  const row=button(choices,title,()=>choose(val));row.className='relation-picker-option';row.dataset.kind=kind;row.dataset.value=String(val);
+  if(String(val)===selected)row.setAttribute('aria-current','true');
+  return row;
+ };
+ const draw=()=>{
+  choices.replaceChildren();
+  if(newLabel)option('new',newLabel,'new');
+  const q=search.value.trim().toLocaleLowerCase('nl-NL');
+  const filtered=items.filter(x=>[x.label,x.searchText||''].join(' ').toLocaleLowerCase('nl-NL').includes(q));
+  for(const item of filtered)option(item.id,item.label,'record');
+  if(!filtered.length)node('p',q?'Geen overeenkomsten.':'Geen bestaande '+caption.toLowerCase()+' beschikbaar.',choices);
+  if(noneLabel)option('',noneLabel,'none');
+ };
+ const open=()=>{if(trigger.disabled)return;search.value='';draw();popup.hidden=false;trigger.setAttribute('aria-expanded','true');search.focus()};
+ trigger.onclick=()=>popup.hidden?open():close(true);
+ trigger.addEventListener('keydown',e=>{if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();open()}});
+ search.addEventListener('input',draw);
+ search.addEventListener('keydown',e=>{
+  if(!['ArrowDown','ArrowUp','Enter'].includes(e.key))return;
+  e.preventDefault();
+  const options=Array.from(choices.querySelectorAll('button'));
+  const target=e.key==='Enter'?(choices.querySelector('[data-kind=record]')||options[0]):e.key==='ArrowUp'?options.at(-1):options[0];
+  target?.focus();
+ });
+ choices.addEventListener('keydown',e=>{
+  if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
+  e.preventDefault();const options=Array.from(choices.querySelectorAll('button'));const index=options.indexOf(document.activeElement);
+  if(e.key==='ArrowUp'&&index===0){search.focus();return}
+  const target=e.key==='Home'?0:e.key==='End'?options.length-1:e.key==='ArrowDown'?Math.min(index+1,options.length-1):Math.max(index-1,0);
+  options[target]?.focus();
+ });
+ root.addEventListener('keydown',e=>{if(e.key==='Escape'&&!popup.hidden){e.preventDefault();e.stopPropagation();close(true)}});
+ root.addEventListener('focusout',e=>{if(!root.contains(e.relatedTarget))close()});
+ display();
+ return {root,trigger,get value(){return selected},setValue(next){selected=String(next||'');display();close();onChange(selected)}};
+}
+
 const admin=()=>['directie','administratie'].includes(role),planner=()=>['directie','planner'].includes(role);
 const menuEndpoint={'/contacts':'contacts_read','/expenses':'expenses_read','/supervisor/dashboard':'hours_read','/supervisor/works':'hours_read','/supervisor/people':'hours_read','/planning':'planning','/assignments':'assignments_read','/hours':'hours_read','/billing/contracts':'billing_contracts_read','/billing/settings':'billing_settings_read','/invoices':'invoice_list','/finance/ledger':'finance_ledger'};
 const screenForPath={'/expenses':'expenses','/supervisor/dashboard':'hours','/supervisor/works':'hours','/supervisor/people':'hours','/contacts':'invoices','/customers':'invoices','/users/manage':'manage','/import':'import','/works':'works','/people':'people','/planning':'planning','/hours':'hours','/invoices/new':'invoices','/finance/ledger':'ledger','/finance/dashboard':'dashboard'};
@@ -324,24 +381,18 @@ if(path==='/contacts'){
   fields.name.required=true;
   const association=node('fieldset',undefined,f);association.className='contact-association';
   node('legend','Bedrijf en functie',association);
-  node('p','Een contactpersoon kan aan meerdere bedrijven gekoppeld zijn. Functie en rol worden per bedrijf vastgelegd.',association);
-  const mode=node('select',undefined,node('label','Bedrijf koppelen ',association));mode.setAttribute('aria-label','Bedrijf koppelen');
-  node('option',c?'Geen wijziging aan bestaande koppelingen':'Geen bedrijf koppelen',mode).value='none';
   const linkAllowed=canLinkContacts()&&!c?.archived;
-  if(linkAllowed)node('option','Bestaand bedrijf koppelen',mode).value='existing';
-  if(linkAllowed&&canCreateCompany())node('option','Nieuw bedrijf aanmaken en koppelen',mode).value='new';
-  const existing=node('div',undefined,association);existing.className='contact-company-fields';
-  const companySearch=node('input',undefined,node('label','Bedrijf zoeken ',existing));companySearch.type='search';
-  const company=node('select',undefined,node('label','Bestaand bedrijf ',existing));company.setAttribute('aria-label','Bestaand bedrijf');
-  const fillCompanies=(selected=company.value)=>{
-   company.replaceChildren();node('option','Selecteer een bedrijf',company).value='';
-   for(const item of data.customers.filter(x=>!x.archived)){
-    if(String(item.id)!==String(selected)&&!item.name.toLowerCase().includes(companySearch.value.trim().toLowerCase()))continue;
-    node('option',item.name,company).value=item.id;
-   }
-   company.value=selected||'';
-  };
-  fillCompanies();companySearch.oninput=()=>fillCompanies();
+  const companyItems=data.customers.filter(x=>!x.archived).map(x=>({id:x.id,label:x.name}));
+  const singleCompany=c&&linked(c).length===1?linked(c)[0].customer:null;
+  const preferred=entry?.customerId??entry?.selectedCompanyId??singleCompany;
+  const initialCompany=linkAllowed&&companyItems.some(x=>x.id===preferred)?String(preferred):'';
+  const company=relationPicker(association,{
+   caption:'Bedrijf',placeholder:'Selecteer bedrijf (optioneel)',searchLabel:'Bedrijf zoeken',
+   newLabel:linkAllowed&&!entry?.customerId&&canCreateCompany()?'+ Nieuw bedrijf aanmaken':null,
+   noneLabel:entry?.customerId?null:'Geen bedrijf selecteren',
+   items:companyItems,value:initialCompany,disabled:!linkAllowed||!!entry?.customerId,
+   onChange:()=>refresh()
+  });
   const create=node('div',undefined,association);create.className='contact-company-fields';
   const companyFields={};
   for(const [key,caption] of Object.entries({name:'Bedrijfsnaam',kvk:'KvK',address:'Straat en huisnummer',postcode:'Postcode',city:'Plaats',country:'Land',phone:'Bedrijfstelefoon',email:'Algemeen e-mailadres',invoice_email:'Factuur-e-mailadres',vat_number:'Btw-nummer'})){
@@ -353,21 +404,14 @@ if(path==='/contacts'){
   const linkRole=node('select',undefined,node('label','Rol ',relation));linkRole.setAttribute('aria-label','Rol');
   for(const [v,title] of Object.entries(contactRoleLabels))node('option',title,linkRole).value=v;
   const currentLink=()=>c?linked(c).find(l=>l.customer===Number(company.value)):null;
-  const fillRelation=()=>{const l=mode.value==='existing'?currentLink():null;fn.value=l?.function||'';linkRole.value=l?.role||'general'};
   const refresh=()=>{
-   const selectExisting=mode.value==='existing',addCompany=mode.value==='new';
-   existing.hidden=!selectExisting;create.hidden=!addCompany;relation.hidden=!(selectExisting||addCompany);
-   company.disabled=!selectExisting||!!context?.customerId;companySearch.disabled=company.disabled;
-   companySearch.parentElement.hidden=!!context?.customerId;
-   company.required=selectExisting;
+   const addCompany=company.value==='new',selectExisting=!!company.value&&!addCompany;
+   create.hidden=!addCompany;relation.hidden=!(selectExisting||addCompany);
    for(const field of Object.values(companyFields))field.disabled=!addCompany;
    companyFields.name.required=addCompany;
    fn.disabled=linkRole.disabled=relation.hidden;
-   fillRelation();
+   const l=selectExisting?currentLink():null;fn.value=l?.function||'';linkRole.value=l?.role||'general';
   };
-  mode.onchange=refresh;company.onchange=fillRelation;
-  if(entry?.customerId&&linkAllowed){mode.value='existing';mode.disabled=true;fillCompanies(String(entry.customerId))}
-  else if(!linkAllowed)mode.disabled=true;
   refresh();
   const save=node('button','Contactpersoon opslaan',f);save.type='submit';save.disabled=!canSaveContacts();
   button(f,'Annuleren',close);
@@ -376,18 +420,17 @@ if(path==='/contacts'){
    e.preventDefault();if(saving)return;
    const d=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value]));
    if(c)Object.assign(d,{id:c.id,revision:c.revision,archived:Boolean(c.archived)});
-   if(mode.value==='existing'){
-    if(!company.value)throw Error('Selecteer een bestaand bedrijf');
-    const l=currentLink();d.association={customer:Number(company.value),function:fn.value,role:linkRole.value,expected:l?{function:l.function,role:l.role}:null};
-   }else if(mode.value==='new'){
+   if(company.value==='new'){
     d.association={new_customer:Object.fromEntries(Object.entries(companyFields).map(([k,v])=>[k,v.value])),function:fn.value,role:linkRole.value,expected:null};
+   }else if(company.value){
+    const l=currentLink();d.association={customer:Number(company.value),function:fn.value,role:linkRole.value,expected:l?{function:l.function,role:l.role}:null};
    }
    saving=true;save.disabled=true;f.inert=true;
    try{
     const result=await api('/contacts',d);
     if(ticket!==epoch)return;
     if(context?.customerId){await backToCompany(context.customerId);return;}
-    contactEntry={contactId:result.id,message:result.customer_id?'Contactpersoon en bedrijfskoppeling opgeslagen.':'Contactpersoon opgeslagen.'};
+    contactEntry={contactId:result.id,selectedCompanyId:result.customer_id,message:result.customer_id?'Contactpersoon en bedrijfskoppeling opgeslagen.':'Contactpersoon opgeslagen.'};
     await show(path,label);
    }finally{saving=false;f.inert=false;save.disabled=false}
   });
@@ -436,37 +479,53 @@ if(path==='/customers'){
   }
   if(!contacts.length)node('p','Geen contactpersonen gekoppeld.',contactPanel);
   if(!contactData){if(canReadContacts())node('p','Het contactregister is momenteel niet beschikbaar. Vernieuw de pagina om te koppelen.',contactPanel);return}
-  if(canSaveContacts()&&canLinkContacts())button(contactPanel,'Nieuwe contactpersoon',()=>{contactEntry={customerId:companyId};return show('/contacts','Contactpersonen')});
   if(canLinkContacts()){
    const linkedIds=new Set(contactData.links.filter(l=>l.customer===companyId).map(l=>l.contact));
    const available=contactData.contacts.filter(c=>!c.archived&&!linkedIds.has(c.id));
    const lf=node('form',undefined,contactPanel);lf.className='contact-link-form';
-   node('h4','Bestaande contactpersoon koppelen',lf);
-   const find=node('input',undefined,node('label','Contactpersoon zoeken ',lf));find.type='search';
-   const person=node('select',undefined,node('label','Bestaande contactpersoon ',lf));person.setAttribute('aria-label','Bestaande contactpersoon');person.required=true;
-   const fill=()=>{
-    const old=person.value;person.replaceChildren();node('option','Selecteer contactpersoon',person).value='';
-    for(const c of available.filter(c=>[c.name,c.email,c.phone].join(' ').toLowerCase().includes(find.value.trim().toLowerCase())))node('option',c.name+(c.email?' · '+c.email:''),person).value=c.id;
-    person.value=old;
-   };
-   find.oninput=fill;fill();
-   const fn=node('input',undefined,node('label','Functie ',lf));fn.maxLength=500;
-   const rr=node('select',undefined,node('label','Rol ',lf));
+   const person=relationPicker(lf,{
+    caption:'Contactpersoon toevoegen',placeholder:'Selecteer contactpersoon',
+    searchLabel:'Contactpersoon zoeken',newLabel:canSaveContacts()?'+ Nieuwe contactpersoon aanmaken':null,
+    noneLabel:'Selectie wissen',
+    items:available.map(c=>({id:c.id,label:c.name+(c.email?' · '+c.email:''),searchText:[c.phone,c.mobile].filter(Boolean).join(' ')})),
+    onChange:()=>refresh()
+   });
+   const create=node('div',undefined,lf);create.className='contact-company-fields';create.hidden=true;
+   const personFields={};
+   for(const [key,caption] of Object.entries({name:'Naam',phone:'Telefoon',mobile:'Mobiel',email:'E-mail'})){
+    const input=node('input',undefined,node('label',caption+' ',create));input.maxLength=500;input.setAttribute('aria-label',caption);personFields[key]=input;
+   }
+   const relation=node('div',undefined,lf);relation.className='contact-company-fields';relation.hidden=true;
+   const fn=node('input',undefined,node('label','Functie ',relation));fn.maxLength=500;
+   const rr=node('select',undefined,node('label','Rol ',relation));rr.setAttribute('aria-label','Rol');
    for(const [v,title] of Object.entries(contactRoleLabels))node('option',title,rr).value=v;
-   const submit=node('button','Contactpersoon koppelen',lf);submit.type='submit';submit.disabled=!available.length;
-   if(!available.length)node('p','Alle actieve contactpersonen zijn al gekoppeld, of er zijn nog geen contactpersonen.',lf);
+   const submit=node('button','Contactpersoon koppelen',lf);submit.type='submit';submit.hidden=true;
    let saving=false;
+   const refresh=()=>{
+    const isNew=person.value==='new',chosen=!!person.value;
+    create.hidden=!isNew;relation.hidden=!chosen;submit.hidden=!chosen;
+    for(const input of Object.values(personFields))input.disabled=!isNew;
+    personFields.name.required=isNew;fn.disabled=rr.disabled=!chosen;
+    fn.value='';rr.value='general';
+    submit.textContent=isNew?'Contactpersoon opslaan':'Contactpersoon koppelen';
+    submit.disabled=!chosen;
+   };
+   refresh();
    lf.onsubmit=run(async e=>{
     e.preventDefault();if(saving||!person.value)return;
     saving=true;lf.inert=true;submit.disabled=true;
     try{
-     await api('/contacts/link',{contact:Number(person.value),customer:companyId,function:fn.value,role:rr.value,expected:null});
+     if(person.value==='new'){
+      const d=Object.fromEntries(Object.entries(personFields).map(([k,v])=>[k,v.value]));
+      await api('/contacts',{...d,association:{customer:companyId,function:fn.value,role:rr.value,expected:null}});
+     }else{
+      await api('/contacts/link',{contact:Number(person.value),customer:companyId,function:fn.value,role:rr.value,expected:null});
+     }
      if(ticket!==epoch)return;
      customerEntry={id:companyId,tab:'contacts'};await show(path,label);
     }finally{saving=false;lf.inert=false;submit.disabled=false}
    });
   }
-  button(contactPanel,'Alle contactpersonen beheren',()=>show('/contacts','Contactpersonen'));
  };
  const workPanel=node('section',undefined,a);workPanel.className='customer-panel';
 const showWorks=()=>{
