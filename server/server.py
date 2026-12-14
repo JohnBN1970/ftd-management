@@ -102,8 +102,8 @@ FUNCTIONS={
 }
 # Apply the same matrix restrictions to related API routes.
 for screen,operation,extra in (
- ('invoices','view',('invoice_drafts_list','billing_contracts_read','billing_settings_read','invoice_branding','invoice_hours_preview','customers_read','invoice_work_queue')),
- ('invoices','edit',('invoice_drafts_save','invoice_drafts_delete','invoice_hours_drafts_sync','billing_contracts_write','billing_change_create','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','billing_settings_write','customers_save','customers_archive','customers_contact_save','customers_link')),
+ ('invoices','view',('invoice_drafts_list','billing_contracts_read','billing_settings_read','invoice_branding','invoice_hours_preview','customers_read','invoice_work_queue','contacts_read')),
+ ('invoices','edit',('invoice_drafts_save','invoice_drafts_delete','invoice_hours_drafts_sync','billing_contracts_write','billing_change_create','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','billing_settings_write','customers_save','customers_archive','customers_contact_save','customers_link','contacts_save','contacts_link')),
  ('hours','view',('week_lock_read','work_hours_report_pdf')),
  ('hours','approve',('week_lock_close',)),
  ('hours','release',('week_lock_release',)),
@@ -344,7 +344,11 @@ def auth(*roles):
    if not permitted[screen] or not enabled: abort(403)
  if u['role']!='directie':
   with db() as c: restriction=c.execute('SELECT denied FROM user_restrictions WHERE name=?',(u['name'],)).fetchone()
-  if restriction and request.endpoint in json.loads(restriction['denied']): abort(403)
+  if restriction:
+   blocked=set(json.loads(restriction['denied']))
+   aliases={'contacts_save':{'customers_contact_save'},'contacts_link':{'customers_contact_save'},
+            'customers_contact_save':{'contacts_save','contacts_link'}}
+   if blocked.intersection({request.endpoint}|aliases.get(request.endpoint,set())): abort(403)
  return u
 def payload():
  d=request.get_json()
@@ -1786,13 +1790,23 @@ def contacts_read():
 @app.post('/contacts')
 def contacts_save():
  u=auth('directie','administratie')
- from customer_register import save_independent_contact
+ from customer_register import save_contact_with_company
+ d=payload()
+ association=d.get('association')
+ if association is not None and not isinstance(association,dict): abort(400)
  try:
   with db() as c:
    c.execute('BEGIN IMMEDIATE')
-   ident=save_independent_contact(c,payload(),u['name'])
- except (ValueError,TypeError,sqlite3.IntegrityError): abort(409)
- return jsonify(id=ident)
+   if association is not None and u['role']!='directie':
+    restriction=c.execute('SELECT denied FROM user_restrictions WHERE name=?',(u['name'],)).fetchone()
+    denied=set(json.loads(restriction['denied'])) if restriction else set()
+    required={'contacts_link','customers_contact_save'}
+    if association.get('new_customer') is not None: required.add('customers_save')
+    if denied.intersection(required): abort(403)
+   result=save_contact_with_company(c,d,u['name'])
+ except ValueError as exc: return jsonify(error=str(exc)),409
+ except (TypeError,sqlite3.IntegrityError): abort(409)
+ return jsonify(result)
 
 @app.post('/contacts/link')
 def contacts_link():
@@ -1803,8 +1817,10 @@ def contacts_link():
  try:
   with db() as c:
    c.execute('BEGIN IMMEDIATE')
-   link_independent_contact(c,d['contact'],d['customer'],d.get('function',''),d.get('role','general'),u['name'])
- except (ValueError,TypeError,sqlite3.IntegrityError): abort(409)
+   expected={'expected':d['expected']} if 'expected' in d else {}
+   link_independent_contact(c,d['contact'],d['customer'],d.get('function',''),d.get('role','general'),u['name'],**expected)
+ except ValueError as exc: return jsonify(error=str(exc)),409
+ except (TypeError,sqlite3.IntegrityError): abort(409)
  return jsonify(ok=True)
 
 @app.get('/customers')
@@ -2039,7 +2055,7 @@ def users_manage():
   c.execute('DELETE FROM sessions WHERE name=?',(name,))
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'account beheer '+name))
  return jsonify(ok=True)
-RESTRICTABLE={'customers_save','customers_archive','customers_contact_save','customers_link','delete_planning_record','delete_assignment_record','delete_hour_record','planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch','hours_read','hours_write','hours_batch','week_read','hours_roster','approve','invoice_issue','manual_invoice_issue','invoice_list','invoice_document','finance_ledger','finance_payment','billing_settings_read','billing_settings_write','billing_contracts_read','billing_contracts_write','billing_change_create','billing_change_approve','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','manage_work'}
+RESTRICTABLE={'customers_save','customers_archive','customers_contact_save','customers_link','contacts_read','contacts_save','contacts_link','delete_planning_record','delete_assignment_record','delete_hour_record','planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch','hours_read','hours_write','hours_batch','week_read','hours_roster','approve','invoice_issue','manual_invoice_issue','invoice_list','invoice_document','finance_ledger','finance_payment','billing_settings_read','billing_settings_write','billing_contracts_read','billing_contracts_write','billing_change_create','billing_change_approve','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','manage_work'}
 RESTRICTABLE.update(
  module+'_lifecycle_'+action
  for module in ('planning','assignments','hours')

@@ -300,6 +300,43 @@ def main():
                     page.get_by_role('button',name='Annuleren',exact=True).click()
                     assert not page.locator('#data form:visible').count()
                     assert not errors, errors
+                if width==1440:
+                    # Real API and database: create company from contact, then add
+                    # another new contact and an existing contact from that company.
+                    page.locator('#actions').get_by_role('button',name='Nieuwe contactpersoon',exact=True).click()
+                    editor=page.locator('.contact-editor')
+                    editor.get_by_label('Naam',exact=True).fill('Contact A')
+                    editor.get_by_label('Bedrijf koppelen',exact=True).select_option('new')
+                    editor.get_by_label('Bedrijfsnaam',exact=True).fill('Contacttest BV')
+                    editor.get_by_label('Functie',exact=True).fill('Administratie')
+                    editor.get_by_label('Rol',exact=True).select_option('billing')
+                    editor.get_by_role('button',name='Contactpersoon opslaan',exact=True).click()
+                    editor.get_by_text('Contactpersoon en bedrijfskoppeling opgeslagen.',exact=True).wait_for()
+                    editor.get_by_text('Contacttest BV · Administratie · Facturatie',exact=True).wait_for()
+                    with ftd.db() as conn:
+                        from customer_register import save_independent_contact
+                        standalone=save_independent_contact(conn,{'name':'Contact C'},'test')
+                        company_id=conn.execute("SELECT id FROM customers WHERE name='Contacttest BV'").fetchone()[0]
+                    page.locator('#nav').get_by_role('button',name='Klanten',exact=True).click()
+                    page.locator('.customer-list > div').filter(has_text='Contacttest BV').get_by_role('button',name='Bewerken',exact=True).click()
+                    page.locator('#data .customer-tabs').get_by_role('button',name='Contactpersonen',exact=True).click()
+                    page.get_by_role('heading',name='Gekoppelde contactpersonen (1)',exact=True).wait_for()
+                    page.get_by_role('button',name='Nieuwe contactpersoon',exact=True).click()
+                    editor.get_by_label('Naam',exact=True).fill('Contact B')
+                    assert editor.get_by_label('Bestaand bedrijf',exact=True).input_value()==str(company_id)
+                    editor.get_by_label('Functie',exact=True).fill('Projectleider')
+                    editor.get_by_label('Rol',exact=True).select_option('project')
+                    editor.get_by_role('button',name='Contactpersoon opslaan',exact=True).click()
+                    page.get_by_role('heading',name='Gekoppelde contactpersonen (2)',exact=True).wait_for()
+                    page.get_by_label('Bestaande contactpersoon',exact=True).select_option(str(standalone))
+                    page.get_by_role('button',name='Contactpersoon koppelen',exact=True).click()
+                    page.get_by_role('heading',name='Gekoppelde contactpersonen (3)',exact=True).wait_for()
+                    assert page.locator('.customer-contact-row').count()==3
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                    with ftd.db() as conn:
+                        assert conn.execute('SELECT COUNT(*) FROM contact_customer_links WHERE customer=?',(company_id,)).fetchone()[0]==3
+                        assert conn.execute('SELECT COUNT(*) FROM customer_contacts WHERE customer=?',(company_id,)).fetchone()[0]==3
+                    assert not errors, errors
                 page.locator('#profile-toggle').click()
                 page.locator('#profile-logout').click()
                 page.locator('#login').wait_for(state='visible')
