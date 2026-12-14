@@ -40,6 +40,44 @@ class ReceiptOCRTests(unittest.TestCase):
         self.assertEqual(run.call_count, 1)
         self.assertEqual(run.call_args.args[0][0], "pdftotext")
 
+    def test_hybrid_invoice_recipient_is_not_supplier(self):
+        text = (" " * 45 + "Fictieve afnemer BV\n"
+                "Factuurdatum 09-12-2025\n"
+                "Totaal exclusief BTW 1.250,00\n"
+                "21.00 % BTW over 1.250,00 262,50\n"
+                "Betalingen: EUR 1512.50 Pin Reeds betaald EUR 1.512,50")
+        result = extract_fields(text)
+        self.assertEqual(result["supplier"], "")
+        self.assertEqual(result["total_cents"], 151250)
+        self.assertEqual(result["vat_cents"], 26250)
+
+    def test_multiple_vat_bases_and_part_payment(self):
+        result = extract_fields("Installateur BV\nTotaal exclusief BTW 150,00\n9% BTW over 50,00 4,50\n21% BTW over 100,00 21,00\nReeds betaald 50,00\nTe betalen 125,50")
+        self.assertEqual(result["total_cents"], 17550)
+        self.assertEqual(result["vat_cents"], 2550)
+
+    def test_mismatched_vat_base_is_not_used(self):
+        result = extract_fields("Winkel\nTotaal exclusief BTW 100,00\n21% BTW over 50,00 10,50\nReeds betaald 110,50")
+        self.assertNotIn("total_cents", result)
+        self.assertNotIn("vat_cents", result)
+
+    @patch("receipt_ocr.shutil.which", return_value="/usr/bin/test")
+    @patch("receipt_ocr.subprocess.run")
+    def test_hybrid_pdf_combines_native_amounts_and_image_supplier(self, run, which):
+        from types import SimpleNamespace
+        native = (" " * 45 + "Afnemer BV\nFactuurdatum 09-12-2025\n"
+                  "Totaal exclusief BTW 200,00\n21% BTW over 200,00 42,00\nReeds betaald 242,00")
+        run.side_effect = [
+            SimpleNamespace(stdout=native.encode()),
+            SimpleNamespace(stdout=b""),
+            SimpleNamespace(stdout=b"Leverancier BV\nIndustrieweg 5\nFactuur\n"),
+        ]
+        result = recognize_receipt(b"%PDF-1.4", "application/pdf")
+        self.assertEqual(result["supplier"], "Leverancier BV")
+        self.assertEqual(result["total_cents"], 24200)
+        self.assertEqual(result["vat_cents"], 4200)
+        self.assertEqual(run.call_count, 3)
+
     def test_invalid_values(self):
         result = extract_fields("Winkel\n31-02-2025\nSubtotaal 20,00\nTotaal BTW 50,00\nTotaal 10,00")
         self.assertNotIn("day", result)
