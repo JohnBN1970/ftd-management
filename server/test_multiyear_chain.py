@@ -131,6 +131,8 @@ class MultiYearChainTests(unittest.TestCase):
             WHERE day='2026-12-28'
         """).fetchone()[0]
 
+        c.execute("INSERT INTO employee_sales_rates(person,rate_cents,changed_by) VALUES(1,5000,'director')")
+        c.execute("INSERT INTO approved_hour_sales(hour_id,rate_cents,approved_by) VALUES(?,5000,'director')",(ident,))
         invoice = issue(
             c,1,53,'director',[ident],year=2026
         )

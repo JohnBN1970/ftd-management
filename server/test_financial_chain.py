@@ -14,6 +14,8 @@ class FinancialChain(test_api.ApiTest):
             c.execute("INSERT INTO works VALUES(1,'Synthetic work')")
             c.execute("INSERT INTO billing_settings(work,customer,g_percent,vat,term) VALUES(1,'Synthetic customer',30,'21',30)")
             c.execute("INSERT INTO hours(person,work,day,hours,owner,status) VALUES(1,1,'2027-01-04',8,'worker','approved')")
+            c.execute("INSERT INTO employee_sales_rates(person,rate_cents,changed_by) VALUES(1,4000,'test')")
+            c.execute("INSERT INTO approved_hour_sales(hour_id,rate_cents,approved_by) VALUES(1,4000,'test')")
         cfg=Path(self.tmp.name)/'company.json'
         cfg.write_text(json.dumps(dict(name='Test company',address='Test address',kvk='TEST',vat='TEST',email='test@example.invalid',iban='TEST-REGULAR',g_iban='TEST-G')))
         h=self.login('director')
@@ -58,6 +60,8 @@ class FinancialChain(test_api.ApiTest):
             c.execute("INSERT INTO works VALUES(1,'Synthetic work')")
             c.execute("INSERT INTO billing_settings(work,customer,g_percent,vat,term) VALUES(1,'Synthetic customer',30,'21',30)")
             c.execute("INSERT INTO hours(person,work,day,hours,owner,status) VALUES(1,1,'2027-01-04',8,'worker','approved')")
+            c.execute("INSERT INTO employee_sales_rates(person,rate_cents,changed_by) VALUES(1,4000,'test')")
+            c.execute("INSERT INTO approved_hour_sales(hour_id,rate_cents,approved_by) VALUES(1,4000,'test')")
             from billing import issue
             result=issue(c,1,1,'director',[1],2027,[dict(description='Montage',quantity='6',unit='uur',rate='50',amount='300')],g_percent=0)
             self.assertEqual(result['net_cents'],30000)
@@ -76,6 +80,8 @@ class FinancialChain(test_api.ApiTest):
             c.execute("INSERT INTO works VALUES(1,'Synthetic work')")
             c.execute("INSERT INTO billing_settings(work,customer,g_percent,vat,term) VALUES(1,'Synthetic customer',30,'21',30)")
             c.execute("INSERT INTO hours(person,work,day,hours,owner,status) VALUES(1,1,'2027-01-04',8,'worker','approved')")
+            c.execute("INSERT INTO employee_sales_rates(person,rate_cents,changed_by) VALUES(1,4000,'test')")
+            c.execute("INSERT INTO approved_hour_sales(hour_id,rate_cents,approved_by) VALUES(1,4000,'test')")
             from billing import issue
             result=issue(c,1,1,'director',[1],2027,[dict(description='Montage',quantity='6',unit='uur',rate='50',amount='300')])
             self.assertEqual(result['net_cents'],30000)
