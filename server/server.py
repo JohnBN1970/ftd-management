@@ -1332,6 +1332,8 @@ def manage_person():
     current=c.execute('SELECT name,inkoop,verkoop FROM people WHERE id=?',(ident,)).fetchone()
     if current is None or current['name']!=old.get('name') or any(k not in old or current[k]!=old[k] for k in fields): abort(409)
     c.execute('UPDATE people SET name=?'+''.join(','+k+'=?' for k in fields)+' WHERE id=?',[name.strip()]+[d[k] for k in fields]+[ident])
+    if 'verkoop' in fields and current['verkoop']!=d['verkoop']:
+     c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],json.dumps({'action':'verkooptarief medewerker gewijzigd','person':ident,'before':current['verkoop'],'after':d['verkoop']},ensure_ascii=False)))
    records.event(c,records.state(c,'people',ident)['generation'],u['name'],'add' if d.get('id') is None else 'edit')
    c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'person manage {ident}'))
  except sqlite3.IntegrityError: abort(409)

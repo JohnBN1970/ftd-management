@@ -237,6 +237,33 @@ def main():
                 assert not page.locator('#nav').get_by_role('button',name='Beheer',exact=True).count()
                 page.locator('#manage-toggle').click()
                 page.wait_for_function("document.querySelector('#heading').textContent === 'Beheer'")
+                page.locator('#management-work-billing').wait_for()
+                assert not page.locator('#management-tariffs details').get_attribute('open')
+                assert page.get_by_text('Historische algemene jaartarieven (alleen lezen)',exact=True).is_visible()
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                if width == 1440:
+                    with ftd.db() as conn:
+                        conn.execute("INSERT INTO people(id,name,inkoop,verkoop) VALUES(90,'Beheer testpersoon',25,50)")
+                        conn.execute("INSERT INTO works(id,name) VALUES(90,'Beheer testwerk')")
+                    page.locator('#manage-toggle').click()
+                    rate=page.get_by_label('Verkooptarief Beheer testpersoon',exact=True)
+                    rate.wait_for()
+                    assert rate.input_value()=='50'
+                    rate.fill('57.50')
+                    with page.expect_response(lambda r: '/people/manage' in r.url and r.request.method=='POST') as saved:
+                        page.locator('#management-tariffs').get_by_role('button',name='Tarief opslaan',exact=True).click()
+                    assert saved.value.ok
+                    page.get_by_text('Beheer testpersoon · verkooptarief opgeslagen:',exact=False).wait_for()
+                    with ftd.db() as conn:
+                        assert conn.execute('SELECT verkoop FROM people WHERE id=90').fetchone()[0]==57.50
+                    page.locator('#management-work-billing').get_by_role('button',name='Facturatiemethode instellen',exact=True).click()
+                    page.get_by_label('Facturatiemethode',exact=True).wait_for()
+                    assert page.get_by_label('Werk',exact=True).input_value()=='90'
+                    page.get_by_role('button',name='Terug naar werken',exact=True).click()
+                    page.wait_for_function("document.querySelector('#heading').textContent === 'Werken'")
+                    page.locator('#manage-toggle').click()
+                    page.locator('#management-tariffs').wait_for()
+                assert not errors, errors
                 page.locator('#profile-toggle').click()
                 assert page.locator('#profile-panel').is_visible()
                 assert page.locator('#profile-name').inner_text() == 'browser-test'

@@ -372,3 +372,12 @@ input[aria-invalid=true],select[aria-invalid=true],textarea[aria-invalid=true]{b
 .invoice-detail-facts small{color:#666}
 .invoice-detail p{margin:0;color:#555}
 .invoice-pdf-preview{width:100%;height:min(78vh,1000px);min-height:320px;border:1px solid #ddd;border-radius:8px}
+
+/* Management center: operational financial settings, without horizontal page overflow. */
+.management-billing{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,410px),1fr));gap:14px;align-items:start;margin:12px 0}
+.management-panel{min-width:0;background:#fff;border:1px solid #e8e2eb;border-radius:12px;padding:14px;overflow-wrap:anywhere}
+.management-panel h3{margin-top:0}.management-panel details{margin-top:12px;border-top:1px solid #e8e2eb;padding-top:10px}.management-panel summary{cursor:pointer;font-weight:600}
+.management-list{display:grid;gap:8px;max-height:420px;overflow:auto;min-width:0;padding:2px}
+.management-rate-row,.management-work-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:6px;padding:9px;border:1px solid #eee8f0;border-radius:8px}
+.management-rate-row label{min-width:0;font-size:13px}.management-rate-row input{width:100%;min-width:0;box-sizing:border-box;margin:3px 0}.management-rate-row button,.management-work-row button{margin:0;white-space:normal}.management-work-row button{grid-column:1/-1}.management-missing{color:#a52b2b;font-weight:600}
+@media(max-width:480px){.management-rate-row,.management-work-row{grid-template-columns:minmax(0,1fr)}}

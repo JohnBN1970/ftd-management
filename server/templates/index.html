@@ -1027,11 +1027,80 @@ if(x.status==='draft'&&!x.archived&&role==='directie')button(line,'Goedkeuren',a
  return
 }
 if(path==='/users/manage'){
- const out=el('data'),a=el('actions'),[projects,access,restrictions,staff]=await Promise.all([api('/works'),api('/work-access'),api('/users/rights'),api('/people')]);if(ticket!==epoch)return;
+ const out=el('data'),a=el('actions'),[projects,access,restrictions,staff]=await Promise.all([api('/works?status=active'),api('/work-access'),api('/users/rights'),api('/people?status=active')]);if(ticket!==epoch)return;
  if(role==='directie'&&screenRights.import!==false){const imports=node('section',undefined,a);node('h3','Gegevensimport',imports);for(const [kind,label] of [['people','Medewerkers importeren'],['works','Werken importeren'],['planning','Planning importeren']])button(imports,label,()=>{selectedImportKind=kind;return show('/import','Beheer · '+label)});}
- const tariffs=node('section',undefined,a);node('h3','Verkooptarieven per medewerker',tariffs);node('p','Stel het verkooptarief in bij de betreffende medewerker. Historische algemene jaartarieven blijven ter inzage; deze zijn niet leidend voor urenfacturatie.',tariffs);button(tariffs,'Medewerkers en tarieven',()=>show('/people','Medewerkers'));
+ const management=node('section',undefined,a);management.className='management-billing';
+ const tariffs=node('section',undefined,management);tariffs.className='management-panel';tariffs.id='management-tariffs';
+ node('h3','Verkooptarieven per medewerker',tariffs);
+ node('p','Stel hier het individuele verkooptarief excl. btw per uur in. Eerder bij goedkeuring vastgelegde tarieven blijven ongewijzigd. Controleer oude uren zonder vastgelegd tarief afzonderlijk.',tariffs);
+ const currency=v=>Number(v).toLocaleString('nl-NL',{style:'currency',currency:'EUR'});
+ const rateSearch=node('input',undefined,node('label','Medewerker zoeken ',tariffs));rateSearch.type='search';
+ const onlyMissing=node('input',undefined,node('label','Alleen ontbrekende verkooptarieven ',tariffs));onlyMissing.type='checkbox';
+ const rateCount=node('p','',tariffs);rateCount.setAttribute('role','status');
+ const rateFeedback=node('p','',tariffs);rateFeedback.setAttribute('role','status');
+ const rateList=node('div',undefined,tariffs);rateList.className='management-list';
+ const missingRate=r=>r.verkoop===null||r.verkoop===undefined||!Number.isFinite(Number(r.verkoop))||Number(r.verkoop)<=0;
+ const drawRates=()=>{
+  rateCount.textContent=staff.length+' actieve medewerkers · '+staff.filter(missingRate).length+' zonder geldig verkooptarief';
+  rateList.replaceChildren();
+  const matches=staff.filter(r=>r.name.toLocaleLowerCase().includes(rateSearch.value.trim().toLocaleLowerCase())&&(!onlyMissing.checked||missingRate(r)));
+  if(!matches.length)node('p','Geen medewerkers in deze selectie.',rateList);
+  for(const person of matches){
+   const line=node('div',undefined,rateList);line.className='management-rate-row';
+   node('strong',person.name,line);
+   const current=node('span',missingRate(person)?'Tarief ontbreekt':currency(person.verkoop)+'/uur',line);
+   if(missingRate(person))current.className='management-missing';
+   const field=node('input',undefined,node('label','Nieuw tarief (€/uur) ',line));field.type='number';field.min='0.01';field.max='100000';field.step='0.01';field.required=true;field.value=missingRate(person)?'':String(person.verkoop);field.setAttribute('aria-label','Verkooptarief '+person.name);
+   const save=button(line,'Tarief opslaan',async()=>{
+    if(!field.checkValidity()) {field.reportValidity();return;}
+    const amount=field.valueAsNumber;
+    if(!Number.isFinite(amount)||amount<=0||amount>100000)throw Error('Vul een geldig positief verkooptarief in.');
+    if(amount===person.verkoop)return;
+    const previous=person.verkoop;
+    save.disabled=true;field.disabled=true;
+    try{
+     await api('/people/manage',{id:person.id,generation:person.generation,name:person.name,expected:{name:person.name,verkoop:previous},verkoop:amount});
+     person.verkoop=amount;
+     if(ticket!==epoch)return;
+     rateFeedback.textContent=person.name+' · verkooptarief opgeslagen: '+currency(amount)+'/uur';
+     drawRates();
+    }finally{save.disabled=false;field.disabled=false;}
+   });
+   save.disabled=true;
+   field.addEventListener('input',()=>{save.disabled=!field.checkValidity()||field.valueAsNumber===person.verkoop});
+  }
+ };
+ rateSearch.oninput=drawRates;onlyMissing.onchange=drawRates;drawRates();
+ button(tariffs,'Medewerkers beheren',()=>show('/people','Medewerkers'));
+ const historyRates=node('details',undefined,tariffs);
+ node('summary','Historische algemene jaartarieven (alleen lezen)',historyRates);
+ node('p','Deze oude algemene tarieven worden niet gebruikt bij urenfacturatie.',historyRates);
  const tariffRows=await api('/finance/customer-rates');if(ticket!==epoch)return;
- for(const row of tariffRows)node('p',row.year+' — '+(row.rate_cents/100).toLocaleString('nl-NL',{style:'currency',currency:'EUR'})+'/uur · index '+(row.index_basis_points/100)+'%',tariffs);
+ if(!tariffRows.length)node('p','Geen historische jaartarieven.',historyRates);
+ for(const row of tariffRows)node('p',row.year+' — '+currency(row.rate_cents/100)+'/uur · index '+(row.index_basis_points/100)+'%',historyRates);
+ const workBilling=node('section',undefined,management);workBilling.className='management-panel';workBilling.id='management-work-billing';
+ node('h3','Facturatiemethode per werk',workBilling);
+ node('p','Regie: goedgekeurde uren worden een conceptfactuur. Aangenomen werk: termijnen en nacalculatie. Gemengd: eerst regie-uren afzonderlijk classificeren.',workBilling);
+ const modes={regie:'Regie',aanneemsom:'Aangenomen werk',gemengd:'Gemengd',archived:'Contract gearchiveerd'};
+ const missingMode=w=>!w.billing_mode||w.billing_mode==='archived';
+ const workCount=node('p',projects.length+' actieve werken · '+projects.filter(missingMode).length+' zonder actief facturatiecontract',workBilling);
+ const workSearch=node('input',undefined,node('label','Werk zoeken ',workBilling));workSearch.type='search';
+ const onlyUnconfigured=node('input',undefined,node('label','Alleen werken zonder actief contract ',workBilling));onlyUnconfigured.type='checkbox';
+ const workList=node('div',undefined,workBilling);workList.className='management-list';
+ const drawWorkBilling=()=>{
+  workList.replaceChildren();
+  const matches=projects.filter(w=>w.name.toLocaleLowerCase().includes(workSearch.value.trim().toLocaleLowerCase())&&(!onlyUnconfigured.checked||missingMode(w)));
+  if(!matches.length)node('p','Geen werken in deze selectie.',workList);
+  for(const w of matches){
+   const line=node('div',undefined,workList);line.className='management-work-row';
+   node('strong',w.name,line);
+   const status=node('span',modes[w.billing_mode]||'Nog niet ingesteld',line);if(missingMode(w))status.className='management-missing';
+   button(line,'Facturatiemethode instellen',()=>{selectedBillingWork=w.id;return show('/billing/contracts','Facturatiemethode per werk')});
+  }
+ };
+ workSearch.oninput=drawWorkBilling;onlyUnconfigured.onchange=drawWorkBilling;drawWorkBilling();
+ button(workBilling,'Conceptfacturen bekijken',()=>show('/invoices/new','Facturatie'));
+ button(workBilling,'Factuurinstellingen',()=>show('/billing/settings','Factuurinstellingen'));
  const matrix=node('section',undefined,a);node('h3','Rechtenmatrix per rol en scherm',matrix);node('p','Alleen accounts met een rol krijgen deze rechten. Alle schermvinkjes zijn instelbaar door directie. Let op: bestaande serverrolgrenzen kunnen bepaalde functies nog weigeren; een aangevinkt vakje is dan geen garantie op toegang.',matrix);
  const roles=['administratie','planner','uitvoerder'],screens=[['expenses','Declaraties'],['works','Werken'],['people','Medewerkers'],['planning','Jaarplanning'],['hours','Uren'],['invoices','Facturatie'],['ledger','Debiteuren'],['dashboard','Dashboard'],['import','Gegevensimport'],['manage','Beheer']];
  const matrixData=await api('/roles/screens');if(ticket!==epoch)return;
@@ -1063,6 +1132,9 @@ if(path==='/users/manage'){
  ['Manuren activeren',['hours_lifecycle_restore']],
  ['Manuren archief bekijken',['hours_lifecycle_archive_view']],
 ['Manuren goedkeuren',['approve']],['Facturen bekijken',['invoice_list','invoice_document']],['Facturen aanmaken',['invoice_issue']],
+ ['Automatische urenconcepten synchroniseren',['invoice_hours_drafts_sync']],
+ ['Facturatiemethode bekijken',['billing_contracts_read']],
+ ['Facturatiemethode vastleggen',['billing_contracts_write']],
  ['Meerwerkconcept wijzigen',['billing_change_edit']],
  ['Meerwerkconcept verwijderen',['billing_change_delete']],
  ['Meerwerk archiveren',['billing_change_archive']],
