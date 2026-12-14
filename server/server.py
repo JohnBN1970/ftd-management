@@ -42,6 +42,8 @@ def init():
    id INTEGER PRIMARY KEY, actor TEXT NOT NULL REFERENCES users(name),
    payload TEXT NOT NULL, updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
   install_invoice_draft_archive(c)
+  from hour_invoice_drafts import install as install_hour_invoice_drafts
+  install_hour_invoice_drafts(c)
   from finance import init_credits
   init_credits(c)
   c.execute("CREATE TABLE IF NOT EXISTS user_restrictions(name TEXT PRIMARY KEY REFERENCES users(name), denied TEXT NOT NULL DEFAULT '[]', person INTEGER REFERENCES people(id))")
@@ -101,7 +103,7 @@ FUNCTIONS={
 # Apply the same matrix restrictions to related API routes.
 for screen,operation,extra in (
  ('invoices','view',('invoice_drafts_list','billing_contracts_read','billing_settings_read','invoice_branding','invoice_hours_preview','customers_read')),
- ('invoices','edit',('invoice_drafts_save','invoice_drafts_delete','billing_contracts_write','billing_change_create','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','billing_settings_write','customers_save','customers_archive','customers_contact_save','customers_link')),
+ ('invoices','edit',('invoice_drafts_save','invoice_drafts_delete','invoice_hours_drafts_sync','billing_contracts_write','billing_change_create','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','billing_settings_write','customers_save','customers_archive','customers_contact_save','customers_link')),
  ('hours','view',('week_lock_read','work_hours_report_pdf')),
  ('hours','approve',('week_lock_close',)),
  ('hours','release',('week_lock_release',)),
@@ -731,6 +733,8 @@ def hours_release(id):
   c.execute("UPDATE hours SET status='open' WHERE id=?",(id,))
   c.execute('CREATE TABLE IF NOT EXISTS approved_hour_costs(hour_id INTEGER PRIMARY KEY REFERENCES hours(id) ON DELETE CASCADE, rate_cents INTEGER NOT NULL, approved_by TEXT NOT NULL, approved_at TEXT DEFAULT CURRENT_TIMESTAMP)')
   c.execute('DELETE FROM approved_hour_costs WHERE hour_id=?',(id,))
+  from hour_invoice_drafts import sync_hour
+  sync_hour(c,id,u['name'])
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f"hours released {id}: {reason.strip()}"))
  return jsonify(ok=True)
 
@@ -742,6 +746,8 @@ def approve(id):
   if r.rowcount!=1: abort(409)
   c.execute('CREATE TABLE IF NOT EXISTS approved_hour_costs(hour_id INTEGER PRIMARY KEY REFERENCES hours(id) ON DELETE CASCADE, rate_cents INTEGER NOT NULL, approved_by TEXT NOT NULL, approved_at TEXT DEFAULT CURRENT_TIMESTAMP)')
   c.execute("INSERT OR REPLACE INTO approved_hour_costs(hour_id,rate_cents,approved_by) SELECT h.id,CAST(ROUND(p.verkoop*100) AS INTEGER),? FROM hours h JOIN people p ON p.id=h.person WHERE h.id=? AND p.verkoop IS NOT NULL AND p.verkoop>0",(u['name'],id))
+  from hour_invoice_drafts import sync_hour
+  sync_hour(c,id,u['name'])
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'approved {id}'))
  return jsonify(ok=True)
 @app.post('/week-locks/permissions')
@@ -828,7 +834,7 @@ def check_invoice_draft(c,d,actor):
  if type(ident) is not int:
   abort(400)
  row=c.execute(
-  'SELECT * FROM invoice_drafts WHERE id=? AND actor=?',
+  'SELECT * FROM invoice_drafts WHERE id=? AND (actor=? OR auto_work IS NOT NULL)',
   (ident,actor)
  ).fetchone()
  if not row:
@@ -859,6 +865,8 @@ def check_invoice_draft(c,d,actor):
   if 'commercial_lines' in d and saved['lines']!=d['commercial_lines']:
    abort(409)
 
+ from hour_invoice_drafts import assert_current
+ assert_current(c,row,d)
  return ident
 
 def complete_invoice_draft(c,ident,number,actor):
@@ -866,7 +874,7 @@ def complete_invoice_draft(c,ident,number,actor):
   return
  changed=c.execute(
   "UPDATE invoice_drafts SET issued_number=?,archived=1 "
-  "WHERE id=? AND actor=? AND archived=0 "
+  "WHERE id=? AND (actor=? OR auto_work IS NOT NULL) AND archived=0 "
   "AND issued_number IS NULL",
   (number,ident,actor)
  ).rowcount
@@ -998,18 +1006,26 @@ def install_invoice_draft_archive(c):
   END
  ''')
 
+@app.post('/invoices/hours-drafts/sync')
+def invoice_hours_drafts_sync():
+ u=auth('directie','administratie')
+ from hour_invoice_drafts import sync_all
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  return jsonify(warnings=sync_all(c,u['name']))
+
 @app.get('/invoices/drafts')
 def invoice_drafts_list():
  u=auth('directie','administratie')
  with db() as c:
   status=request.args.get('status','active')
   if status not in ('active','archived','all'): abort(400)
-  sql='SELECT id,payload,archived,issued_number FROM invoice_drafts WHERE actor=?'
+  sql='SELECT id,payload,archived,issued_number,auto_work FROM invoice_drafts WHERE (actor=? OR auto_work IS NOT NULL)'
   if status!='all':
    sql+=' AND archived='+('1' if status=='archived' else '0')
   sql+=' ORDER BY id DESC'
   return jsonify([
-   dict(id=r['id'],archived=r['archived'],issued_number=r['issued_number'],**json.loads(r['payload']))
+   dict(id=r['id'],archived=r['archived'],issued_number=r['issued_number'],**json.loads(r['payload']),**({'automatic':True} if r['auto_work'] is not None else {}))
    for r in c.execute(sql,(u['name'],))
   ])
 
@@ -1046,7 +1062,11 @@ def invoice_drafts_save():
   else:
    if type(d['id']) is not int: abort(400)
    ident=d['id']
-   if c.execute("UPDATE invoice_drafts SET payload=?,updated=CURRENT_TIMESTAMP WHERE id=? AND actor=? AND archived=0",(json.dumps(clean),ident,u['name'])).rowcount!=1: abort(404)
+   row=c.execute('SELECT * FROM invoice_drafts WHERE id=? AND (actor=? OR auto_work IS NOT NULL) AND archived=0',(ident,u['name'])).fetchone()
+   if not row: abort(404)
+   if row['auto_work'] is not None:
+    if clean!=json.loads(row['payload']): abort(409,description='Automatisch urenconcept; wijzig de bronuren of het tarief')
+   elif c.execute("UPDATE invoice_drafts SET payload=?,updated=CURRENT_TIMESTAMP WHERE id=? AND actor=? AND archived=0 AND auto_work IS NULL",(json.dumps(clean),ident,u['name'])).rowcount!=1: abort(404)
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'invoice draft saved '+str(ident)))
  return jsonify(id=ident)
 
@@ -1054,7 +1074,7 @@ def invoice_drafts_save():
 def invoice_drafts_delete(ident):
  u=auth('directie','administratie')
  with db() as c:
-  if c.execute('DELETE FROM invoice_drafts WHERE id=? AND actor=? AND archived=0',(ident,u['name'])).rowcount!=1: abort(404)
+  if c.execute('DELETE FROM invoice_drafts WHERE id=? AND actor=? AND archived=0 AND auto_work IS NULL',(ident,u['name'])).rowcount!=1: abort(404)
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'invoice draft deleted '+str(ident)))
  return jsonify(ok=True)
 
@@ -1068,7 +1088,7 @@ def invoice_draft_lifecycle(ident,archived):
  with db() as c:
   c.execute('BEGIN IMMEDIATE')
   old=c.execute(
-   'SELECT * FROM invoice_drafts WHERE id=? AND actor=?',
+   'SELECT * FROM invoice_drafts WHERE id=? AND actor=? AND auto_work IS NULL',
    (ident,u['name'])
   ).fetchone()
 
@@ -1959,7 +1979,7 @@ RESTRICTABLE.update(
 )
 
 RESTRICTABLE.update({
- 'invoice_draft_archive','invoice_draft_restore'
+ 'invoice_draft_archive','invoice_draft_restore','invoice_hours_drafts_sync'
 })
 
 @app.get('/users/rights')
