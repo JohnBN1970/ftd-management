@@ -1,5 +1,6 @@
 import json
 import unittest
+from unittest.mock import patch
 from test_invoice_drafts_api import InvoiceDraftAPITests
 import server
 
@@ -52,5 +53,38 @@ class AutoHourDraftTests(InvoiceDraftAPITests):
   self.approve(1)
   self.assertEqual(self.call('GET','/invoices/drafts').json,[])
   self.assertTrue(self.call('POST','/invoices/hours-drafts/sync',data={}).json['warnings'])
+
+ def test_issue_requires_current_automatic_draft_and_no_double_billing(self):
+  self.seed();self.approve(1);self.approve(2)
+  d=self.call('GET','/invoices/drafts',who='other').json[0]
+  base=dict(work=1,year=2027,week=1,expected_ids=[1,2],commercial_lines=d['lines'],g_percent=0)
+  self.assertEqual(self.call('POST','/invoices',who='other',data=base).status_code,409)
+  saved={k:v for k,v in d.items() if k not in ('id','archived','issued_number','automatic')}
+  req=dict(base,draft_id=d['id'],expected_draft=saved)
+  with patch('documents.archive',return_value=None):
+   result=self.call('POST','/invoices',who='other',data=req)
+   self.assertEqual(result.status_code,200,result.get_data(as_text=True))
+   self.assertEqual(result.json['net_cents'],80600)
+   self.assertEqual(self.call('POST','/invoices',who='director',data=req).status_code,409)
+  with server.db() as c:
+   self.assertEqual(c.execute('SELECT COUNT(*) FROM invoice_hours').fetchone()[0],2)
+   self.assertEqual(c.execute('SELECT COUNT(*) FROM invoices').fetchone()[0],1)
+  self.assertEqual(self.call('GET','/invoices/drafts',who='director').json,[])
+ def test_select_regie_after_existing_approval_and_fixed_price_switch(self):
+  self.seed()
+  with server.db() as c:c.execute('DELETE FROM billing_contracts WHERE work=1')
+  self.approve(1)
+  self.assertEqual(self.call('GET','/invoices/drafts').json,[])
+  self.assertTrue(self.call('POST','/invoices/hours-drafts/sync',data={}).json['warnings'])
+  r=self.call('POST','/billing/contracts',data=dict(work=1,mode='regie',fixed_price=0,terms=[]))
+  self.assertEqual(r.status_code,201)
+  self.assertEqual(len(self.call('GET','/invoices/drafts').json),1)
+  works=self.call('GET','/works?status=all').json
+  self.assertEqual({w['id']:w['billing_mode'] for w in works},{1:'regie',2:'aanneemsom'})
+  c=next(x for x in self.call('GET','/billing/contracts').json if x['work']==1)
+  r=self.call('POST','/billing/contracts/'+str(c['id'])+'/edit',who='director',
+       data=dict(expected=c,mode='aanneemsom',fixed_price=1000,terms=[dict(label='Oplevering',basis_points=10000)]))
+  self.assertEqual(r.status_code,200,r.get_data(as_text=True))
+  self.assertEqual(self.call('GET','/invoices/drafts').json,[])
 
 if __name__=='__main__': unittest.main()

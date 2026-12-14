@@ -465,7 +465,14 @@ def finance_rates_write():
 @app.get('/works')
 def works():
  u=auth()
- with db() as c: return list_records(c,u,'works',['id','name'])
+ with db() as c:
+  response=list_records(c,u,'works',['id','name'])
+  if 'status' not in request.args or u['role']=='uitvoerder': return response
+  from billing import contract_mode
+  rows=response.get_json()
+  for row in rows:
+   row['billing_mode']=contract_mode(c,row['id'])
+  return jsonify(rows)
 @app.post('/planning/records/delete')
 def delete_planning_record():
  u=auth('directie')
@@ -549,6 +556,8 @@ def delete_hour_record(ident):
    if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='approved_hour_costs'").fetchone():
     c.execute('DELETE FROM approved_hour_costs WHERE hour_id=?',(old['id'],))
    c.execute('DELETE FROM hours WHERE id=?',(old['id'],))
+   from hour_invoice_drafts import sync_all
+   sync_all(c,u['name'],old['work'])
    c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',
     (u['name'],f"uren verwijderd {old['id']}: {old['person']}/{old['work']}/{old['day']}: {old['hours']} uur ({old['owner']}, {old['status']})"))
  return jsonify(ok=True)
@@ -573,6 +582,8 @@ def correct_hour_record(ident):
   c.execute("UPDATE hours SET hours=?,status='submitted' WHERE id=?",(value,ident))
   if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='approved_hour_costs'").fetchone():
    c.execute('DELETE FROM approved_hour_costs WHERE hour_id=?',(ident,))
+  from hour_invoice_drafts import sync_hour
+  sync_hour(c,ident,u['name'])
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],
    f"uren gecorrigeerd {ident}: {old['person']}/{old['work']}/{old['day']} ({old['owner']}): {old['hours']} ({old['status']}) → {value} (submitted). {reason.strip()}"))
  return jsonify(ok=True)
@@ -598,9 +609,15 @@ def operational_lifecycle(module,action):
     ident=archive.archive_record(
      c,module,d['key'],d['expected'],u['name']
     )
+    if module=='hours':
+     from hour_invoice_drafts import sync_all
+     sync_all(c,u['name'])
     return jsonify(ok=True,id=ident)
    if type(d['id']) is not int: abort(400)
    archive.restore_record(c,module,d['id'],u['name'])
+   if module=='hours':
+    from hour_invoice_drafts import sync_all
+    sync_all(c,u['name'])
    return jsonify(ok=True)
  except LookupError: abort(404)
  except (ValueError,TypeError,KeyError): abort(400)
@@ -913,11 +930,14 @@ def archive_issued_invoice(c,number):
 @app.post('/invoices')
 def invoice_issue():
  u=auth('directie','administratie'); d=payload()
- from billing import issue
+ from billing import issue,contract_mode
  try:
   with db() as c:
    c.execute('BEGIN IMMEDIATE')
    ident=check_invoice_draft(c,d,u['name'])
+   if contract_mode(c,d['work'])=='regie':
+    if ident is None or not c.execute('SELECT 1 FROM invoice_drafts WHERE id=? AND auto_work=?',(ident,d['work'])).fetchone():
+     return jsonify(error='Open het automatisch klaargezette regieconcept voor dit werk en deze week.'),409
    result=issue(c,d['work'],d['week'],u['name'],d['expected_ids'],d.get('year',2027),d.get('commercial_lines'),d.get('g_percent'))
    archive_issued_invoice(c,result['number'])
    complete_invoice_draft(c,ident,result['number'],u['name'])
@@ -1349,6 +1369,8 @@ def billing_contracts_write():
     label=t.get('label','Termijn '+str(n))
     if not isinstance(label,str) or not label.strip() or len(label)>160: abort(400)
     c.execute('INSERT INTO billing_milestones(contract_id,sequence,label,basis_points) VALUES(?,?,?,?)',(cur.lastrowid,n,label.strip(),t['basis_points']))
+   from hour_invoice_drafts import sync_all
+   sync_all(c,u['name'],work)
    c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],'contract '+str(work)))
  except (ValueError,KeyError,TypeError,OverflowError,sqlite3.IntegrityError): abort(400)
  return jsonify(ok=True),201
@@ -1475,6 +1497,8 @@ def contract_mutation(contract_id,action):
        (contract_id,n,label.strip(),t['basis_points'])
       )
 
+   from hour_invoice_drafts import sync_all
+   sync_all(c,u['name'],old['work'])
    c.execute(
     'INSERT INTO audit(actor,action) VALUES(?,?)',
     (u['name'],json.dumps({
@@ -1793,6 +1817,8 @@ def customers_link():
   with db() as c:
    c.execute('BEGIN IMMEDIATE')
    link_work(c,work,customer,contact,d.get('expected'),u['name'])
+   from hour_invoice_drafts import sync_all
+   sync_all(c,u['name'],work)
  except (ValueError,sqlite3.IntegrityError):
   abort(409)
  return jsonify(ok=True)
@@ -1817,6 +1843,8 @@ def billing_settings_write():
      value=d[field]
      if not isinstance(value,str) or len(value)>500: abort(400)
      c.execute(f'UPDATE billing_settings SET {field}=? WHERE work=?',(value.strip(),work))
+   from hour_invoice_drafts import sync_all
+   sync_all(c,u['name'],work)
    c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'billing settings {work}'))
  except (KeyError,TypeError,sqlite3.IntegrityError): abort(400)
  return jsonify(ok=True)

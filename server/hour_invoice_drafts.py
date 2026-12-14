@@ -62,17 +62,21 @@ def sync_hour(c,ident,actor):
         year,week,_=date.fromisoformat(row['day']).isocalendar()
         sync_period(c,row['work'],year,week,actor)
 
-def sync_all(c,actor):
+def sync_all(c,actor,only_work=None):
     periods={(r['auto_work'],r['auto_year'],r['auto_week']) for r in c.execute(
         'SELECT auto_work,auto_year,auto_week FROM invoice_drafts WHERE auto_work IS NOT NULL AND archived=0')}
-    for row in c.execute("""SELECT DISTINCT h.work,h.day FROM hours h JOIN billing_contracts b ON b.work=h.work
-             WHERE h.status='approved' AND h.hours>0 AND b.mode='regie' AND b.archived=0
-             AND NOT EXISTS(SELECT 1 FROM invoice_hours i WHERE i.hour_id=h.id)"""):
+    for row in c.execute("""SELECT DISTINCT h.work,h.day FROM hours h
+             WHERE h.status='approved' AND h.hours>0 AND (? IS NULL OR h.work=?)
+             AND NOT EXISTS(SELECT 1 FROM invoice_hours i WHERE i.hour_id=h.id)""",(only_work,only_work)):
         year,week,_=date.fromisoformat(row['day']).isocalendar()
         periods.add((row['work'],year,week))
     warnings=[]
     for work,year,week in sorted(periods):
+        if only_work is not None and work!=only_work: continue
         warning=sync_period(c,work,year,week,actor)
+        mode=contract_mode(c,work)
+        if mode is None: warning='Facturatiemethode ontbreekt; kies regie of aangenomen werk'
+        elif mode=='gemengd': warning='Gemengd werk: regie-uren nog afzonderlijk classificeren'
         if warning: warnings.append(dict(work=work,year=year,week=week,message=warning))
     return warnings
 
