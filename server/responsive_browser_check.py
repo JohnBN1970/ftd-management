@@ -263,6 +263,11 @@ def main():
                     assert page.get_by_label('Werk',exact=True).input_value()=='90'
                     page.get_by_role('button',name='Terug naar werken',exact=True).click()
                     page.wait_for_function("document.querySelector('#heading').textContent === 'Werken'")
+                    # Isolate these management fixtures from the subsequent supervisor
+                    # tests, which deliberately use a single employee and work.
+                    with ftd.db() as conn:
+                        conn.execute("DELETE FROM people WHERE id=90 AND name='Beheer testpersoon'")
+                        conn.execute("DELETE FROM works WHERE id=90 AND name='Beheer testwerk'")
                     page.locator('#manage-toggle').click()
                     page.locator('#management-tariffs').wait_for()
                 assert not errors, errors
