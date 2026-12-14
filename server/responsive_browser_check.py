@@ -303,14 +303,14 @@ def main():
                         assert picker.locator('.relation-picker-popup').is_hidden()
                         trigger.click()
                         search=picker.get_by_label('Bedrijf zoeken',exact=True)
-                        assert search.is_focused()
+                        expect(search).to_be_focused()
                         assert picker.locator('.relation-picker-option').first.inner_text()=='+ Nieuw bedrijf aanmaken'
                         search.fill('onbekend-bedrijf-999')
                         assert picker.locator('.relation-picker-option').first.inner_text()=='+ Nieuw bedrijf aanmaken'
                         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                         search.press('Escape')
                         assert picker.locator('.relation-picker-popup').is_hidden()
-                        assert trigger.is_focused()
+                        expect(trigger).to_be_focused()
                     page.get_by_role('button',name='Annuleren',exact=True).click()
                     assert not page.locator('#data form:visible').count()
                     assert not errors, errors
