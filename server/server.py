@@ -75,7 +75,7 @@ SCREEN_ENDPOINTS={
  'planning':{'planning','plan_write','plan_batch','assignments_read','assignments_write','assignments_batch'},
  'hours':{'hours_people','hours_read','hours_write','hours_batch','hours_roster','hours_submit','hours_release','approve','week_read'},
  'invoices':{'invoice_list','invoice_issue','manual_invoice_issue','invoice_document'},
- 'ledger':{'finance_ledger','finance_payment'},
+ 'ledger':{'finance_ledger','finance_payment','invoice_work_queue'},
  'dashboard':{'finance_dashboard'},
  'import':{'import_info','import_upload'},
  'manage':{'users_list','users_manage','user_rights_read','user_rights_write'}
@@ -102,7 +102,7 @@ FUNCTIONS={
 }
 # Apply the same matrix restrictions to related API routes.
 for screen,operation,extra in (
- ('invoices','view',('invoice_drafts_list','billing_contracts_read','billing_settings_read','invoice_branding','invoice_hours_preview','customers_read')),
+ ('invoices','view',('invoice_drafts_list','billing_contracts_read','billing_settings_read','invoice_branding','invoice_hours_preview','customers_read','invoice_work_queue')),
  ('invoices','edit',('invoice_drafts_save','invoice_drafts_delete','invoice_hours_drafts_sync','billing_contracts_write','billing_change_create','billing_milestone_ready','billing_milestone_reserve','billing_change_reserve','billing_invoice_issue','billing_settings_write','customers_save','customers_archive','customers_contact_save','customers_link')),
  ('hours','view',('week_lock_read','work_hours_report_pdf')),
  ('hours','approve',('week_lock_close',)),
@@ -1268,6 +1268,18 @@ def invoice_document(number,kind):
  except ValueError: abort(404)
  ext='eml' if kind=='email' else 'pdf'
  return Response(data,mimetype='message/rfc822' if kind=='email' else 'application/pdf',headers={'Content-Disposition':f'attachment; filename="{kind}-{number}.{ext}"'})
+@app.get('/finance/billing-workqueue')
+def invoice_work_queue():
+ u=auth('directie','administratie')
+ from billing_workqueue import work_queue
+ with db() as c:
+  if u['role']!='directie':
+   rights=function_permissions(c,u['role'])
+   restriction=c.execute('SELECT denied FROM user_restrictions WHERE name=?',(u['name'],)).fetchone()
+   denied=set(json.loads(restriction['denied'])) if restriction else set()
+   if not rights['ledger']['view'] or denied.intersection({'finance_ledger','invoice_list','invoice_drafts_list','billing_contracts_read','billing_settings_read','invoice_hours_preview'}): abort(403)
+  c.execute('BEGIN')
+  return jsonify(work_queue(c))
 @app.get('/finance/ledger')
 def finance_ledger():
  auth('directie','administratie')
@@ -2045,7 +2057,7 @@ RESTRICTABLE.update(
 )
 
 RESTRICTABLE.update({
- 'invoice_draft_archive','invoice_draft_restore','invoice_hours_drafts_sync'
+ 'invoice_draft_archive','invoice_draft_restore','invoice_hours_drafts_sync','invoice_work_queue'
 })
 
 @app.get('/users/rights')
