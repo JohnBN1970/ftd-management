@@ -23,6 +23,8 @@ def init():
   init_assignments(c); init_billing(c); init_contract_billing(c); init_invoice_links(c); init_finance(c)
   from rate_levels import init_rates
   init_rates(c)
+  from week_finance import install as install_week_finance
+  install_week_finance(c)
   from expenses import install as install_expenses
   install_expenses(c)
   records.install(c)
@@ -165,12 +167,13 @@ FUNCTIONS['invoices']['draft_restore']=(
  'Factuurconcept activeren',('invoice_draft_restore',)
 )
 
+FUNCTIONS['hours']['week_finance']=('Financieel weekoverzicht bekijken',('week_finance_read',))
 FUNCTION_ENDPOINTS={endpoint:(screen,operation) for screen,operations in FUNCTIONS.items() for operation,(_,endpoints) in operations.items() for endpoint in endpoints}
 # Field permissions use the existing expandable role matrix.
 FUNCTIONS['people']['inkoop_view']=('Inkooptarief bekijken',())
 FUNCTIONS['people']['verkoop_view']=('Opslagtarief bekijken',())
 FUNCTIONS['people']['customer_sell_view']=('Verkooptarief bekijken',())
-FIELD_DEFAULTS={'inkoop_view':{'directie'},'verkoop_view':{'directie','administratie'},'customer_sell_view':{'directie','administratie'}}
+FIELD_DEFAULTS={'inkoop_view':{'directie','uitvoerder'},'verkoop_view':{'directie','administratie','uitvoerder'},'customer_sell_view':{'directie','administratie'}}
 FUNCTIONS['people']['inkoop_edit']=('Inkooptarief wijzigen',())
 FUNCTIONS['people']['verkoop_edit']=('Opslagtarief wijzigen',())
 FUNCTIONS['people']['customer_sell_edit']=('Verkooptarief wijzigen',())
@@ -254,6 +257,7 @@ def function_permissions(c,role):
   ('hours','delete'),
  ):
   result[screen][operation]=(role=='directie')
+ result['hours']['week_finance']=role in ('directie','uitvoerder')
  expense_defaults={
   'directie':{'view','edit','submit','approve','payment'},
   'administratie':{'view','payment'},
@@ -598,6 +602,7 @@ def correct_hour_record(ident):
   c.execute("UPDATE hours SET hours=?,status='submitted' WHERE id=?",(value,ident))
   if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='approved_hour_costs'").fetchone():
    c.execute('DELETE FROM approved_hour_costs WHERE hour_id=?',(ident,))
+  c.execute('DELETE FROM approved_hour_original_costs WHERE hour_id=?',(ident,))
   c.execute('DELETE FROM approved_hour_sales WHERE hour_id=?',(ident,))
   from hour_invoice_drafts import sync_hour
   sync_hour(c,ident,u['name'])
@@ -707,6 +712,25 @@ def hours_read():
  with db() as c:
   if u['role']=='uitvoerder': q+=' AND '+employee_filter('person'); args+=(u['name'],u['name'])
   return jsonify([dict(r) for r in c.execute(q,args)])
+@app.get('/hours/week-finance/<int:year>/<int:week>')
+def week_finance_read(year,week):
+ u=auth('directie','uitvoerder')
+ from week_finance import statement
+ with db() as c:
+  if u['role']=='uitvoerder':
+   rights=function_permissions(c,u['role'])
+   screens=screen_permissions(c,u['role'])
+   restriction=c.execute('SELECT denied FROM user_restrictions WHERE name=?',(u['name'],)).fetchone()
+   denied=json.loads(restriction[0]) if restriction else []
+   if (not screens['expenses'] or not rights['expenses']['view'] or not rights['hours']['view']
+       or not rights['people']['inkoop_view'] or not rights['people']['verkoop_view']
+       or any(k in denied for k in ('hours_read','expenses_read'))): abort(403)
+  try:
+   # All amounts and statuses are read from the same SQLite snapshot.
+   c.execute('BEGIN')
+   return jsonify(statement(c,u,year,week))
+  except ValueError: abort(400)
+
 @app.get('/week/<int:week>')
 def week_read(week):
  auth('directie','administratie','planner')
@@ -767,6 +791,7 @@ def hours_release(id):
   c.execute("UPDATE hours SET status='open' WHERE id=?",(id,))
   c.execute('CREATE TABLE IF NOT EXISTS approved_hour_costs(hour_id INTEGER PRIMARY KEY REFERENCES hours(id) ON DELETE CASCADE, rate_cents INTEGER NOT NULL, approved_by TEXT NOT NULL, approved_at TEXT DEFAULT CURRENT_TIMESTAMP)')
   c.execute('DELETE FROM approved_hour_costs WHERE hour_id=?',(id,))
+  c.execute('DELETE FROM approved_hour_original_costs WHERE hour_id=?',(id,))
   c.execute('DELETE FROM approved_hour_sales WHERE hour_id=?',(id,))
   from hour_invoice_drafts import sync_hour
   sync_hour(c,id,u['name'])
@@ -780,6 +805,9 @@ def approve(id):
   r=c.execute("UPDATE hours SET status='approved' WHERE id=? AND status='submitted' AND owner<>?",(id,u['name']))
   if r.rowcount!=1: abort(409)
   c.execute('CREATE TABLE IF NOT EXISTS approved_hour_costs(hour_id INTEGER PRIMARY KEY REFERENCES hours(id) ON DELETE CASCADE, rate_cents INTEGER NOT NULL, approved_by TEXT NOT NULL, approved_at TEXT DEFAULT CURRENT_TIMESTAMP)')
+  from week_finance import freeze_original
+  freeze_original(c,id)
+  c.execute('DELETE FROM approved_hour_costs WHERE hour_id=?',(id,))
   c.execute("INSERT OR REPLACE INTO approved_hour_costs(hour_id,rate_cents,approved_by) SELECT h.id,CAST(ROUND(p.verkoop*100) AS INTEGER),? FROM hours h JOIN people p ON p.id=h.person WHERE h.id=? AND p.verkoop IS NOT NULL AND p.verkoop>0",(u['name'],id))
   c.execute("""INSERT INTO approved_hour_sales(hour_id,rate_cents,approved_by)
    SELECT h.id,r.rate_cents,? FROM hours h JOIN employee_sales_rates r ON r.person=h.person WHERE h.id=?""",(u['name'],id))
@@ -2105,7 +2133,7 @@ register_expenses(app,db,auth,payload)
 RESTRICTABLE.update({
  'expenses_read','expenses_save','expenses_receipt_write','expenses_ocr',
  'expenses_receipt_read','expenses_submit','expenses_review',
- 'expenses_paid','expenses_totals'
+ 'expenses_paid','expenses_totals','week_finance_read'
 })
 
 if __name__=='__main__':
