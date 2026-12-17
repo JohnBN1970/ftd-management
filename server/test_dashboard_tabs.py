@@ -2,7 +2,7 @@ import json
 import sqlite3
 import unittest
 from datetime import date
-from finance import dashboard_agenda, dashboard_financial_year, init_finance
+from finance import action_dashboard, dashboard_agenda, dashboard_financial_year, init_finance
 
 
 class DashboardTabTests(unittest.TestCase):
@@ -43,6 +43,27 @@ class DashboardTabTests(unittest.TestCase):
         self.assertEqual(rows[1]['open_cents'],121000)
         self.c.execute("INSERT INTO payments(invoice_id,reference,day,amount_cents,account,actor) VALUES(1,'bank','2026-12-10',121000,'regular','test')")
         self.assertFalse(any(r['kind']=='invoice' for r in dashboard_agenda(self.c,self.today)))
+
+    def test_hours_tasks_follow_iso_weeks_not_submission_dates(self):
+        self.c.executemany("INSERT INTO hours VALUES(?,?,?,?)", [
+            (4,'submitted',8,'2026-12-28'),
+            (5,'submitted',7,'2027-01-03'),
+            (6,'open',5,'2027-01-01'),
+            (7,'submitted',3,'2027-01-04'),
+            (8,'approved',9,'2027-01-05'),
+        ])
+        result=action_dashboard(self.c,date(2027,1,7))
+        self.assertEqual(result['hours_tasks'],[
+            dict(year=2027,week=1,status='submitted',count=1),
+            dict(year=2026,week=53,status='submitted',count=2),
+            dict(year=2026,week=53,status='open',count=1),
+            dict(year=2026,week=50,status='submitted',count=1),
+        ])
+        self.assertEqual(sum(r['count'] for r in result['hours_tasks'] if r['status']=='submitted'),
+                         result['hours_status']['submitted']['count'])
+        self.c.execute("UPDATE hours SET status='approved' WHERE id IN (4,5)")
+        self.assertNotIn(dict(year=2026,week=53,status='submitted',count=2),
+                         action_dashboard(self.c)['hours_tasks'])
 
     def test_financial_result_excludes_vat_drafts_and_prior_year(self):
         row=dashboard_financial_year(self.c,2026,self.today)

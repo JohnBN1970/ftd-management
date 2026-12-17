@@ -515,6 +515,57 @@ def main():
                 assert conn.execute("SELECT status FROM expenses WHERE description='Parkeren browsertest'").fetchone()[0]=='paid'
             page.remove_listener('dialog',payment_dialog)
             panel.get_by_role('button',name='Sluiten',exact=True).click()
+            # Management dashboard must open an entire ISO week, including unplanned
+            # registrations across projects/owners and the calendar-year boundary.
+            from playwright.sync_api import expect
+            with ftd.db() as conn:
+                p1=conn.execute("INSERT INTO people(name) VALUES('Weekproef A')").lastrowid
+                p2=conn.execute("INSERT INTO people(name) VALUES('Weekproef B')").lastrowid
+                p3=conn.execute("INSERT INTO people(name) VALUES('Weekproef Alleen planning')").lastrowid
+                w1=conn.execute("INSERT INTO works(name) VALUES('Weekproef Werk A')").lastrowid
+                w2=conn.execute("INSERT INTO works(name) VALUES('Weekproef Werk B')").lastrowid
+                submitted_id=conn.execute("INSERT INTO hours(person,work,day,hours,owner,status) VALUES(?,?,?,?,'supervisor-test','submitted')",
+                                          (p1,w1,'2020-12-28',8)).lastrowid
+                conn.execute("INSERT INTO hours(person,work,day,hours,owner,status) VALUES(?,?,?,?,'browser-test','approved')",
+                             (p2,w2,'2021-01-03',6))
+                conn.execute("INSERT INTO hours(person,work,day,hours,owner,status) VALUES(?,?,?,?,'supervisor-test','open')",
+                             (p2,w2,'2021-01-04',4))
+                conn.execute("INSERT INTO assignments VALUES(?,?,?,?,1)",(p3,w2,'2020-12-29',5))
+            def dashboard_week():
+                if not page.locator('#nav').is_visible(): page.locator('#nav-toggle').click()
+                page.locator('#nav').get_by_role('button',name='Dashboard',exact=True).click()
+                page.get_by_role('button',name='Uren goedkeuren — Week 53 (2020) · 1 registraties',exact=True).click()
+                expect(page.locator('.hoursmatrix')).to_be_visible()
+                expect(page.get_by_label('Jaar',exact=True)).to_have_value('2020')
+                expect(page.get_by_label('Weeknummer',exact=True)).to_have_value('53')
+                expect(page.get_by_label('Werk',exact=True)).to_have_value('')
+                expect(page.get_by_label('Medewerker',exact=True)).to_have_value('')
+            dashboard_week()
+            matrix=page.locator('.hoursmatrix')
+            a=matrix.get_by_role('row').filter(has_text='Weekproef A')
+            b=matrix.get_by_role('row').filter(has_text='Weekproef B')
+            expect(a.get_by_label('Werkelijke uren 2020-12-28')).to_have_value('8')
+            expect(a.get_by_text('Ingediend',exact=True)).to_be_visible()
+            expect(b.get_by_label('Werkelijke uren 2021-01-03')).to_have_value('6')
+            expect(b.get_by_text('Goedgekeurd',exact=True)).to_be_visible()
+            expect(matrix.get_by_text('Weekproef Alleen planning',exact=True)).to_be_visible()
+            expect(matrix.get_by_role('row').filter(has_text='Week totaal').locator('th').nth(-2)).to_have_text('14')
+            page.get_by_label('Werk',exact=True).select_option(str(w1))
+            expect(matrix.get_by_text('Weekproef B',exact=True)).to_have_count(0)
+            dashboard_week()  # explicit dashboard link clears both filters
+            expect(matrix.get_by_text('Weekproef B',exact=True)).to_be_visible()
+            page.once('dialog',lambda dialog:dialog.accept(str(submitted_id)))
+            page.get_by_role('button',name='Ingediend uur goedkeuren (1 beschikbaar)',exact=True).click()
+            expect(a.get_by_text('Goedgekeurd',exact=True)).to_be_visible()
+            expect(page.get_by_label('Weeknummer',exact=True)).to_have_value('53')
+            expect(page.get_by_label('Jaar',exact=True)).to_have_value('2020')
+            page.once('dialog',lambda dialog:dialog.accept())
+            page.get_by_role('button',name='Controleren en afsluiten',exact=True).click()
+            expect(page.get_by_text('Week 53 (2020) · Week afgesloten',exact=True)).to_be_visible()
+            expect(a.get_by_label('Werkelijke uren 2020-12-28')).to_be_disabled()
+            expect(a.get_by_label('Werkelijke uren 2020-12-28')).to_have_value('8')
+            expect(b.get_by_label('Werkelijke uren 2021-01-03')).to_have_value('6')
+            # Existing correction workflow selects its intended week explicitly.
             with ftd.db() as conn:
                 person=(conn.execute("INSERT INTO people(name) VALUES('Urenproef PR65')").lastrowid,)
                 work=conn.execute("INSERT INTO works(name) VALUES('Weekregel PR65')").lastrowid
@@ -524,6 +575,10 @@ def main():
             if not page.locator('#nav').is_visible():
                 page.locator('#nav-toggle').click()
             page.locator('#nav').get_by_role('button',name='Uren',exact=True).click()
+            page.get_by_label('Jaar',exact=True).select_option('2027')
+            expect(page.get_by_label('Jaar',exact=True)).to_have_value('2027')
+            page.get_by_label('Weeknummer',exact=True).select_option('1')
+            expect(page.locator('.hoursmatrix')).to_be_visible()
             page.get_by_label('Werk',exact=True).select_option(str(work))
             def correct_dialog(dialog):
                 dialog.accept('6' if 'Gecorrigeerde' in dialog.message else 'Werkbon')
