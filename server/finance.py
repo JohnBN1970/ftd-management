@@ -48,6 +48,15 @@ def action_dashboard(c,today=None):
  for r in c.execute('SELECT status,COUNT(*) AS n,COALESCE(SUM(hours),0) AS h FROM hours GROUP BY status'):
   if r['status'] in result['hours_status']:
    result['hours_status'][r['status']]={'count':r['n'],'hours':r['h']}
+ # Tasks must refer to the ISO week of the registrations, not the
+ # currently selected planning year or the date of submission.
+ tasks={}
+ for r in c.execute("SELECT day,status,COUNT(*) AS n FROM hours WHERE status IN ('open','submitted') GROUP BY day,status"):
+  year,week,_=date.fromisoformat(r['day']).isocalendar()
+  key=(year,week,r['status'])
+  tasks[key]=tasks.get(key,0)+r['n']
+ result['hours_tasks']=[dict(year=y,week=w,status=status,count=count)
+                        for (y,w,status),count in sorted(tasks.items(),reverse=True)]
  months=[]
  for offset in range(11,-1,-1):
   index=today.year*12+today.month-1-offset

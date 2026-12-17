@@ -98,7 +98,7 @@ el('profile-toggle').onclick=()=>{const open=el('profile-panel').hidden;el('prof
 document.addEventListener('click',e=>{if(!e.target.closest('.profile-wrap'))closeProfile()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!el('profile-panel').hidden){closeProfile();el('profile-toggle').focus()}});
 el('manage-toggle').onclick=run(()=>show('/users/manage','Beheer'));
-el('profile-logout').onclick=run(async()=>{try{await api('/logout',{})}finally{token='';role='';accountName='';contactEntry=null;customerEntry=null;epoch++;closeProfile();el('header-tools').hidden=true;el('manage-toggle').hidden=true;el('profile-name').textContent='';el('profile-role').textContent='';el('workspace').hidden=true;el('nav').replaceChildren();el('data').replaceChildren();el('actions').replaceChildren();el('login').hidden=false;el('login').querySelector('input').focus()}});
+el('profile-logout').onclick=run(async()=>{try{await api('/logout',{})}finally{token='';role='';accountName='';contactEntry=null;customerEntry=null;managementHoursPeriod=null;epoch++;closeProfile();el('header-tools').hidden=true;el('manage-toggle').hidden=true;el('profile-name').textContent='';el('profile-role').textContent='';el('workspace').hidden=true;el('nav').replaceChildren();el('data').replaceChildren();el('actions').replaceChildren();el('login').hidden=false;el('login').querySelector('input').focus()}});
 function form(fields,submit,label){const f=node('form',undefined,el('actions'));for(const [key,title,type,options] of fields){const l=node('label',title+' ',f);let i;if(options){i=node('select',undefined,l);for(const r of options){const o=node('option',r.name,i);o.value=r.id}}else{i=node('input',undefined,l);i.type=type;if(type==='number')i.step='any'}i.name=key;i.required=true}const b=node('button',label,f);b.type='submit';f.onsubmit=run(async()=>{b.disabled=true;try{await submit(Object.fromEntries(new FormData(f)));await show(current,el('heading').textContent)}finally{b.disabled=false}})}
 const workField=['work','Werk','',[]],personField=['person','Medewerker','',[]],dayField=['day','Datum','date'];
 function lifecycleDeletePanel(parent,title,records,describe,remove){
@@ -223,6 +223,15 @@ async function operationalArchivePanel(path,label,records,ticket){
  draw();
 }
 let planningYear=2027;
+let managementHoursPeriod=null;
+
+function currentHoursPeriod(){
+ const today=new Date(), monday=new Date(Date.UTC(today.getFullYear(),today.getMonth(),today.getDate()));
+ monday.setUTCDate(monday.getUTCDate()-((monday.getUTCDay()+6)%7));
+ const thursday=new Date(monday);thursday.setUTCDate(thursday.getUTCDate()+3);
+ const year=thursday.getUTCFullYear();
+ return {year,week:1+Math.round((monday-isoMonday(year,1))/604800000)};
+}
 
 function isoMonday(year,week){
  const d=new Date(Date.UTC(year,0,4));
@@ -1541,6 +1550,10 @@ if(path==='/assignments'){
  draw();return}
 if(false&&path==='/assignments'&&planner())form([workField,personField,dayField,['planned','Geplande uren','number']],async d=>{const work=+d.work,person=+d.person;await api(path,{work,person,day:d.day,planned:+d.planned,expected:rows.find(r=>r.work===work&&r.person===person&&r.day===d.day)?.revision??0})},'Inzet opslaan');
 if(path==='/hours'){
+ if(role!=='uitvoerder'){
+  managementHoursPeriod=managementHoursPeriod||currentHoursPeriod();
+  planningYear=managementHoursPeriod.year;
+ }
  const rates=role==='directie'?await api('/finance/rates'):[];if(ticket!==epoch)return;
 
  if(role!=='uitvoerder'){
@@ -1570,6 +1583,7 @@ if(path==='/hours'){
  const a=el('actions'),out=el('data'),year=node('select',undefined,a),week=node('select',undefined,a),ws=node('select',undefined,a),employee=node('select',undefined,a);year.setAttribute('aria-label','Jaar');week.setAttribute('aria-label','Weeknummer');ws.setAttribute('aria-label','Werk');employee.setAttribute('aria-label','Medewerker');fillPlanYears(year);
  node('option','Alle projecten',ws).value='';for(const w of works){const o=node('option',w.name,ws);o.value=w.id}
  fillPlanWeeks(week);
+ if(role!=='uitvoerder')week.value=String(managementHoursPeriod.week);
  let dirty=false,planDirty=false,rateMode=false,entryMode='actual',saving=false,lockState={status:'open',can_release:false};
  const extraPairs=new Map();
  let supervisorView=role==='uitvoerder'?supervisorEntry.view:'work';if(role==='uitvoerder'&&supervisorEntry.id&&supervisorView==='work')ws.value=String(supervisorEntry.id);if(role==='uitvoerder'&&supervisorEntry.week!==null)week.value=String(supervisorEntry.week);
@@ -1617,8 +1631,8 @@ if(path==='/hours'){
  }
  const refreshApprovals=async()=>{
   approvalActions.replaceChildren();
-  if(role!=='directie'&&role!=='administratie')return;
-  const all=await api('/hours');
+  if(lockState.status==='closed'||(role!=='directie'&&role!=='administratie'))return;
+  const all=rows;
   const start=isoMonday(planningYear,Number(week.value));
   const end=new Date(start);end.setUTCDate(end.getUTCDate()+6);
   const from=start.toISOString().slice(0,10),to=end.toISOString().slice(0,10);
@@ -1663,7 +1677,7 @@ if(path==='/hours'){
  const lockInfo=node('strong','',a);
  const closeButton=admin()?button(a,'Controleren en afsluiten',async()=>{if(dirty||planDirty)throw Error('Sla eerst de uren en inzet op');if(!confirm('Week '+week.value+' afsluiten? Alle uren moeten goedgekeurd zijn.'))return;await api('/week-locks/'+planningYear+'/'+week.value+'/close',{});await refreshLock()}):null;
  const releaseButton=button(a,'Week vrijgeven',async()=>{const reason=prompt('Reden van vrijgave');if(!reason||!reason.trim())return;await api('/week-locks/'+planningYear+'/'+week.value+'/release',{reason});await refreshLock()});
- let lockRequest=0;const refreshLock=async()=>{const request=++lockRequest;out.replaceChildren();node('p','Weekstaat laden…',out);const state=await api('/week-locks/'+planningYear+'/'+week.value);if(request!==lockRequest||ticket!==epoch)return;lockState=state;ws.dataset.last=ws.value;week.dataset.last=week.value;employee.dataset.last=employee.value;lockInfo.textContent=lockState.status==='closed'?'Week afgesloten':'Week open';if(closeButton)closeButton.hidden=lockState.status==='closed';releaseButton.hidden=lockState.status!=='closed'||!lockState.can_release;draw();await refreshApprovals()};
+ let lockRequest=0;const refreshLock=async()=>{const request=++lockRequest;approvalActions.replaceChildren();if(closeButton)closeButton.disabled=true;releaseButton.disabled=true;out.replaceChildren();node('p','Weekstaat laden…',out);const [state,fresh]=await Promise.all([api('/week-locks/'+planningYear+'/'+week.value),api('/hours')]);if(request!==lockRequest||ticket!==epoch)return;lockState=state;rows=fresh;ws.dataset.last=ws.value;week.dataset.last=week.value;employee.dataset.last=employee.value;lockInfo.textContent='Week '+week.value+' ('+planningYear+') · '+(lockState.status==='closed'?'Week afgesloten':'Week open');if(closeButton){closeButton.hidden=lockState.status==='closed';closeButton.disabled=false;}releaseButton.hidden=lockState.status!=='closed'||!lockState.can_release;releaseButton.disabled=false;draw();employee.dataset.last=employee.value;await refreshApprovals()};
  const draw=()=>{dirty=false;planDirty=false;out.replaceChildren();const start=isoMonday(planningYear,+week.value);const days=Array.from({length:7},(_,i)=>{const d=new Date(start);d.setUTCDate(d.getUTCDate()+i);return d.toISOString().slice(0,10)});const t=node('table',undefined,out);t.className='hoursmatrix directie-hours-matrix';const h=node('tr',undefined,t);node('th','Medewerker',h);node('th','Project',h);days.forEach((d,i)=>node('th',['Ma','Di','Wo','Do','Vr','Za','Zo'][i]+' '+d.slice(8)+'/'+d.slice(5,7),h));node('th','Gepland',h).hidden=role==='uitvoerder';node('th',role==='uitvoerder'?'Totaal':'Werkelijk',h);node('th','Afwijking',h).hidden=role==='uitvoerder';if(rateMode&&role==='directie')for(const title of ['Inkoop','Opslagtarief','Verkoop','Marge koppelbaas','Marge FTD','Totale marge',''])node('th',title,h);const demand=node('div',undefined,out);demand.hidden=true;
  const relevantPlan=yearPlan.filter(r=>Number(r.week)===Number(week.value)&&(!ws.value||String(r.work)===ws.value));
  const normByWork=new Map();for(const r of relevantPlan)normByWork.set(Number(r.work),(normByWork.get(Number(r.work))||0)+(Number(r.count)||0)*40);const demandHours=[...normByWork.values()].reduce((sum,n)=>sum+n,0);
@@ -1673,7 +1687,12 @@ if(path==='/hours'){
   demand.textContent='Week '+week.value+' · Jaarplanning '+demandHours+' uur · Ingezet '+assignedHours+' uur · Werkelijk '+actualHours+' uur · Nog toe te wijzen '+Math.max(0,demandHours-assignedHours)+' uur';
   demand.style.color=assignedHours<demandHours?'#8a6d00':assignedHours>demandHours?'#b42318':'#16703a';
  }
- const cells=[];const totals=[];const workGroups=new Map();const pairs=new Map();for(const r of [...roster,...rows])if(days.includes(r.day)&&(!ws.value||String(r.work)===ws.value)&&people.some(p=>p.id===r.person)&&works.some(w=>w.id===r.work))pairs.set(r.person+'/'+r.work,r);for(const [key,pair] of extraPairs)if(!ws.value||String(pair.work)===ws.value)pairs.set(key,pair);const assigned=role==='uitvoerder'?people:people.filter(p=>[...pairs.values()].some(r=>r.person===p.id));if(!assigned.length)node('p',role==='uitvoerder'?'Voeg een medewerker en werk toe.':'Geen medewerkers ingepland. Voeg hieronder een medewerker en werk toe.',out);const selected=employee.value||(role==='uitvoerder'&&supervisorView==='person'&&supervisorEntry.id?String(supervisorEntry.id):'');employee.replaceChildren();const all=node('option',role==='uitvoerder'?'Alle medewerkers':'Alle ingeplande medewerkers',employee);all.value='';for(const p of assigned){const o=node('option',p.name,employee);o.value=p.id}employee.value=assigned.some(p=>String(p.id)===selected)?selected:'';if(role==='uitvoerder'){ws.hidden=supervisorView==='person';employee.hidden=supervisorView==='work';}for(const pair of [...pairs.values()].sort((a,b)=>a.work-b.work||a.person-b.person).filter(r=>!employee.value||String(r.person)===employee.value)){const p=people.find(p=>p.id===pair.person),work=pair.work;const tr=node('tr',undefined,t);node('th',p.name,tr);node('td',works.find(w=>w.id===work).name,tr);const line=[];for(const day of days){const old=rows.find(r=>r.work===work&&r.person===p.id&&r.day===day);const td=node('td',undefined,tr);const i=node('input',undefined,td);i.type='number';i.min=0;i.max=24;i.step='.25';i.value=old?.hours??'';const planned=roster.find(r=>r.person===p.id&&r.work===work&&r.day===day)?.planned??0;const pi=node('input',undefined,td);pi.type='number';pi.min=0;pi.max=24;pi.step='.25';pi.value=planned;pi.title='Geplande inzet (uren)';pi.setAttribute('aria-label','Geplande uren '+day);pi.style.width='64px';pi.style.display=entryMode==='plan'?'':'none';i.style.display=entryMode==='actual'?'':'none';if(entryMode==='actual'&&planned>0){i.placeholder=String(planned);i.title='Werkelijk invullen · planning '+planned+' uur'}pi.disabled=!planner()||lockState.status==='closed';i.title='Werkelijke uren '+day;i.setAttribute('aria-label','Werkelijke uren '+day);i.style.width='64px';pi.oninput=()=>{planDirty=true;recalc()};i.disabled=lockState.status==='closed'||role==='planner'||(old&&(old.status!=='open'||old.invoiced||old.owner!==accountName));if(old&&!old.invoiced&&lockState.status!=='closed'&&entryMode==='actual'){
+ const cells=[];const totals=[];const workGroups=new Map();const pairs=new Map();for(const r of [...roster,...rows])if(days.includes(r.day)&&(!ws.value||String(r.work)===ws.value)&&people.some(p=>p.id===r.person)&&works.some(w=>w.id===r.work))pairs.set(r.person+'/'+r.work,r);for(const [key,pair] of extraPairs)if(!ws.value||String(pair.work)===ws.value)pairs.set(key,pair);const assigned=role==='uitvoerder'?people:people.filter(p=>[...pairs.values()].some(r=>r.person===p.id));if(!assigned.length)node('p',role==='uitvoerder'?'Voeg een medewerker en werk toe.':'Geen geplande of geregistreerde uren in deze week voor het gekozen werk.',out);const selected=employee.value||(role==='uitvoerder'&&supervisorView==='person'&&supervisorEntry.id?String(supervisorEntry.id):'');employee.replaceChildren();const all=node('option','Alle medewerkers',employee);all.value='';for(const p of assigned){const o=node('option',p.name,employee);o.value=p.id}employee.value=assigned.some(p=>String(p.id)===selected)?selected:'';if(role==='uitvoerder'){ws.hidden=supervisorView==='person';employee.hidden=supervisorView==='work';}for(const pair of [...pairs.values()].sort((a,b)=>a.work-b.work||a.person-b.person).filter(r=>!employee.value||String(r.person)===employee.value)){const p=people.find(p=>p.id===pair.person),work=pair.work;const tr=node('tr',undefined,t);node('th',p.name,tr);node('td',works.find(w=>w.id===work).name,tr);const line=[];for(const day of days){const old=rows.find(r=>r.work===work&&r.person===p.id&&r.day===day);const td=node('td',undefined,tr);const i=node('input',undefined,td);i.type='number';i.min=0;i.max=24;i.step='.25';i.value=old?.hours??'';const planned=roster.find(r=>r.person===p.id&&r.work===work&&r.day===day)?.planned??0;const pi=node('input',undefined,td);pi.type='number';pi.min=0;pi.max=24;pi.step='.25';pi.value=planned;pi.title='Geplande inzet (uren)';pi.setAttribute('aria-label','Geplande uren '+day);pi.style.width='64px';pi.style.display=entryMode==='plan'?'':'none';i.style.display=entryMode==='actual'?'':'none';if(entryMode==='actual'&&planned>0){i.placeholder=String(planned);i.title='Werkelijk invullen · planning '+planned+' uur'}pi.disabled=!planner()||lockState.status==='closed';i.title='Werkelijke uren '+day;i.setAttribute('aria-label','Werkelijke uren '+day);i.style.width='64px';pi.oninput=()=>{planDirty=true;recalc()};i.disabled=lockState.status==='closed'||role==='planner'||(old&&(old.status!=='open'||old.invoiced||old.owner!==accountName));
+ if(old&&entryMode==='actual'){
+  const status=node('small',({open:'Open',submitted:'Ingediend',approved:'Goedgekeurd'})[old.status]||old.status,td);
+  status.className='hour-status';
+ }
+ if(old&&!old.invoiced&&lockState.status!=='closed'&&entryMode==='actual'){
  if(['open','submitted','approved'].includes(old.status)&&(role==='directie'||(old.status==='open'&&old.owner===accountName))&&moduleRights.hours?.delete&&!denied.includes('delete_hour_record')){
   const del=button(td,'×',async()=>{
    if(confirm('Verwijder '+old.hours+' uur van '+p.name+' op '+day+'?'))
@@ -1698,7 +1717,7 @@ if(path==='/hours'){
     await changeHours('/hours/records/row/delete',{person:p.id,work,year:planningYear,week:Number(week.value),expected:records.map(r=>[r.id,r.day,r.hours,r.owner])});
   });
  }
- totals.push({line,total,plannedTotal,difference});if(!workGroups.has(work))workGroups.set(work,[]);workGroups.get(work).push({line,tr})}for(const work of normByWork.keys())if(!workGroups.has(work)&&works.some(w=>w.id===work))workGroups.set(work,[]);for(const [work,group] of workGroups){const last=group.length?group[group.length-1].tr:null;const subtotal=node('tr',undefined,t);subtotal.hidden=true;if(last)last.after(subtotal);const label=node('th','Totaal '+(works.find(w=>w.id===work)?.name||work),subtotal);label.colSpan=2;const dayTotals=days.map(()=>node('td','0',subtotal));const pTotal=node('td','0',subtotal),aTotal=node('td','0',subtotal),diff=node('td','0',subtotal);totals.push({work,group,dayTotals,pTotal,aTotal,diff,subtotal:true})}const foot=node('tr',undefined,t);foot.hidden=role!=='uitvoerder';node('th','Werkelijk per dag',foot);node('th','',foot);const daily=days.map(()=>node('th','0',foot));const plannedGrand=node('th','0',foot),grand=node('th','0',foot),differenceGrand=node('th','0',foot);plannedGrand.hidden=differenceGrand.hidden=role==='uitvoerder';const recalc=()=>{for(const {work,group,dayTotals,pTotal,aTotal,diff} of totals.filter(x=>x.subtotal)){const groupCells=group.flatMap(g=>g.line);days.forEach((d,j)=>{const actualDay=groupCells.filter(c=>c.day===d).reduce((sum,c)=>sum+(+c.i.value||0),0);const normDay=j<5?(normByWork.get(work)||0)/5:0;dayTotals[j].textContent=String(actualDay)});const planned=groupCells.reduce((sum,c)=>sum+(+c.pi.value||0),0),actual=groupCells.reduce((sum,c)=>sum+(+c.i.value||0),0),delta=actual-planned;pTotal.textContent=String(planned);aTotal.textContent=actual;const normDelta=actual-(normByWork.get(work)||0);diff.textContent=normDelta;diff.style.backgroundColor=normDelta>0?'#fff1f0':normDelta<0?'#fff3a3':'#eaf7ed';diff.style.color=normDelta>0?'#b42318':normDelta<0?'#8a6d00':'#16703a';diff.style.fontWeight='bold'}for(const {line,total,plannedTotal,difference} of totals.filter(x=>!x.subtotal)){const p=line.reduce((s,c)=>s+(+c.pi.value||0),0),v=line.reduce((s,c)=>s+(+c.i.value||0),0);plannedTotal.textContent=p;total.textContent=v;const delta=v-p;difference.textContent=delta;difference.style.color=delta>0?'#b42318':delta<0?'#8a6d00':'#16703a';difference.style.backgroundColor=delta>0?'#fff1f0':delta<0?'#fff3a3':'#eaf7ed';difference.style.fontWeight='bold';}days.forEach((d,j)=>daily[j].textContent=cells.filter(c=>c.day===d).reduce((s,c)=>s+(+c.i.value||0),0));grand.textContent=cells.reduce((s,c)=>s+(+c.i.value||0),0);plannedGrand.textContent='';differenceGrand.textContent=Number(grand.textContent)-cells.reduce((s,c)=>s+(+c.pi.value||0),0);const delta=Number(differenceGrand.textContent);differenceGrand.style.color=delta>0?'#b42318':delta<0?'#8a6d00':'#16703a';differenceGrand.style.backgroundColor=delta>0?'#fff1f0':delta<0?'#fff3a3':'#eaf7ed';differenceGrand.style.fontWeight='bold'};cells.forEach(c=>c.i.oninput=()=>{dirty=true;recalc()});recalc();
+ totals.push({line,total,plannedTotal,difference});if(!workGroups.has(work))workGroups.set(work,[]);workGroups.get(work).push({line,tr})}for(const work of normByWork.keys())if(!workGroups.has(work)&&works.some(w=>w.id===work))workGroups.set(work,[]);for(const [work,group] of workGroups){const last=group.length?group[group.length-1].tr:null;const subtotal=node('tr',undefined,t);subtotal.hidden=true;if(last)last.after(subtotal);const label=node('th','Totaal '+(works.find(w=>w.id===work)?.name||work),subtotal);label.colSpan=2;const dayTotals=days.map(()=>node('td','0',subtotal));const pTotal=node('td','0',subtotal),aTotal=node('td','0',subtotal),diff=node('td','0',subtotal);totals.push({work,group,dayTotals,pTotal,aTotal,diff,subtotal:true})}const foot=node('tr',undefined,t);node('th',role==='uitvoerder'?'Werkelijk per dag':(ws.value||employee.value?'Selectie totaal':'Week totaal'),foot);node('th','',foot);const daily=days.map(()=>node('th','0',foot));const plannedGrand=node('th','0',foot),grand=node('th','0',foot),differenceGrand=node('th','0',foot);plannedGrand.hidden=differenceGrand.hidden=role==='uitvoerder';const recalc=()=>{for(const {work,group,dayTotals,pTotal,aTotal,diff} of totals.filter(x=>x.subtotal)){const groupCells=group.flatMap(g=>g.line);days.forEach((d,j)=>{const actualDay=groupCells.filter(c=>c.day===d).reduce((sum,c)=>sum+(+c.i.value||0),0);const normDay=j<5?(normByWork.get(work)||0)/5:0;dayTotals[j].textContent=String(actualDay)});const planned=groupCells.reduce((sum,c)=>sum+(+c.pi.value||0),0),actual=groupCells.reduce((sum,c)=>sum+(+c.i.value||0),0),delta=actual-planned;pTotal.textContent=String(planned);aTotal.textContent=actual;const normDelta=actual-(normByWork.get(work)||0);diff.textContent=normDelta;diff.style.backgroundColor=normDelta>0?'#fff1f0':normDelta<0?'#fff3a3':'#eaf7ed';diff.style.color=normDelta>0?'#b42318':normDelta<0?'#8a6d00':'#16703a';diff.style.fontWeight='bold'}for(const {line,total,plannedTotal,difference} of totals.filter(x=>!x.subtotal)){const p=line.reduce((s,c)=>s+(+c.pi.value||0),0),v=line.reduce((s,c)=>s+(+c.i.value||0),0);plannedTotal.textContent=p;total.textContent=v;const delta=v-p;difference.textContent=delta;difference.style.color=delta>0?'#b42318':delta<0?'#8a6d00':'#16703a';difference.style.backgroundColor=delta>0?'#fff1f0':delta<0?'#fff3a3':'#eaf7ed';difference.style.fontWeight='bold';}days.forEach((d,j)=>daily[j].textContent=cells.filter(c=>c.day===d).reduce((s,c)=>s+(+c.i.value||0),0));grand.textContent=cells.reduce((s,c)=>s+(+c.i.value||0),0);plannedGrand.textContent=String(cells.reduce((s,c)=>s+(+c.pi.value||0),0));differenceGrand.textContent=Number(grand.textContent)-Number(plannedGrand.textContent);const delta=Number(differenceGrand.textContent);differenceGrand.style.color=delta>0?'#b42318':delta<0?'#8a6d00':'#16703a';differenceGrand.style.backgroundColor=delta>0?'#fff1f0':delta<0?'#fff3a3':'#eaf7ed';differenceGrand.style.fontWeight='bold'};cells.forEach(c=>c.i.oninput=()=>{dirty=true;recalc()});recalc();
  let queue=Promise.resolve(),pending=0;
  const changed=(c,mode)=>mode==='plan'?Number(c.pi.value||0)!==Number(c.planned||0):Number(c.i.value||0)!==Number(c.old?.hours||0);
  const saveCell=(c,mode)=>{
@@ -1731,15 +1750,27 @@ if(path==='/hours'){
   button(editor,'+ Toevoegen',()=>{if(dirty||planDirty)throw Error('Sla eerst de gewijzigde uren en planning op');const person=+personSelect.value,work=+workSelect.value;if(!person||!work)throw Error('Selecteer medewerker en werk');const key=person+'/'+work;if(pairs.has(key))throw Error('Deze medewerker en dit werk staan al in de matrix');extraPairs.set(key,{person,work,day:days[0]});draw()});
 
  }
-};ws.onchange=week.onchange=()=>{if(confirm('Weekstaat wisselen? Niet opgeslagen wijzigingen vervallen.'))draw();else {ws.value=ws.dataset.last||ws.value;week.value=week.dataset.last||week.value}};const original=draw;const refresh=()=>{original();ws.dataset.last=ws.value;week.dataset.last=week.value;employee.dataset.last=employee.value};ws.onchange=week.onchange=employee.onchange=()=>{if(!saving&&(!(dirty||planDirty)||confirm('Niet opgeslagen wijzigingen vervallen. Doorgaan?'))){if(role==='uitvoerder')supervisorEntry.week=Number(week.value);refreshLock()}else{ws.value=ws.dataset.last;week.value=week.dataset.last;employee.value=employee.dataset.last}};year.onchange=run(async()=>{
- if(saving||(dirty||planDirty)&&!confirm('Niet opgeslagen wijzigingen vervallen. Doorgaan?')){
-  year.value=String(planningYear);return;
- }
- planningYear=Number(year.value);
- if(role==='uitvoerder'){const selectedWeek=Number(week.value);fillPlanWeeks(week);week.value=String(Math.min(selectedWeek,planningWeeks(planningYear)));supervisorEntry.week=Number(week.value);await refreshLock();return;}
- await show('/hours','Uren');
+ };
+ ws.onchange=week.onchange=employee.onchange=run(async()=>{
+  if(saving||(dirty||planDirty)&&!confirm('Niet opgeslagen wijzigingen vervallen. Doorgaan?')){
+   ws.value=ws.dataset.last;week.value=week.dataset.last;employee.value=employee.dataset.last;return;
+  }
+  if(week.value!==week.dataset.last)extraPairs.clear();
+  if(role==='uitvoerder')supervisorEntry.week=Number(week.value);
+  else managementHoursPeriod={year:planningYear,week:Number(week.value)};
+  await refreshLock();
+ });
+ year.onchange=run(async()=>{
+  if(saving||(dirty||planDirty)&&!confirm('Niet opgeslagen wijzigingen vervallen. Doorgaan?')){
+   year.value=String(planningYear);return;
+  }
+  planningYear=Number(year.value);
+  const selectedWeek=Math.min(Number(week.value),planningWeeks(planningYear));
+  if(role==='uitvoerder'){fillPlanWeeks(week);week.value=String(selectedWeek);supervisorEntry.week=selectedWeek;extraPairs.clear();await refreshLock();return;}
+  managementHoursPeriod={year:planningYear,week:selectedWeek};
+  await show('/hours','Uren');
 });
-ws.dataset.last=ws.value;week.dataset.last=week.value;employee.dataset.last=employee.value;refreshLock();return}
+ws.dataset.last=ws.value;week.dataset.last=week.value;employee.dataset.last=employee.value;await refreshLock();return}
 if(false&&path==='/hours'&&role!=='planner')form([workField,personField,dayField,['hours','Uren','number']],async d=>{const work=+d.work,person=+d.person;await api(path,{work,person,day:d.day,hours:+d.hours,expected:rows.find(r=>r.work===work&&r.person===person&&r.day===d.day)?.hours??null})},'Uren opslaan');
 if(path==='/finance/ledger'){
  const out=el('data'),a=el('actions');
@@ -1880,8 +1911,15 @@ if(path==='/finance/dashboard'){
  }catch(e){node('p','Declaratiegegevens niet beschikbaar.',card);}
  }
  const actions=node('section',undefined,operations);actions.className='dashboard-panel';node('h3','Openstaande taken',actions);
- const tasks=[['Uren indienen',data.hours_status.open.count,'registraties','/hours','Uren'],['Uren goedkeuren',data.hours_status.submitted.count,'registraties','/hours','Uren'],['Verlopen facturen',data.overdue_count,'facturen','/finance/ledger','Debiteuren'],['Declaraties beoordelen',data.expense_tasks?.submitted||0,'declaraties','/expenses','Declaraties'],['Declaraties vergoeden',data.expense_tasks?.approved||0,'declaraties','/expenses','Declaraties']];
- let pending=0;for(const [name,count,unit,target,title] of tasks){if(!count)continue;pending++;const b=button(actions,name+' — '+count+' '+unit,()=>show(target,title));b.className='dashboard-task';b.disabled=screenRights[screenForPath[target]]===false||denied.includes(menuEndpoint[target])}
+ const tasks=[['Verlopen facturen',data.overdue_count,'facturen','/finance/ledger','Debiteuren'],['Declaraties beoordelen',data.expense_tasks?.submitted||0,'declaraties','/expenses','Declaraties'],['Declaraties vergoeden',data.expense_tasks?.approved||0,'declaraties','/expenses','Declaraties']];
+ let pending=0;
+ for(const task of data.hours_tasks){
+  const name=task.status==='submitted'?'Uren goedkeuren':'Uren indienen';
+  const b=button(actions,name+' — Week '+task.week+' ('+task.year+') · '+task.count+' registraties',()=>{managementHoursPeriod={year:task.year,week:task.week};return show('/hours','Uren')});
+  b.className='dashboard-task';b.disabled=screenRights.hours===false||moduleRights.hours?.view===false||denied.includes('hours_read');
+  pending++;
+ }
+ for(const [name,count,unit,target,title] of tasks){if(!count)continue;pending++;const b=button(actions,name+' — '+count+' '+unit,()=>show(target,title));b.className='dashboard-task';b.disabled=screenRights[screenForPath[target]]===false||denied.includes(menuEndpoint[target])}
  if(!pending)node('p','Geen openstaande acties.',actions);
  for(const inv of data.overdue_invoices){const line=node('p',inv.number+' · '+inv.customer+' · vervallen '+inv.due+' · '+money(inv.open_cents),actions);line.className='dashboard-overdue'}
  const agenda=node('section',undefined,operations);agenda.className='dashboard-panel';node('h3','Agenda · komende 14 dagen',agenda);node('p','Geplande inzet en uiterste betaaldata van openstaande facturen.',agenda);
