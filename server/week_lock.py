@@ -58,5 +58,8 @@ def release_week(c,year,week,actor,reason):
     cur=c.execute("""UPDATE week_locks SET status='open',released_by=?,released_at=CURRENT_TIMESTAMP,
                     release_reason=? WHERE year=? AND week=? AND status='closed'""",(actor,reason.strip(),year,week))
     if cur.rowcount!=1: raise RuntimeError('Week is niet afgesloten')
+    for table in ('approved_hour_costs','approved_hour_original_costs','approved_hour_sales'):
+        if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():
+            c.execute(f"DELETE FROM {table} WHERE hour_id IN (SELECT id FROM hours WHERE day BETWEEN ? AND ? AND status='approved')",(start,end))
     c.execute("UPDATE hours SET status='open' WHERE day BETWEEN ? AND ? AND status='approved'",(start,end))
     c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(actor,f'week released {year}-{week}: {reason.strip()}'))

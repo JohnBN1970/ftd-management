@@ -8,6 +8,36 @@ import server as ftd
 from werkzeug.security import generate_password_hash
 from server import app
 
+def check_week_finance(browser, port):
+    from playwright.sync_api import expect
+    with ftd.db() as conn:
+        conn.execute("UPDATE people SET inkoop=40,verkoop=48 WHERE id=101")
+        conn.execute("INSERT INTO hours(person,work,day,hours,owner,status) VALUES(101,101,'2026-12-28',8,'supervisor-test','open')")
+        conn.execute("""INSERT INTO expenses(work,owner,category,day,description,total_cents,vat_cents,status,receipt,receipt_type)
+            VALUES(101,'supervisor-test','parking','2026-12-28','Weekbon test',1250,0,'submitted',X'255044462D','application/pdf')""")
+    page=browser.new_page()
+    errors=[]
+    page.on('pageerror',lambda error: errors.append(str(error)))
+    for width in (390,1440):
+        page.set_viewport_size({"width":width,"height":900})
+        page.goto(f"http://127.0.0.1:{port}/")
+        page.locator('#login input[name=name]').fill('supervisor-test')
+        page.locator('#login input[name=password]').fill('local-test-password')
+        page.locator('#login button').click()
+        page.get_by_role('heading',name='Mijn taken',exact=True).wait_for()
+        page.get_by_role('button',name='Deze week bekijken',exact=True).wait_for()
+        if not page.locator('#nav').is_visible(): page.locator('#nav-toggle').click()
+        page.locator('#nav').get_by_role('button',name='Weekoverzicht',exact=True).click()
+        page.get_by_label('Jaar',exact=True).fill('2026')
+        page.get_by_label('Week',exact=True).fill('53')
+        page.get_by_role('button',name='Vernieuwen',exact=True).click()
+        expect(page.locator('.week-finance-summary').get_by_text('Totaal weekbedrag',exact=True).locator('..')).to_contain_text('396,50')
+        expect(page.locator('.week-finance-table').get_by_text('Weekbon test',exact=True)).to_be_visible()
+        assert page.get_by_role('button',name='Bon bekijken',exact=True).count()==1
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert not errors,errors
+    page.close()
+
 def main():
     temp = tempfile.TemporaryDirectory()
     ftd.DB = str(Path(temp.name) / 'responsive.sqlite')
@@ -548,6 +578,7 @@ def main():
             with ftd.db() as conn:
                 assert not conn.execute('SELECT 1 FROM hours WHERE person=? AND work=?',(person[0],work)).fetchone()
             page.close()
+            check_week_finance(browser, server.server_port)
             browser.close()
     finally:
         server.shutdown()
