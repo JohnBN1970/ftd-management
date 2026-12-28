@@ -335,11 +335,72 @@ async function openInvoiceDetail(number,container,ledgerRow=null){
  }else if(inv.credited_by)node('p','Deze factuur is gecrediteerd. Het oorspronkelijke document blijft beschikbaar.',panel);
  panel.scrollIntoView({block:'start'});
 }
+function supervisorWeekKey(day){
+ const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()-((d.getUTCDay()+6)%7));return d.toISOString().slice(0,10);
+}
+function supervisorWeekPeriod(key){
+ const d=new Date(key+'T00:00:00Z'),th=new Date(d);th.setUTCDate(th.getUTCDate()+3);
+ const year=th.getUTCFullYear(),week=1+Math.round((d-isoMonday(year,1))/604800000);
+ return {year,week,end:new Date(d.getTime()+6*86400000).toISOString().slice(0,10)};
+}
+function supervisorWeekTotals(key,hours,expenses){
+ const end=supervisorWeekPeriod(key).end;
+ const inside=r=>r.day>=key&&r.day<=end;
+ const hourTotals={open:0,submitted:0,approved:0};
+ for(const r of hours.filter(inside))if(Object.hasOwn(hourTotals,r.status))hourTotals[r.status]+=Number(r.hours);
+ const expenseTotals={draft:0,submitted:0,approved:0,rejected:0,paid:0};
+ for(const r of expenses.filter(inside))if(Object.hasOwn(expenseTotals,r.status))expenseTotals[r.status]+=Number(r.total_cents);
+ return {hours:hourTotals,expenses:expenseTotals};
+}
+async function showSupervisorDashboard(path){
+ const ticket=++epoch,canExpenses=screenRights.expenses!==false&&moduleRights.expenses?.view!==false&&!denied.includes('expenses_read');
+ const data=await api('/hours');
+ let expenses=[],expenseError=false;
+ if(canExpenses){try{expenses=await api('/expenses')}catch(e){expenseError=true}}
+ if(ticket!==epoch)return;
+ current=path;el('heading').textContent='Mijn taken';el('actions').replaceChildren();const out=el('data');out.replaceChildren();
+ const now=new Date(),today=new Date(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())).toISOString().slice(0,10),currentKey=supervisorWeekKey(today);
+ const previousKey=new Date(new Date(currentKey+'T00:00:00Z').getTime()-604800000).toISOString().slice(0,10);
+ const keys=new Set([currentKey,previousKey,...data.map(r=>supervisorWeekKey(r.day)),...expenses.map(r=>supervisorWeekKey(r.day))]);
+ const picker=node('select',undefined,el('actions'));picker.setAttribute('aria-label','Weekoverzicht');
+ const weekLabel=key=>{const p=supervisorWeekPeriod(key);return 'Week '+p.week+' ('+p.year+')'+(key===currentKey?' – Deze week':key===previousKey?' – Vorige week':'')};
+ for(const key of [...keys].sort().reverse()){node('option',weekLabel(key),picker).value=key}
+ picker.value=currentKey;
+ const grid=node('div',undefined,out);grid.className='dashboard-grid';
+ const hoursCard=node('section',undefined,grid);hoursCard.className='dashboard-card';hoursCard.id='supervisor-hours-summary';
+ const expenseCard=canExpenses?node('section',undefined,grid):null;if(expenseCard){expenseCard.className='dashboard-card';expenseCard.id='supervisor-expenses-summary'}
+ const number=new Intl.NumberFormat('nl-NL',{maximumFractionDigits:4}),money=new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'});
+ const openHours=key=>{const p=supervisorWeekPeriod(key);planningYear=p.year;supervisorEntry={view:'work',week:p.week};return show('/hours','Werken')};
+ function draw(){
+  const key=picker.value,p=supervisorWeekPeriod(key),summary=supervisorWeekTotals(key,data,expenses),h=summary.hours,e=summary.expenses;
+  hoursCard.replaceChildren();node('h3','Geboekte uren · '+weekLabel(key),hoursCard);
+  node('strong',number.format(h.open+h.submitted+h.approved)+' uur totaal',hoursCard);
+  for(const [label,value] of [['Open',h.open],['Ingediend',h.submitted],['Goedgekeurd',h.approved]])node('p',label+': '+number.format(value)+' uur',hoursCard);
+  button(hoursCard,'Uren bekijken / boeken',()=>openHours(key));
+  if(expenseCard){
+   expenseCard.replaceChildren();node('h3','Projectdeclaraties · '+weekLabel(key),expenseCard);
+   if(expenseError)node('p','Declaraties konden niet worden geladen. Vernieuw het dashboard.',expenseCard);
+   else{
+    node('strong',money.format((e.submitted+e.approved+e.paid)/100)+' totaal ingediend',expenseCard);
+    for(const [label,value] of [['Concept',e.draft],['Ingediend',e.submitted],['Goedgekeurd (nog te ontvangen)',e.approved],['Betaald',e.paid],['Afgekeurd',e.rejected]])node('p',label+': '+money.format(value/100),expenseCard);
+   }
+   button(expenseCard,'Declaraties openen',()=>show('/expenses','Declaraties'));
+  }
+ }
+ picker.onchange=draw;draw();
+ const tasks=node('section',undefined,grid);tasks.className='dashboard-card';node('h3','Openstaande weekstaten',tasks);
+ const pending=new Map();for(const r of data)if(r.status==='open'){const k=supervisorWeekKey(r.day);pending.set(k,(pending.get(k)||0)+1)}
+ for(const [key,count] of [...pending].filter(([key])=>key<=currentKey).sort((a,b)=>b[0].localeCompare(a[0])))button(tasks,weekLabel(key)+' – '+count+' open registraties indienen',()=>openHours(key));
+ if(![...pending.keys()].some(key=>key<=currentKey))node('p','Geen open weekstaten.',tasks);
+ for(const [name,target,description] of [['Werken','works','Uren per werk en medewerker'],['Medewerkers','people','Uren per medewerker en werk']]){
+  const card=node('section',undefined,grid);card.className='dashboard-card';node('h3',name,card);node('p',description,card);button(card,name,()=>show('/supervisor/'+target,name));
+ }
+}
 async function show(path,label){
  if(path==='/finance/dashboard'&&current!==path)dashboardTab='operations';
  document.getElementById('expense-panel')?.remove();
  if(path==='/expenses'){++epoch;if(current!=='/expenses')expenseReturn=[current,el('heading').textContent];current=path;el('heading').textContent='Projectdeclaraties';el('actions').replaceChildren();el('data').replaceChildren();return showExpenses();}
- if(role==='uitvoerder'&&path.startsWith('/supervisor/')){if(path!=='/supervisor/dashboard'){const ticket=++epoch,person=path.endsWith('/people');const today=new Date(),m=new Date(Date.UTC(today.getFullYear(),today.getMonth(),today.getDate()));m.setUTCDate(m.getUTCDate()-((m.getUTCDay()+6)%7));const th=new Date(m);th.setUTCDate(th.getUTCDate()+3);const currentWeek=1+Math.round((m-isoMonday(th.getUTCFullYear(),1))/604800000);if(!supervisorEntry.week)planningYear=th.getUTCFullYear();const records=await api(person?'/hours/people?status=all':'/works?status=all');if(ticket!==epoch)return;current=path;el('heading').textContent=label;el('actions').replaceChildren();const out=el('data');out.replaceChildren();const search=node('input',undefined,el('actions'));search.placeholder=person?'Medewerker zoeken':'Werk zoeken';const draw=()=>{out.replaceChildren();for(const r of records.filter(r=>!r.archived&&r.name.toLowerCase().includes(search.value.toLowerCase()))){const line=node('div',undefined,out);line.classList.add('dashboard-card','action-toolbar');node('strong',r.name,line);button(line,'Uren invoeren',()=>{supervisorEntry={view:person?'person':'work',week:supervisorEntry.week||currentWeek,id:r.id};return show('/hours',label)})}};search.oninput=draw;draw();return;}const ticket=++epoch;const data=await api('/hours');if(ticket!==epoch)return;current=path;el('heading').textContent='Mijn taken';el('actions').replaceChildren();const out=el('data');out.replaceChildren();const now=new Date();const monday=new Date(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate()));monday.setUTCDate(monday.getUTCDate()-((monday.getUTCDay()+6)%7));const groups=new Map();for(const r of data){if(r.status!=='open')continue;const d=new Date(r.day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()-((d.getUTCDay()+6)%7));const k=d.toISOString().slice(0,10);groups.set(k,(groups.get(k)||0)+1)}const key=monday.toISOString().slice(0,10);if(!groups.has(key))groups.set(key,0);const grid=node('div',undefined,out);grid.className='dashboard-grid';const currentCard=node('section',undefined,grid);currentCard.className='dashboard-card';node('h3','Deze week',currentCard);node('strong',String(data.filter(r=>r.day>=key&&r.day<new Date(monday.getTime()+604800000).toISOString().slice(0,10)).reduce((sum,r)=>sum+Number(r.hours||0),0))+' uur geboekt',currentCard);node('p',(groups.get(key)||0)+' open registraties',currentCard);const tasks=node('section',undefined,grid);tasks.className='dashboard-card';node('h3','Openstaande weekstaten',tasks);if(screenRights.expenses!==false&&moduleRights.expenses?.view!==false&&!denied.includes('expenses_read')){const expenseCard=node('section',undefined,grid);expenseCard.className='dashboard-card';node('h3','Projectdeclaraties',expenseCard);node('p','Parkeren, materialen en overige projectkosten',expenseCard);button(expenseCard,'Declaraties openen',()=>show('/expenses','Declaraties'));}for(const [k,count] of [...groups].filter(([k])=>k<=key).sort((a,b)=>b[0].localeCompare(a[0]))){const d=new Date(k+'T00:00:00Z'),th=new Date(d);th.setUTCDate(th.getUTCDate()+3);const y=th.getUTCFullYear(),w=1+Math.round((d-isoMonday(y,1))/604800000);button(k===key?currentCard:tasks,'Week '+w+' ('+y+') – '+(k===key?'Uren boeken':count+' open registraties indienen'),()=>{planningYear=y;supervisorEntry={view:'work',week:w};return show('/hours','Werken')})}if(![...groups.keys()].some(k=>k<key))node('p','Geen eerdere open weekstaten.',tasks);for(const [name,target,description] of [['Werken','works','Uren per werk en medewerker'],['Medewerkers','people','Uren per medewerker en werk']]){const card=node('section',undefined,grid);card.className='dashboard-card';node('h3',name,card);node('p',description,card);button(card,name,()=>show('/supervisor/'+target,name));}return;}const ticket=++epoch;const data=['/invoices/new','/works','/people'].includes(path)?[]:await api(path==='/planning'?path+'?year='+planningYear:path);const lists= ['/planning','/assignments','/hours','/invoices','/billing/settings'].includes(path)?await Promise.all([api('/works?status=all'),api(role==='uitvoerder'&&path==='/hours'?'/hours/people?status=all':'/people?status=all')]):[[],[]];if(ticket!==epoch)return;current=path;rows=Array.isArray(data)?data:[data];[works,people]=lists;el('heading').textContent=label;el('actions').replaceChildren();el('data').replaceChildren();workField[3]=works;personField[3]=people;
+ if(role==='uitvoerder'&&path.startsWith('/supervisor/')){if(path!=='/supervisor/dashboard'){const ticket=++epoch,person=path.endsWith('/people');const today=new Date(),m=new Date(Date.UTC(today.getFullYear(),today.getMonth(),today.getDate()));m.setUTCDate(m.getUTCDate()-((m.getUTCDay()+6)%7));const th=new Date(m);th.setUTCDate(th.getUTCDate()+3);const currentWeek=1+Math.round((m-isoMonday(th.getUTCFullYear(),1))/604800000);if(!supervisorEntry.week)planningYear=th.getUTCFullYear();const records=await api(person?'/hours/people?status=all':'/works?status=all');if(ticket!==epoch)return;current=path;el('heading').textContent=label;el('actions').replaceChildren();const out=el('data');out.replaceChildren();const search=node('input',undefined,el('actions'));search.placeholder=person?'Medewerker zoeken':'Werk zoeken';const draw=()=>{out.replaceChildren();for(const r of records.filter(r=>!r.archived&&r.name.toLowerCase().includes(search.value.toLowerCase()))){const line=node('div',undefined,out);line.classList.add('dashboard-card','action-toolbar');node('strong',r.name,line);button(line,'Uren invoeren',()=>{supervisorEntry={view:person?'person':'work',week:supervisorEntry.week||currentWeek,id:r.id};return show('/hours',label)})}};search.oninput=draw;draw();return;}return showSupervisorDashboard(path);}const ticket=++epoch;const data=['/invoices/new','/works','/people'].includes(path)?[]:await api(path==='/planning'?path+'?year='+planningYear:path);const lists= ['/planning','/assignments','/hours','/invoices','/billing/settings'].includes(path)?await Promise.all([api('/works?status=all'),api(role==='uitvoerder'&&path==='/hours'?'/hours/people?status=all':'/people?status=all')]):[[],[]];if(ticket!==epoch)return;current=path;rows=Array.isArray(data)?data:[data];[works,people]=lists;el('heading').textContent=label;el('actions').replaceChildren();el('data').replaceChildren();workField[3]=works;personField[3]=people;
 if(['/planning','/assignments','/hours'].includes(path)){
  await operationalArchivePanel(path,label,rows,ticket);
  if(ticket!==epoch)return;

@@ -506,6 +506,30 @@ def main():
             record.get_by_role('button',name='Betaald registreren',exact=True).wait_for()
             with ftd.db() as conn:
                 assert conn.execute("SELECT status FROM expenses WHERE description='Parkeren browsertest'").fetchone()[0]=='approved'
+            # Approve one previously submitted hour through the real endpoint.
+            with ftd.db() as conn:
+                hour_id=conn.execute("SELECT id FROM hours WHERE person=101 AND work=101 AND day='2027-01-05'").fetchone()[0]
+            directie_login=page.request.post(f"http://127.0.0.1:{server.server_port}/login",data={'name':'browser-test','password':'local-test-password'})
+            assert directie_login.ok
+            headers={'Authorization':'Bearer '+directie_login.json()['token']}
+            assert page.request.post(f"http://127.0.0.1:{server.server_port}/approve/{hour_id}",headers=headers,data={}).ok
+            supervisor=browser.new_page(viewport={"width":1440,"height":900})
+            supervisor.goto(f"http://127.0.0.1:{server.server_port}/")
+            supervisor.locator('#login input[name=name]').fill('supervisor-test')
+            supervisor.locator('#login input[name=password]').fill('local-test-password')
+            supervisor.locator('#login button').click()
+            supervisor.get_by_label('Weekoverzicht').wait_for()
+            supervisor.get_by_label('Weekoverzicht').select_option('2027-01-04')
+            summary=supervisor.locator('#supervisor-hours-summary')
+            expect(summary.get_by_text('18 uur totaal',exact=True)).to_be_visible()
+            expect(summary.get_by_text('Goedgekeurd: 7 uur',exact=True)).to_be_visible()
+            expect(summary.get_by_text('Ingediend: 11 uur',exact=True)).to_be_visible()
+            supervisor.get_by_label('Weekoverzicht').select_option('2025-12-08')
+            expenses_summary=supervisor.locator('#supervisor-expenses-summary')
+            expect(expenses_summary.get_by_text('Goedgekeurd (nog te ontvangen): € 12,50',exact=True)).to_be_visible()
+            supervisor.locator('#nav').get_by_role('button',name='Declaraties',exact=True).click()
+            expect(supervisor.locator('#expense-panel').get_by_text('Parkeren browsertest',exact=True)).to_be_visible()
+            supervisor.close()
             def payment_dialog(dialog):
                 dialog.accept('TEST-REF' if 'referentie' in dialog.message.lower() else __import__('datetime').date.today().isoformat())
             page.on('dialog',payment_dialog)
@@ -514,6 +538,17 @@ def main():
             with ftd.db() as conn:
                 assert conn.execute("SELECT status FROM expenses WHERE description='Parkeren browsertest'").fetchone()[0]=='paid'
             page.remove_listener('dialog',payment_dialog)
+            supervisor=browser.new_page(viewport={"width":1440,"height":900})
+            supervisor.goto(f"http://127.0.0.1:{server.server_port}/")
+            supervisor.locator('#login input[name=name]').fill('supervisor-test')
+            supervisor.locator('#login input[name=password]').fill('local-test-password')
+            supervisor.locator('#login button').click()
+            supervisor.get_by_label('Weekoverzicht').wait_for()
+            supervisor.get_by_label('Weekoverzicht').select_option('2025-12-08')
+            expenses_summary=supervisor.locator('#supervisor-expenses-summary')
+            expect(expenses_summary.get_by_text('Betaald: € 12,50',exact=True)).to_be_visible()
+            expect(expenses_summary.get_by_text('Goedgekeurd (nog te ontvangen): € 0,00',exact=True)).to_be_visible()
+            supervisor.close()
             panel.get_by_role('button',name='Sluiten',exact=True).click()
             # Management dashboard must open an entire ISO week, including unplanned
             # registrations across projects/owners and the calendar-year boundary.
