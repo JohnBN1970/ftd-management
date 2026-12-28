@@ -269,7 +269,7 @@ def main():
                         assert conn.execute('SELECT rate_cents FROM employee_sales_rates WHERE person=90').fetchone()[0]==5750
                     page.locator('#management-work-billing').get_by_role('button',name='Facturatiemethode instellen',exact=True).click()
                     page.get_by_label('Facturatiemethode',exact=True).wait_for()
-                    assert page.get_by_label('Werk',exact=True).input_value()=='90'
+                    assert page.locator('select').and_(page.get_by_label('Werk',exact=True)).input_value()=='90'
                     page.get_by_role('button',name='Terug naar werken',exact=True).click()
                     page.wait_for_function("document.querySelector('#heading').textContent === 'Werken'")
                     # Isolate these management fixtures from the subsequent supervisor
@@ -398,7 +398,7 @@ def main():
             assert not page.locator('#nav').get_by_role('button',name='Uren',exact=True).count()
             page.locator('#nav').get_by_role('button',name='Werken',exact=True).click()
             page.get_by_role('button',name='Uren invoeren',exact=True).click()
-            assert page.get_by_label('Werk',exact=True).input_value()=='101'
+            assert page.locator('select').and_(page.get_by_label('Werk',exact=True)).input_value()=='101'
             page.get_by_label('Jaar',exact=True).wait_for()
             page.get_by_label('Jaar',exact=True).select_option('2026')
             page.get_by_label('Weeknummer',exact=True).select_option('53')
@@ -617,8 +617,8 @@ def main():
                 expect(page.locator('.hoursmatrix')).to_be_visible()
                 expect(page.get_by_label('Jaar',exact=True)).to_have_value('2020')
                 expect(page.get_by_label('Weeknummer',exact=True)).to_have_value('53')
-                expect(page.get_by_label('Werk',exact=True)).to_have_value('')
-                expect(page.get_by_label('Medewerker',exact=True)).to_have_value('')
+                expect(page.locator('select').and_(page.get_by_label('Werk',exact=True))).to_have_value('')
+                expect(page.locator('select').and_(page.get_by_label('Medewerker',exact=True))).to_have_value('')
             dashboard_week()
             matrix=page.locator('.hoursmatrix')
             a=matrix.get_by_role('row').filter(has=page.get_by_text('Weekproef A',exact=True))
