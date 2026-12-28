@@ -269,7 +269,7 @@ def main():
                         assert conn.execute('SELECT rate_cents FROM employee_sales_rates WHERE person=90').fetchone()[0]==5750
                     page.locator('#management-work-billing').get_by_role('button',name='Facturatiemethode instellen',exact=True).click()
                     page.get_by_label('Facturatiemethode',exact=True).wait_for()
-                    assert page.get_by_label('Werk',exact=True).input_value()=='90'
+                    assert page.locator('select').and_(page.get_by_label('Werk',exact=True)).input_value()=='90'
                     page.get_by_role('button',name='Terug naar werken',exact=True).click()
                     page.wait_for_function("document.querySelector('#heading').textContent === 'Werken'")
                     # Isolate these management fixtures from the subsequent supervisor
@@ -398,15 +398,29 @@ def main():
             assert not page.locator('#nav').get_by_role('button',name='Uren',exact=True).count()
             page.locator('#nav').get_by_role('button',name='Werken',exact=True).click()
             page.get_by_role('button',name='Uren invoeren',exact=True).click()
-            assert page.get_by_label('Werk',exact=True).input_value()=='101'
+            assert page.locator('select').and_(page.get_by_label('Werk',exact=True)).input_value()=='101'
             page.get_by_label('Jaar',exact=True).wait_for()
+            page.get_by_label('Jaar',exact=True).select_option('2026')
+            page.get_by_label('Weeknummer',exact=True).select_option('53')
+            page.get_by_text('Week 53 (2026) · Week open',exact=True).wait_for()
+            page.get_by_role('button',name='Dag indienen',exact=True).click()
+            calendar=page.get_by_role('dialog',name='Dag indienen')
+            assert calendar.get_by_role('button',name='Maandag 28-12-2026 – Geen open uren').is_disabled()
+            assert calendar.get_by_role('button',name='Zondag 03-01-2027 – Geen open uren').is_disabled()
+            calendar.get_by_role('button',name='Annuleren').click()
             if page.get_by_label('Jaar',exact=True).input_value()!='2027':
                 page.get_by_label('Jaar',exact=True).select_option('2027')
             if page.get_by_label('Weeknummer',exact=True).input_value()!='1':
                 page.get_by_label('Weeknummer',exact=True).select_option('1')
-            page.locator('#data select').nth(0).select_option('101')
-            assert page.locator('#data select').nth(1).input_value()=='101'
-            assert page.locator('#data select').nth(1).is_disabled()
+            employee_picker=page.locator('#data .relation-picker').nth(0)
+            employee_picker.locator('.relation-picker-trigger').click()
+            employee_picker.get_by_role('searchbox',name='Medewerker zoeken').fill('onbekend')
+            employee_picker.get_by_text('Geen overeenkomsten.',exact=True).wait_for()
+            employee_picker.get_by_role('searchbox',name='Medewerker zoeken').fill('medewerker')
+            employee_picker.get_by_role('button',name='Test medewerker',exact=True).click()
+            work_picker=page.locator('#data .relation-picker').nth(1)
+            assert work_picker.locator('.relation-picker-trigger').is_disabled()
+            assert 'Test werk' in work_picker.locator('.relation-picker-trigger').inner_text()
             page.get_by_role('button',name='+ Toevoegen',exact=True).click()
             field=page.get_by_label('Werkelijke uren 2027-01-05',exact=True)
             field.wait_for()
@@ -427,6 +441,23 @@ def main():
             assert next_field.evaluate("(el) => document.activeElement === el")
             with ftd.db() as conn:
                 assert [r[0] for r in conn.execute("SELECT hours FROM hours WHERE person=101 AND work=101 AND day BETWEEN '2027-01-05' AND '2027-01-07' ORDER BY day")]==[7,6,5]
+            page.set_viewport_size({"width":390,"height":844})
+            page.get_by_role('button',name='Dag indienen',exact=True).click()
+            calendar=page.get_by_role('dialog',name='Dag indienen')
+            calendar.wait_for()
+            assert calendar.locator('.hours-day-choices button').count()==7
+            assert calendar.bounding_box()['width']<=390
+            assert calendar.get_by_role('button',name='Maandag 04-01-2027 – Geen open uren').is_disabled()
+            assert calendar.get_by_role('button',name='Zondag 10-01-2027 – Geen open uren').is_disabled()
+            calendar.get_by_role('button',name='Annuleren').click()
+            assert calendar.is_hidden()
+            page.get_by_role('button',name='Dag indienen',exact=True).click()
+            calendar.get_by_role('button',name='Dinsdag 05-01-2027 – 7 uur indienen').click()
+            page.set_viewport_size({"width":1440,"height":900})
+            page.get_by_label('Werkelijke uren 2027-01-05',exact=True).wait_for()
+            page.wait_for_function("() => document.querySelector('[aria-label=\"Werkelijke uren 2027-01-05\"]')?.disabled === true")
+            with ftd.db() as conn:
+                assert [tuple(r) for r in conn.execute("SELECT day,status FROM hours WHERE person=101 AND work=101 ORDER BY day")]==[('2027-01-05','submitted'),('2027-01-06','open'),('2027-01-07','open')]
             page.once('dialog',lambda dialog: dialog.accept())
             page.get_by_role('button',name='Week indienen',exact=True).click()
             page.wait_for_timeout(500)
@@ -437,9 +468,15 @@ def main():
             page.get_by_role('button',name='Uren invoeren',exact=True).click()
             page.get_by_label('Weergave',exact=True).wait_for()
             assert page.get_by_label('Weergave',exact=True).input_value()=='person'
+            work_picker=page.locator('#data .relation-picker').nth(1)
+            work_picker.locator('.relation-picker-trigger').click()
+            work_picker.get_by_role('searchbox',name='Werk zoeken').fill('onbekend')
+            work_picker.get_by_text('Geen overeenkomsten.',exact=True).wait_for()
+            work_picker.get_by_role('searchbox',name='Werk zoeken').fill('test werk')
+            work_picker.get_by_role('button',name='Test werk',exact=True).click()
             if page.get_by_label('Weeknummer',exact=True).input_value()!='1':
                 page.get_by_label('Weeknummer',exact=True).select_option('1')
-            page.get_by_label('Medewerker',exact=True).select_option('101')
+            page.locator('#actions').get_by_label('Medewerker',exact=True).select_option('101')
             page.get_by_label('Werkelijke uren 2027-01-05',exact=True).wait_for()
             assert page.get_by_label('Werkelijke uren 2027-01-05',exact=True).input_value()=='7'
             page.get_by_label('Weeknummer',exact=True).select_option('2')
@@ -451,7 +488,7 @@ def main():
                 copied=conn.execute("SELECT hours,status FROM hours WHERE person=101 AND work=101 AND day='2027-01-12'").fetchone()
                 assert copied and tuple(copied)==(7,'open')
             page.get_by_label('Weergave',exact=True).select_option('work')
-            page.get_by_label('Werk',exact=True).select_option('101')
+            page.locator('select').and_(page.get_by_label('Werk',exact=True)).select_option('101')
             assert page.get_by_label('Werkelijke uren 2027-01-12',exact=True).input_value()=='7'
 
             page.locator('#nav').get_by_role('button',name='Declaraties',exact=True).click()
@@ -506,6 +543,34 @@ def main():
             record.get_by_role('button',name='Betaald registreren',exact=True).wait_for()
             with ftd.db() as conn:
                 assert conn.execute("SELECT status FROM expenses WHERE description='Parkeren browsertest'").fetchone()[0]=='approved'
+            # Approve one previously submitted hour through the real endpoint.
+            with ftd.db() as conn:
+                hour_id=conn.execute("SELECT id FROM hours WHERE person=101 AND work=101 AND day='2027-01-05'").fetchone()[0]
+            directie_login=page.request.post(f"http://127.0.0.1:{server.server_port}/login",data={'name':'browser-test','password':'local-test-password'})
+            assert directie_login.ok
+            headers={'Authorization':'Bearer '+directie_login.json()['token']}
+            assert page.request.post(f"http://127.0.0.1:{server.server_port}/approve/{hour_id}",headers=headers,data={}).ok
+            supervisor=browser.new_page(viewport={"width":1440,"height":900})
+            supervisor.goto(f"http://127.0.0.1:{server.server_port}/")
+            supervisor.locator('#login input[name=name]').fill('supervisor-test')
+            supervisor.locator('#login input[name=password]').fill('local-test-password')
+            supervisor.locator('#login button').click()
+            supervisor.get_by_label('Weekoverzicht').wait_for()
+            supervisor.get_by_label('Weekoverzicht').select_option('2027-01-04')
+            summary=supervisor.locator('#supervisor-hours-summary')
+            expect(summary.get_by_text('18 uur totaal',exact=True)).to_be_visible()
+            expect(summary.get_by_text('Goedgekeurd: 7 uur',exact=True)).to_be_visible()
+            expect(summary.get_by_text('Ingediend: 11 uur',exact=True)).to_be_visible()
+            supervisor.get_by_label('Weekoverzicht').select_option('2025-12-08')
+            expenses_summary=supervisor.locator('#supervisor-expenses-summary')
+            expect(expenses_summary.get_by_text('Goedgekeurd (nog te ontvangen): € 12,50',exact=True)).to_be_visible()
+            expense_row=supervisor.locator('#supervisor-expenses-history tbody tr').filter(has_text='Parkeren browsertest')
+            expect(expense_row).to_have_count(1)
+            expect(expense_row.get_by_text('Goedgekeurd',exact=True)).to_be_visible()
+            expect(expense_row.get_by_text('€ 12,50',exact=True)).to_be_visible()
+            supervisor.locator('#nav').get_by_role('button',name='Declaraties',exact=True).click()
+            expect(supervisor.locator('#expense-panel').get_by_text('Parkeren browsertest',exact=True)).to_be_visible()
+            supervisor.close()
             def payment_dialog(dialog):
                 dialog.accept('TEST-REF' if 'referentie' in dialog.message.lower() else __import__('datetime').date.today().isoformat())
             page.on('dialog',payment_dialog)
@@ -514,6 +579,20 @@ def main():
             with ftd.db() as conn:
                 assert conn.execute("SELECT status FROM expenses WHERE description='Parkeren browsertest'").fetchone()[0]=='paid'
             page.remove_listener('dialog',payment_dialog)
+            supervisor=browser.new_page(viewport={"width":1440,"height":900})
+            supervisor.goto(f"http://127.0.0.1:{server.server_port}/")
+            supervisor.locator('#login input[name=name]').fill('supervisor-test')
+            supervisor.locator('#login input[name=password]').fill('local-test-password')
+            supervisor.locator('#login button').click()
+            supervisor.get_by_label('Weekoverzicht').wait_for()
+            supervisor.get_by_label('Weekoverzicht').select_option('2025-12-08')
+            expenses_summary=supervisor.locator('#supervisor-expenses-summary')
+            expect(expenses_summary.get_by_text('Betaald: € 12,50',exact=True)).to_be_visible()
+            expense_row=supervisor.locator('#supervisor-expenses-history tbody tr').filter(has_text='Parkeren browsertest')
+            expect(expense_row).to_have_count(1)
+            expect(expense_row.get_by_text('Betaald',exact=True)).to_be_visible()
+            expect(expenses_summary.get_by_text('Goedgekeurd (nog te ontvangen): € 0,00',exact=True)).to_be_visible()
+            supervisor.close()
             panel.get_by_role('button',name='Sluiten',exact=True).click()
             # Management dashboard must open an entire ISO week, including unplanned
             # registrations across projects/owners and the calendar-year boundary.
@@ -538,8 +617,8 @@ def main():
                 expect(page.locator('.hoursmatrix')).to_be_visible()
                 expect(page.get_by_label('Jaar',exact=True)).to_have_value('2020')
                 expect(page.get_by_label('Weeknummer',exact=True)).to_have_value('53')
-                expect(page.get_by_label('Werk',exact=True)).to_have_value('')
-                expect(page.get_by_label('Medewerker',exact=True)).to_have_value('')
+                expect(page.locator('select').and_(page.get_by_label('Werk',exact=True))).to_have_value('')
+                expect(page.locator('select').and_(page.get_by_label('Medewerker',exact=True))).to_have_value('')
             dashboard_week()
             matrix=page.locator('.hoursmatrix')
             a=matrix.get_by_role('row').filter(has=page.get_by_text('Weekproef A',exact=True))
@@ -550,7 +629,7 @@ def main():
             expect(b.get_by_text('Goedgekeurd',exact=True)).to_be_visible()
             expect(matrix.get_by_text('Weekproef Alleen planning',exact=True)).to_be_visible()
             expect(matrix.get_by_role('row').filter(has_text='Week totaal').locator('th').nth(-2)).to_have_text('14')
-            page.get_by_label('Werk',exact=True).select_option(str(w1))
+            page.locator('select').and_(page.get_by_label('Werk',exact=True)).select_option(str(w1))
             expect(matrix.get_by_text('Weekproef B',exact=True)).to_have_count(0)
             dashboard_week()  # explicit dashboard link clears both filters
             expect(matrix.get_by_text('Weekproef B',exact=True)).to_be_visible()
@@ -580,7 +659,7 @@ def main():
             expect(page.get_by_label('Jaar',exact=True)).to_have_value('2027')
             page.get_by_label('Weeknummer',exact=True).select_option('1')
             expect(page.locator('.hoursmatrix')).to_be_visible()
-            page.get_by_label('Werk',exact=True).select_option(str(work))
+            page.locator('select').and_(page.get_by_label('Werk',exact=True)).select_option(str(work))
             def correct_dialog(dialog):
                 dialog.accept('6' if 'Gecorrigeerde' in dialog.message else 'Werkbon')
             page.on('dialog',correct_dialog)
@@ -597,7 +676,7 @@ def main():
             if not page.locator('#nav').is_visible():
                 page.locator('#nav-toggle').click()
             page.locator('#nav').get_by_role('button',name='Uren',exact=True).click()
-            page.get_by_label('Werk',exact=True).select_option(str(work))
+            page.locator('select').and_(page.get_by_label('Werk',exact=True)).select_option(str(work))
             page.once('dialog',lambda dialog:dialog.accept())
             with page.expect_response(lambda r:r.url.endswith('/row/delete') and r.status==200):
                 page.get_by_role('row').filter(has_text='Urenproef PR65').get_by_role('button',name='Regel verwijderen',exact=True).click()

@@ -93,7 +93,7 @@ FUNCTIONS={
  'works':{'view':('Werken bekijken',('works',)),'edit':('Werken wijzigen',('manage_work',))},
  'people':{'view':('Medewerkers bekijken',('people',)),'edit':('Medewerkers wijzigen',('manage_person',)),'rates':('Tarieven bekijken',('finance_rates',)),'rates_edit':('Tarieven wijzigen',('finance_rates_write',))},
  'planning':{'view':('Planning bekijken',('planning','assignments_read')),'edit':('Planning wijzigen',('plan_write','plan_batch','assignments_write','assignments_batch'))},
- 'hours':{'view':('Uren bekijken',('hours_people','hours_read','hours_roster','week_read')),'edit':('Uren invoeren',('hours_write','hours_batch')),'submit':('Uren indienen',('hours_submit',)),'approve':('Uren goedkeuren',('approve',)),'release':('Uren vrijgeven',('hours_release',))},
+ 'hours':{'view':('Uren bekijken',('hours_people','hours_read','hours_roster','week_read')),'edit':('Uren invoeren',('hours_write','hours_batch')),'submit':('Uren indienen',('hours_submit',)),'approve':('Uren goedkeuren',('approve','hours_approval_queue')),'release':('Uren vrijgeven',('hours_release',))},
  'invoices':{'view':('Facturen bekijken',('invoice_list','invoice_document')),'edit':('Facturen maken',('invoice_issue','manual_invoice_issue'))},
  'ledger':{'view':('Debiteuren bekijken',('finance_ledger',)),'payment':('Betalingen registreren',('finance_payment',))},
  'dashboard':{'view':('Dashboard bekijken',('finance_dashboard',))},
@@ -189,6 +189,7 @@ OPERATIONAL_ARCHIVE_RIGHTS={
 }
 
 DELEGABLE_FUNCTIONS={
+ ('uitvoerder','hours','approve'),
  ('planner','planning','delete'),
  ('planner','planning','assignment_delete'),
  ('administratie','planning','delete'),
@@ -328,6 +329,7 @@ def auth(*roles):
  rule=FUNCTION_ENDPOINTS.get(request.endpoint)
  if request.endpoint in ('manage_work','manage_person') and request.method=='POST' and payload().get('id') is None:
   rule=(rule[0],'add')
+ if request.endpoint=='week_lock_close' and u['role']=='uitvoerder': abort(403)
  if roles and u['role'] not in roles:
   if not rule or (u['role'],*rule) not in DELEGABLE_FUNCTIONS: abort(403)
  if u['role']!='directie':
@@ -346,7 +348,7 @@ def auth(*roles):
   with db() as c: restriction=c.execute('SELECT denied FROM user_restrictions WHERE name=?',(u['name'],)).fetchone()
   if restriction:
    blocked=set(json.loads(restriction['denied']))
-   aliases={'contacts_save':{'customers_contact_save'},'contacts_link':{'customers_contact_save'},
+   aliases={'hours_approval_queue':{'approve','hours_read'},'contacts_save':{'customers_contact_save'},'contacts_link':{'customers_contact_save'},
             'customers_contact_save':{'contacts_save','contacts_link'}}
    if blocked.intersection({request.endpoint}|aliases.get(request.endpoint,set())): abort(403)
  return u
@@ -773,10 +775,38 @@ def hours_release(id):
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f"hours released {id}: {reason.strip()}"))
  return jsonify(ok=True)
 
+@app.get('/hours/approval-queue')
+def hours_approval_queue():
+ u=auth('uitvoerder')
+ if u['role']!='uitvoerder': abort(403)
+ with db() as c:
+  if not screen_permissions(c,u['role'])['hours']: abort(403)
+  if not function_permissions(c,u['role'])['hours']['view']: abort(403)
+  if not function_permissions(c,u['role'])['hours']['approve']: abort(403)
+  rows=c.execute(
+   "SELECT hours.id,hours.day,hours.hours,hours.owner,"
+   "people.name AS employee,works.name AS project "
+   "FROM hours JOIN people ON people.id=hours.person "
+   "JOIN works ON works.id=hours.work "
+   "WHERE hours.status='submitted' AND hours.owner<>? "
+   "AND hours.work IN (SELECT work FROM work_access WHERE name=?) "
+   "AND "+employee_filter('person')+
+   " ORDER BY hours.day,hours.id",
+   (u['name'],u['name'],u['name'],u['name']))
+  return jsonify([dict(r) for r in rows])
+
 @app.post('/approve/<int:id>')
 def approve(id):
  u=auth('directie','administratie')
  with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  if u['role']=='uitvoerder':
+   if not function_permissions(c,u['role'])['hours']['approve']: abort(403)
+   if not screen_permissions(c,u['role'])['hours']: abort(403)
+   permitted=c.execute(
+    'SELECT id FROM hours WHERE id=? AND work IN (SELECT work FROM work_access WHERE name=?) AND '+employee_filter('person'),
+    (id,u['name'],u['name'],u['name'])).fetchone()
+   if not permitted: abort(403)
   r=c.execute("UPDATE hours SET status='approved' WHERE id=? AND status='submitted' AND owner<>?",(id,u['name']))
   if r.rowcount!=1: abort(409)
   c.execute('CREATE TABLE IF NOT EXISTS approved_hour_costs(hour_id INTEGER PRIMARY KEY REFERENCES hours(id) ON DELETE CASCADE, rate_cents INTEGER NOT NULL, approved_by TEXT NOT NULL, approved_at TEXT DEFAULT CURRENT_TIMESTAMP)')

@@ -122,6 +122,14 @@ class ExpenseTest(unittest.TestCase):
             json={'revision':3,'status':'approved'}
         ).status_code,200)
 
+        # Own history remains readable after approval, while other supervisors
+        # on the very same project remain unable to see it.
+        history=self.client.get('/expenses',headers=worker).json
+        self.assertEqual([(r['owner'],r['status'],r['total_cents']) for r in history],
+                         [('worker','approved',1250)])
+        self.assertEqual(self.client.get('/expenses',headers=other).json,[])
+        self.assertEqual(self.client.get(path+'/receipt',headers=worker).status_code,200)
+
         totals=self.client.get(
             '/expenses/totals',headers=director
         ).json
@@ -143,6 +151,10 @@ class ExpenseTest(unittest.TestCase):
 
         self.assertEqual(totals[0]['open_cents'],0)
         self.assertEqual(totals[0]['total_cents'],1250)
+        history=self.client.get('/expenses',headers=worker).json
+        self.assertEqual([(r['owner'],r['status'],r['total_cents']) for r in history],
+                         [('worker','paid',1250)])
+        self.assertEqual(self.client.get('/expenses',headers=other).json,[])
 
     def test_access(self):
         self.assertEqual(
