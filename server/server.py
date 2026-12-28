@@ -189,6 +189,7 @@ OPERATIONAL_ARCHIVE_RIGHTS={
 }
 
 DELEGABLE_FUNCTIONS={
+ ('uitvoerder','hours','approve'),
  ('planner','planning','delete'),
  ('planner','planning','assignment_delete'),
  ('administratie','planning','delete'),
@@ -328,6 +329,7 @@ def auth(*roles):
  rule=FUNCTION_ENDPOINTS.get(request.endpoint)
  if request.endpoint in ('manage_work','manage_person') and request.method=='POST' and payload().get('id') is None:
   rule=(rule[0],'add')
+ if request.endpoint=='week_lock_close' and u['role']=='uitvoerder': abort(403)
  if roles and u['role'] not in roles:
   if not rule or (u['role'],*rule) not in DELEGABLE_FUNCTIONS: abort(403)
  if u['role']!='directie':
@@ -777,6 +779,14 @@ def hours_release(id):
 def approve(id):
  u=auth('directie','administratie')
  with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  if u['role']=='uitvoerder':
+   if not function_permissions(c,u['role'])['hours']['approve']: abort(403)
+   if not screen_permissions(c,u['role'])['hours']: abort(403)
+   permitted=c.execute(
+    'SELECT id FROM hours WHERE id=? AND work IN (SELECT work FROM work_access WHERE name=?) AND '+employee_filter('person'),
+    (id,u['name'],u['name'],u['name'])).fetchone()
+   if not permitted: abort(403)
   r=c.execute("UPDATE hours SET status='approved' WHERE id=? AND status='submitted' AND owner<>?",(id,u['name']))
   if r.rowcount!=1: abort(409)
   c.execute('CREATE TABLE IF NOT EXISTS approved_hour_costs(hour_id INTEGER PRIMARY KEY REFERENCES hours(id) ON DELETE CASCADE, rate_cents INTEGER NOT NULL, approved_by TEXT NOT NULL, approved_at TEXT DEFAULT CURRENT_TIMESTAMP)')
