@@ -80,6 +80,42 @@ class DelegatedApprovalTests(unittest.TestCase):
             headers=headers,json={}
         )
 
+    def test_approval_queue(self):
+        worker = self.login('worker')
+        route = '/hours/approval-queue'
+
+        self.assertEqual(
+            self.client.get(route, headers=worker).status_code,403
+        )
+
+        self.grant(True)
+        worker = self.login('worker')
+
+        response = self.client.get(route,headers=worker)
+        self.assertEqual(response.status_code,200,response.data)
+
+        rows = response.json
+        self.assertEqual({r['id'] for r in rows},{2,5})
+
+        for row in rows:
+            self.assertNotEqual(row['owner'],'worker')
+            self.assertEqual(row['employee'],'A')
+            self.assertEqual(row['project'],'A')
+            self.assertNotIn('rate_cents',row)
+
+        own = self.client.get('/hours',headers=worker).json
+        self.assertEqual({r['id'] for r in own},{1})
+
+        self.assertEqual(self.approve(2,worker).status_code,200)
+        rows = self.client.get(route,headers=worker).json
+        self.assertEqual({r['id'] for r in rows},{5})
+
+        self.grant(False)
+        worker = self.login('worker')
+        self.assertEqual(
+            self.client.get(route,headers=worker).status_code,403
+        )
+
     def test_four_eyes(self):
         worker = self.login('worker')
 

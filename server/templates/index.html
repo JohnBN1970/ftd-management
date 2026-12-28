@@ -355,13 +355,21 @@ function supervisorWeekTotals(key,hours,expenses){
 async function showSupervisorDashboard(path){
  const ticket=++epoch,canExpenses=screenRights.expenses!==false&&moduleRights.expenses?.view!==false&&!denied.includes('expenses_read');
  const data=await api('/hours');
+ const canApprove=screenRights.hours!==false&&
+  moduleRights.hours?.approve===true&&
+  !denied.includes('approve')&&!denied.includes('hours_read');
+ let approvalRows=[],approvalError=false;
+ if(canApprove){
+  try{approvalRows=await api('/hours/approval-queue')}
+  catch(e){approvalError=true}
+ }
  let expenses=[],expenseError=false;
  if(canExpenses){try{expenses=await api('/expenses')}catch(e){expenseError=true}}
  if(ticket!==epoch)return;
  current=path;el('heading').textContent='Mijn taken';el('actions').replaceChildren();const out=el('data');out.replaceChildren();
  const now=new Date(),today=new Date(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())).toISOString().slice(0,10),currentKey=supervisorWeekKey(today);
  const previousKey=new Date(new Date(currentKey+'T00:00:00Z').getTime()-604800000).toISOString().slice(0,10);
- const keys=new Set([currentKey,previousKey,...data.map(r=>supervisorWeekKey(r.day)),...expenses.map(r=>supervisorWeekKey(r.day))]);
+ const keys=new Set([currentKey,previousKey,...data.map(r=>supervisorWeekKey(r.day)),...approvalRows.map(r=>supervisorWeekKey(r.day)),...expenses.map(r=>supervisorWeekKey(r.day))]);
  const picker=node('select',undefined,el('actions'));picker.setAttribute('aria-label','Weekoverzicht');
  const weekLabel=key=>{const p=supervisorWeekPeriod(key);return 'Week '+p.week+' ('+p.year+')'+(key===currentKey?' – Deze week':key===previousKey?' – Vorige week':'')};
  for(const key of [...keys].sort().reverse()){node('option',weekLabel(key),picker).value=key}
@@ -370,6 +378,11 @@ async function showSupervisorDashboard(path){
  const hoursCard=node('section',undefined,grid);hoursCard.className='dashboard-card';hoursCard.id='supervisor-hours-summary';
  const expenseCard=canExpenses?node('section',undefined,grid):null;if(expenseCard){expenseCard.className='dashboard-card';expenseCard.id='supervisor-expenses-summary'}
  const number=new Intl.NumberFormat('nl-NL',{maximumFractionDigits:4}),money=new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'});
+ const approvalPanel=canApprove?node('section',undefined,out):null;
+ if(approvalPanel){
+  approvalPanel.className='dashboard-panel';
+  approvalPanel.id='supervisor-approval-queue';
+ }
  const expenseHistory=canExpenses?node('section',undefined,out):null;
  if(expenseHistory){expenseHistory.className='dashboard-panel';expenseHistory.id='supervisor-expenses-history'}
  const openHours=key=>{const p=supervisorWeekPeriod(key);planningYear=p.year;supervisorEntry={view:'work',week:p.week};return show('/hours','Werken')};
@@ -379,6 +392,43 @@ async function showSupervisorDashboard(path){
   node('strong',number.format(h.open+h.submitted+h.approved)+' uur totaal',hoursCard);
   for(const [label,value] of [['Open',h.open],['Ingediend',h.submitted],['Goedgekeurd',h.approved]])node('p',label+': '+number.format(value)+' uur',hoursCard);
   button(hoursCard,'Uren bekijken / boeken',()=>openHours(key));
+  if(approvalPanel){
+   approvalPanel.replaceChildren();
+   node('h3','Te beoordelen uren · '+weekLabel(key),approvalPanel);
+   if(approvalError){
+    node('p','Beoordelingslijst niet beschikbaar.',approvalPanel);
+   }else{
+    const pending=approvalRows.filter(r=>r.day>=key&&r.day<=p.end);
+    node('p',pending.length+' registraties te beoordelen',approvalPanel);
+    if(!pending.length){
+     node('p','Geen uren te beoordelen in deze week.',approvalPanel);
+    }else{
+     const wrapper=node('div',undefined,approvalPanel);
+     wrapper.className='forecast-table';
+     const table=node('table',undefined,wrapper);
+     const head=node('tr',undefined,node('thead',undefined,table));
+     for(const label of ['Datum','Medewerker','Werk','Uren','Ingediend door','Actie']){
+      node('th',label,head).scope='col';
+     }
+     const body=node('tbody',undefined,table);
+     for(const r of pending){
+      const tr=node('tr',undefined,body);
+      for(const value of [r.day,r.employee,r.project,number.format(r.hours),r.owner]){
+       node('td',value,tr);
+      }
+      const approveButton=button(node('td',undefined,tr),'Goedkeuren',async()=>{
+       if(!confirm('Deze urenregistratie goedkeuren?'))return;
+       approveButton.disabled=true;
+       try{
+        await api('/approve/'+r.id,{});
+        approvalRows=await api('/hours/approval-queue');
+        if(ticket===epoch)draw();
+       }finally{approveButton.disabled=false}
+      });
+     }
+    }
+   }
+  }
   if(expenseCard){
    expenseCard.replaceChildren();node('h3','Projectdeclaraties · '+weekLabel(key),expenseCard);
    if(expenseError)node('p','Declaraties konden niet worden geladen. Vernieuw het dashboard.',expenseCard);
