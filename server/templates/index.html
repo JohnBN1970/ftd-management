@@ -1670,7 +1670,35 @@ if(path==='/hours'){
  const legend=node('span',undefined,a);legend.setAttribute('aria-label','Legenda urenafwijking');legend.classList.add('hours-legend');if(role==='uitvoerder')legend.hidden=true;
  for(const [label,color] of [['Overschrijding','#b42318'],['Onder planning','#8a6d00'],['Op schema','#16703a']]){const item=node('span',undefined,legend);item.style.color=color;item.style.fontWeight='bold';node('span','● '+label,item)}
  if(role!=='planner'){
-  button(a,'Dag indienen',async()=>{if(saving||dirty||planDirty)throw Error('Wacht tot alle wijzigingen zijn opgeslagen');const d=prompt('Datum indienen (JJJJ-MM-DD)');if(!d)return;await api('/hours/submit',{day:d});await show('/hours','Uren')});
+   const dayDialog=node('dialog',undefined,a);dayDialog.className='hours-day-dialog';dayDialog.setAttribute('aria-labelledby','hours-day-title');
+   const dayHeading=node('h3','Dag indienen',dayDialog);dayHeading.id='hours-day-title';
+   const dayPeriod=node('p','',dayDialog);
+   const dayChoices=node('div',undefined,dayDialog);dayChoices.className='hours-day-choices';
+   button(dayDialog,'Annuleren',()=>dayDialog.close());
+   button(a,'Dag indienen',()=>{
+    if(saving||dirty||planDirty)throw Error('Wacht tot alle wijzigingen zijn opgeslagen');
+    if(lockState.status==='closed')throw Error('Deze week is afgesloten');
+    const selectedYear=planningYear,selectedWeek=Number(week.value),start=isoMonday(selectedYear,selectedWeek);
+    dayPeriod.textContent='Week '+selectedWeek+' ('+selectedYear+') · Kies de dag waarvan je alle eigen open uren wilt indienen.';
+    dayChoices.replaceChildren();
+    for(let i=0;i<7;i++){
+     const date=new Date(start.getTime()+i*86400000),day=date.toISOString().slice(0,10);
+     const open=rows.filter(r=>r.day===day&&r.status==='open'&&r.owner===accountName);
+     const weekday=['Maandag','Dinsdag','Woensdag','Donderdag','Vrijdag','Zaterdag','Zondag'][i];
+     const dateLabel=day.slice(8)+'-'+day.slice(5,7)+'-'+day.slice(0,4);
+     const count=new Intl.NumberFormat('nl-NL',{maximumFractionDigits:2}).format(open.reduce((sum,r)=>sum+Number(r.hours),0));
+     const choice=button(dayChoices,undefined,async()=>{
+      if(saving||dirty||planDirty||planningYear!==selectedYear||Number(week.value)!==selectedWeek){dayDialog.close();throw Error('De weekstaat is gewijzigd. Open de kalender opnieuw.');}
+      if(!open.length)return;
+      dayDialog.close();
+      saving=true;
+      try{await api('/hours/submit',{day});await show('/hours','Uren')}finally{saving=false}
+     });
+     node('strong',weekday,choice);node('span',dateLabel,choice);node('small',open.length?count+' uur open':'Geen open uren',choice);
+     choice.disabled=!open.length;choice.setAttribute('aria-label',weekday+' '+dateLabel+' – '+(open.length?count+' uur indienen':'Geen open uren'));
+    }
+    dayDialog.showModal();
+   });
   button(a,'Week indienen',async()=>{if(saving||dirty||planDirty)throw Error('Wacht tot alle wijzigingen zijn opgeslagen');const start=isoMonday(planningYear,Number(week.value));const end=new Date(start);end.setUTCDate(end.getUTCDate()+6);const from=start.toISOString().slice(0,10),to=end.toISOString().slice(0,10);const open=rows.filter(r=>r.day>=from&&r.day<=to&&r.status==='open'&&r.owner===accountName);if(!open.length)throw Error('Er zijn geen geregistreerde uren om in te dienen voor week '+week.value+'. Vul eerst de werkelijk gewerkte uren in.');if(!confirm(open.length+' eigen open urenregistratie(s) van week '+week.value+' indienen en vergrendelen?'))return;await api('/hours/submit',{year:planningYear,week:Number(week.value)});await show('/hours','Uren')});
  }
  if(role==='uitvoerder')button(a,'Vorige week kopiëren',async()=>{
@@ -1821,8 +1849,10 @@ if(path==='/hours'){
 
  if((planner()||role==='uitvoerder')&&lockState.status!=='closed'){
   const editor=node('div',undefined,out);out.insertBefore(editor,t);editor.classList.add('action-toolbar');
-  const personSelect=node('select',undefined,editor);node('option','Medewerker kiezen',personSelect).value='';for(const p of people.filter(x=>!x.archived)){const o=node('option',p.name,personSelect);o.value=p.id}
-  const workSelect=node('select',undefined,editor);node('option','Werk kiezen',workSelect).value='';for(const w of works.filter(x=>!x.archived)){const o=node('option',w.name,workSelect);o.value=w.id}if(ws.value)workSelect.value=ws.value;if(role==='uitvoerder'&&supervisorView==='person'&&employee.value){personSelect.value=employee.value;personSelect.disabled=true}if(role==='uitvoerder'&&supervisorView==='work'&&ws.value)workSelect.disabled=true;workSelect.onchange=()=>{};
+   const personLocked=role==='uitvoerder'&&supervisorView==='person'&&Boolean(employee.value);
+   const workLocked=role==='uitvoerder'&&supervisorView==='work'&&Boolean(ws.value);
+   const personSelect=relationPicker(editor,{caption:'Medewerker',placeholder:'Medewerker kiezen',searchLabel:'Medewerker zoeken',items:people.filter(x=>!x.archived||(personLocked&&String(x.id)===employee.value)).map(x=>({id:x.id,label:x.name})),value:personLocked?employee.value:'',disabled:personLocked});
+   const workSelect=relationPicker(editor,{caption:'Werk',placeholder:'Werk kiezen',searchLabel:'Werk zoeken',items:works.filter(x=>!x.archived||(workLocked&&String(x.id)===ws.value)).map(x=>({id:x.id,label:x.name})),value:ws.value,disabled:workLocked});
   button(editor,'+ Toevoegen',()=>{if(dirty||planDirty)throw Error('Sla eerst de gewijzigde uren en planning op');const person=+personSelect.value,work=+workSelect.value;if(!person||!work)throw Error('Selecteer medewerker en werk');const key=person+'/'+work;if(pairs.has(key))throw Error('Deze medewerker en dit werk staan al in de matrix');extraPairs.set(key,{person,work,day:days[0]});draw()});
 
  }
