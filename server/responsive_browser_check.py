@@ -476,7 +476,7 @@ def main():
             work_picker.get_by_role('button',name='Test werk',exact=True).click()
             if page.get_by_label('Weeknummer',exact=True).input_value()!='1':
                 page.get_by_label('Weeknummer',exact=True).select_option('1')
-            page.get_by_label('Medewerker',exact=True).select_option('101')
+            page.locator('#actions').get_by_label('Medewerker',exact=True).select_option('101')
             page.get_by_label('Werkelijke uren 2027-01-05',exact=True).wait_for()
             assert page.get_by_label('Werkelijke uren 2027-01-05',exact=True).input_value()=='7'
             page.get_by_label('Weeknummer',exact=True).select_option('2')
