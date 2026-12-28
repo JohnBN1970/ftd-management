@@ -488,7 +488,7 @@ def main():
                 copied=conn.execute("SELECT hours,status FROM hours WHERE person=101 AND work=101 AND day='2027-01-12'").fetchone()
                 assert copied and tuple(copied)==(7,'open')
             page.get_by_label('Weergave',exact=True).select_option('work')
-            page.get_by_label('Werk',exact=True).select_option('101')
+            page.locator('select').and_(page.get_by_label('Werk',exact=True)).select_option('101')
             assert page.get_by_label('Werkelijke uren 2027-01-12',exact=True).input_value()=='7'
 
             page.locator('#nav').get_by_role('button',name='Declaraties',exact=True).click()
@@ -629,7 +629,7 @@ def main():
             expect(b.get_by_text('Goedgekeurd',exact=True)).to_be_visible()
             expect(matrix.get_by_text('Weekproef Alleen planning',exact=True)).to_be_visible()
             expect(matrix.get_by_role('row').filter(has_text='Week totaal').locator('th').nth(-2)).to_have_text('14')
-            page.get_by_label('Werk',exact=True).select_option(str(w1))
+            page.locator('select').and_(page.get_by_label('Werk',exact=True)).select_option(str(w1))
             expect(matrix.get_by_text('Weekproef B',exact=True)).to_have_count(0)
             dashboard_week()  # explicit dashboard link clears both filters
             expect(matrix.get_by_text('Weekproef B',exact=True)).to_be_visible()
@@ -659,7 +659,7 @@ def main():
             expect(page.get_by_label('Jaar',exact=True)).to_have_value('2027')
             page.get_by_label('Weeknummer',exact=True).select_option('1')
             expect(page.locator('.hoursmatrix')).to_be_visible()
-            page.get_by_label('Werk',exact=True).select_option(str(work))
+            page.locator('select').and_(page.get_by_label('Werk',exact=True)).select_option(str(work))
             def correct_dialog(dialog):
                 dialog.accept('6' if 'Gecorrigeerde' in dialog.message else 'Werkbon')
             page.on('dialog',correct_dialog)
@@ -676,7 +676,7 @@ def main():
             if not page.locator('#nav').is_visible():
                 page.locator('#nav-toggle').click()
             page.locator('#nav').get_by_role('button',name='Uren',exact=True).click()
-            page.get_by_label('Werk',exact=True).select_option(str(work))
+            page.locator('select').and_(page.get_by_label('Werk',exact=True)).select_option(str(work))
             page.once('dialog',lambda dialog:dialog.accept())
             with page.expect_response(lambda r:r.url.endswith('/row/delete') and r.status==200):
                 page.get_by_role('row').filter(has_text='Urenproef PR65').get_by_role('button',name='Regel verwijderen',exact=True).click()
