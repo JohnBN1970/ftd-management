@@ -370,6 +370,8 @@ async function showSupervisorDashboard(path){
  const hoursCard=node('section',undefined,grid);hoursCard.className='dashboard-card';hoursCard.id='supervisor-hours-summary';
  const expenseCard=canExpenses?node('section',undefined,grid):null;if(expenseCard){expenseCard.className='dashboard-card';expenseCard.id='supervisor-expenses-summary'}
  const number=new Intl.NumberFormat('nl-NL',{maximumFractionDigits:4}),money=new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'});
+ const expenseHistory=canExpenses?node('section',undefined,out):null;
+ if(expenseHistory){expenseHistory.className='dashboard-panel';expenseHistory.id='supervisor-expenses-history'}
  const openHours=key=>{const p=supervisorWeekPeriod(key);planningYear=p.year;supervisorEntry={view:'work',week:p.week};return show('/hours','Werken')};
  function draw(){
   const key=picker.value,p=supervisorWeekPeriod(key),summary=supervisorWeekTotals(key,data,expenses),h=summary.hours,e=summary.expenses;
@@ -385,6 +387,19 @@ async function showSupervisorDashboard(path){
     for(const [label,value] of [['Concept',e.draft],['Ingediend',e.submitted],['Goedgekeurd (nog te ontvangen)',e.approved],['Betaald',e.paid],['Afgekeurd',e.rejected]])node('p',label+': '+money.format(value/100),expenseCard);
    }
    button(expenseCard,'Declaraties openen',()=>show('/expenses','Declaraties'));
+   expenseHistory.replaceChildren();node('h3','Ingediende declaraties · '+weekLabel(key),expenseHistory);
+   if(expenseError){node('p','Declaratiehistorie niet beschikbaar.',expenseHistory);return}
+   const declared=expenses.filter(r=>r.day>=key&&r.day<=p.end&&r.status!=='draft').sort((a,b)=>b.day.localeCompare(a.day)||b.id-a.id);
+   if(!declared.length){node('p','Geen ingediende declaraties in deze week.',expenseHistory);return}
+   const wrapper=node('div',undefined,expenseHistory);wrapper.className='forecast-table';
+   const table=node('table',undefined,wrapper),head=node('tr',undefined,node('thead',undefined,table));
+   for(const label of ['Datum','Project','Declaratie','Bedrag incl. btw','Status']){const th=node('th',label,head);th.scope='col'}
+   const body=node('tbody',undefined,table);
+   const statuses={submitted:'Ingediend',approved:'Goedgekeurd',rejected:'Afgewezen',paid:'Betaald'};
+   for(const r of declared){
+    const tr=node('tr',undefined,body);
+    for(const value of [r.day.split('-').reverse().join('-'),r.project,[r.number,r.description].filter(Boolean).join(' · '),money.format(r.total_cents/100),statuses[r.status]||r.status])node('td',value,tr);
+   }
   }
  }
  picker.onchange=draw;draw();
