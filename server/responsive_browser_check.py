@@ -400,13 +400,27 @@ def main():
             page.get_by_role('button',name='Uren invoeren',exact=True).click()
             assert page.get_by_label('Werk',exact=True).input_value()=='101'
             page.get_by_label('Jaar',exact=True).wait_for()
+            page.get_by_label('Jaar',exact=True).select_option('2026')
+            page.get_by_label('Weeknummer',exact=True).select_option('53')
+            page.get_by_text('Week 53 (2026) · Week open',exact=True).wait_for()
+            page.get_by_role('button',name='Dag indienen',exact=True).click()
+            calendar=page.get_by_role('dialog',name='Dag indienen')
+            assert calendar.get_by_role('button',name='Maandag 28-12-2026 – Geen open uren').is_disabled()
+            assert calendar.get_by_role('button',name='Zondag 03-01-2027 – Geen open uren').is_disabled()
+            calendar.get_by_role('button',name='Annuleren').click()
             if page.get_by_label('Jaar',exact=True).input_value()!='2027':
                 page.get_by_label('Jaar',exact=True).select_option('2027')
             if page.get_by_label('Weeknummer',exact=True).input_value()!='1':
                 page.get_by_label('Weeknummer',exact=True).select_option('1')
-            page.locator('#data select').nth(0).select_option('101')
-            assert page.locator('#data select').nth(1).input_value()=='101'
-            assert page.locator('#data select').nth(1).is_disabled()
+            employee_picker=page.locator('#data .relation-picker').nth(0)
+            employee_picker.locator('.relation-picker-trigger').click()
+            employee_picker.get_by_role('searchbox',name='Medewerker zoeken').fill('onbekend')
+            employee_picker.get_by_text('Geen overeenkomsten.',exact=True).wait_for()
+            employee_picker.get_by_role('searchbox',name='Medewerker zoeken').fill('medewerker')
+            employee_picker.get_by_role('button',name='Test medewerker',exact=True).click()
+            work_picker=page.locator('#data .relation-picker').nth(1)
+            assert work_picker.locator('.relation-picker-trigger').is_disabled()
+            assert 'Test werk' in work_picker.locator('.relation-picker-trigger').inner_text()
             page.get_by_role('button',name='+ Toevoegen',exact=True).click()
             field=page.get_by_label('Werkelijke uren 2027-01-05',exact=True)
             field.wait_for()
@@ -427,6 +441,23 @@ def main():
             assert next_field.evaluate("(el) => document.activeElement === el")
             with ftd.db() as conn:
                 assert [r[0] for r in conn.execute("SELECT hours FROM hours WHERE person=101 AND work=101 AND day BETWEEN '2027-01-05' AND '2027-01-07' ORDER BY day")]==[7,6,5]
+            page.set_viewport_size({"width":390,"height":844})
+            page.get_by_role('button',name='Dag indienen',exact=True).click()
+            calendar=page.get_by_role('dialog',name='Dag indienen')
+            calendar.wait_for()
+            assert calendar.locator('.hours-day-choices button').count()==7
+            assert calendar.bounding_box()['width']<=390
+            assert calendar.get_by_role('button',name='Maandag 04-01-2027 – Geen open uren').is_disabled()
+            assert calendar.get_by_role('button',name='Zondag 10-01-2027 – Geen open uren').is_disabled()
+            calendar.get_by_role('button',name='Annuleren').click()
+            assert calendar.is_hidden()
+            page.get_by_role('button',name='Dag indienen',exact=True).click()
+            calendar.get_by_role('button',name='Dinsdag 05-01-2027 – 7 uur indienen').click()
+            page.set_viewport_size({"width":1440,"height":900})
+            page.get_by_label('Werkelijke uren 2027-01-05',exact=True).wait_for()
+            page.wait_for_function("() => document.querySelector('[aria-label=\"Werkelijke uren 2027-01-05\"]')?.disabled === true")
+            with ftd.db() as conn:
+                assert [tuple(r) for r in conn.execute("SELECT day,status FROM hours WHERE person=101 AND work=101 ORDER BY day")]==[('2027-01-05','submitted'),('2027-01-06','open'),('2027-01-07','open')]
             page.once('dialog',lambda dialog: dialog.accept())
             page.get_by_role('button',name='Week indienen',exact=True).click()
             page.wait_for_timeout(500)
@@ -437,6 +468,12 @@ def main():
             page.get_by_role('button',name='Uren invoeren',exact=True).click()
             page.get_by_label('Weergave',exact=True).wait_for()
             assert page.get_by_label('Weergave',exact=True).input_value()=='person'
+            work_picker=page.locator('#data .relation-picker').nth(1)
+            work_picker.locator('.relation-picker-trigger').click()
+            work_picker.get_by_role('searchbox',name='Werk zoeken').fill('onbekend')
+            work_picker.get_by_text('Geen overeenkomsten.',exact=True).wait_for()
+            work_picker.get_by_role('searchbox',name='Werk zoeken').fill('test werk')
+            work_picker.get_by_role('button',name='Test werk',exact=True).click()
             if page.get_by_label('Weeknummer',exact=True).input_value()!='1':
                 page.get_by_label('Weeknummer',exact=True).select_option('1')
             page.get_by_label('Medewerker',exact=True).select_option('101')
