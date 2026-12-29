@@ -260,8 +260,8 @@ function planningWeeks(year){
  new Date(Date.UTC(year,0,1)).getUTCDay()===4 ? 53 : 52;
 }
 
-async function invoicePdf(number,kind='invoice'){
-  const res=await fetch('/invoices/'+encodeURIComponent(number)+'/documents/'+kind,{headers:{Authorization:'Bearer '+token},redirect:'error',cache:'no-store'});
+async function fetchPdf(url){
+  const res=await fetch(url,{headers:{Authorization:'Bearer '+token},redirect:'error',cache:'no-store'});
   if(!res.ok){
    const err=await res.json().catch(()=>({}));
    throw Error(err.error||'PDF ophalen mislukt (HTTP '+res.status+')');
@@ -270,11 +270,16 @@ async function invoicePdf(number,kind='invoice'){
   if(!pdf.size||!pdf.type.startsWith('application/pdf')||await pdf.slice(0,5).text()!=='%PDF-')throw Error('De server heeft geen geldig PDF-bestand teruggegeven.');
   return pdf;
 }
+async function invoicePdf(number,kind='invoice'){
+ return fetchPdf('/invoices/'+encodeURIComponent(number)+'/documents/'+kind);
+}
+function downloadPdf(pdf,filename){
+ const url=URL.createObjectURL(pdf),link=node('a');
+ link.href=url;link.download=filename;
+ document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
 async function downloadInvoiceDocument(number,kind='invoice'){
-  const pdf=await invoicePdf(number,kind);
-  const url=URL.createObjectURL(pdf),link=node('a');
-  link.href=url;link.download=(kind==='invoice'?'Factuur':'Weekstaat')+'-'+number+'.pdf';
-  document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+ downloadPdf(await invoicePdf(number,kind),(kind==='invoice'?'Factuur':'Weekstaat')+'-'+number+'.pdf');
 }
 
 let openInvoiceDraft=null;
@@ -745,7 +750,7 @@ if(path==='/invoices/new'){
  const currentPeriod=()=>{const now=new Date(),d=new Date(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate()));d.setUTCDate(d.getUTCDate()+4-(d.getUTCDay()||7));return {year:d.getUTCFullYear(),week:Math.ceil(((d-Date.UTC(d.getUTCFullYear(),0,1))/86400000+1)/7)}};
  const year=node('input',undefined,node('label','Jaar ',hourFields));year.type='number';year.min=2020;year.max=2100;year.value=currentPeriod().year;
  const week=node('input',undefined,node('label','Weeknummer ',hourFields));week.type='number';week.min=1;week.max=53;week.value=currentPeriod().week;
- const note=node('p','Urenfacturen gebruiken uitsluitend goedgekeurde, nog niet gefactureerde uren. Het goedgekeurde verkooptarief per medewerker wordt gebruikt.',hourFields);
+ const note=node('p','Urenfacturen gebruiken uitsluitend goedgekeurde, nog niet gefactureerde uren. Het bij goedkeuring vastgelegde verkooptarief (projecttarief, anders medewerkerstarief) wordt gebruikt.',hourFields);
 
  const customer=node('input',undefined,node('label','Klant ',f));customer.required=true;customer.maxLength=500;
  const addressFields={};for(const [key,label] of [["invoice_address","Straat en huisnummer"],["invoice_postcode","Postcode"],["invoice_city","Plaats"],["invoice_contact","Contactpersoon"],["invoice_email","Factuur-e-mailadres"]]){const field=node('input',undefined,node('label',label+' ',f));field.maxLength=500;field.readOnly=true;addressFields[key]=field;}
@@ -1388,7 +1393,7 @@ if(path==='/users/manage'){
  const tariffs=node('section',undefined,management);tariffs.className='management-panel';tariffs.id='management-tariffs';
  node('h3','Tarieven per medewerker',tariffs);
  node('p','Inkooptarief = medewerker; Opslagtarief = totaal inkoop inclusief koppelbaas; Verkooptarief = opdrachtgever. Alle bedragen per uur, excl. btw.',tariffs);
- node('p','Bestaande bedragen staan bij Opslagtarief. Verkooptarief moet afzonderlijk worden ingevuld; zonder vastgelegd verkooptarief worden regie-uren niet gefactureerd.',tariffs);
+ node('p','Bestaande bedragen staan bij Opslagtarief. Het medewerkerstarief is het terugvaltarief als het werk geen eigen verkooptarief heeft. Zonder vastgelegd verkooptarief worden regie-uren niet gefactureerd.',tariffs);
  const currency=v=>Number(v).toLocaleString('nl-NL',{style:'currency',currency:'EUR'});
  const rateSearch=node('input',undefined,node('label','Medewerker zoeken ',tariffs));rateSearch.type='search';
  const onlyMissing=node('input',undefined,node('label','Alleen ontbrekende verkooptarieven ',tariffs));onlyMissing.type='checkbox';
@@ -1420,7 +1425,7 @@ if(path==='/users/manage'){
    const valid=()=>Object.values(inputs).every(field=>field.checkValidity())&&(!apply.checked||val('customer_sell')!==null);
    const save=button(line,'Tarieven opslaan',async()=>{
     if(!valid())return;
-    if(apply.checked&&!confirm('Dit verkooptarief vastleggen voor alle eerder goedgekeurde, nog niet gefactureerde uren van deze medewerker waarvoor nog geen verkooptarief is vastgelegd?'))return;
+    if(apply.checked&&!confirm('Het geldende projecttarief (anders dit medewerkerstarief) vastleggen voor eerder goedgekeurde, nog niet gefactureerde uren van deze medewerker zonder vastgelegd verkooptarief?'))return;
     const values=Object.fromEntries(Object.keys(inputs).map(k=>[k,val(k)]));
     const previous=Object.fromEntries(Object.keys(inputs).map(k=>[k,person[k]??null]));
     save.disabled=true;Object.values(inputs).forEach(field=>field.disabled=true);apply.disabled=true;
@@ -1445,6 +1450,42 @@ if(path==='/users/manage'){
  const tariffRows=await api('/finance/customer-rates');if(ticket!==epoch)return;
  if(!tariffRows.length)node('p','Geen historische jaartarieven.',historyRates);
  for(const row of tariffRows)node('p',row.year+' — '+currency(row.rate_cents/100)+'/uur · index '+(row.index_basis_points/100)+'%',historyRates);
+ const projectTariffs=node('section',undefined,management);projectTariffs.className='management-panel';projectTariffs.id='management-project-tariffs';
+ node('h3','Verkooptarief per project',projectTariffs);
+ node('p','Excl. btw per uur. Dit tarief heeft voorrang op het medewerkerstarief. Bij goedkeuring wordt het vastgelegd; een latere wijziging past bestaande vastgelegde of gefactureerde uren niet aan.',projectTariffs);
+ const projectRates=await api('/works/sales-rates');if(ticket!==epoch)return;
+ const projectSearch=node('input',undefined,node('label','Projecttarief zoeken ',projectTariffs));projectSearch.type='search';
+ const projectFeedback=node('p','',projectTariffs);projectFeedback.setAttribute('role','status');
+ const projectList=node('div',undefined,projectTariffs);projectList.className='management-list';
+ function drawProjectRates(){
+  projectList.replaceChildren();
+  const matches=projectRates.filter(w=>w.name.toLocaleLowerCase().includes(projectSearch.value.trim().toLocaleLowerCase()));
+  if(!matches.length)node('p','Geen projecten in deze selectie.',projectList);
+  for(const w of matches){
+   const line=node('div',undefined,projectList);line.className='management-rate-row';
+   node('strong',w.name,line);
+   node('span',w.rate_cents===null?'Terugval: medewerkerstarief':currency(w.rate_cents/100)+'/uur',line);
+   const input=node('input',undefined,node('label','Verkooptarief project ',line));
+   input.type='number';input.min='0.01';input.max='100000';input.step='0.01';input.value=w.rate_cents===null?'':(w.rate_cents/100).toFixed(2);input.setAttribute('aria-label','Projectverkooptarief '+w.name);
+   const apply=node('input',undefined,node('label','Ook '+w.unpriced_count+' eerdere goedgekeurde uurregels zonder tarief aanvullen ',line));apply.type='checkbox';apply.disabled=!w.unpriced_count;
+   const amount=()=>input.value===''?null:Math.round(input.valueAsNumber*100);
+   const save=button(line,'Projecttarief opslaan',async()=>{
+    if(!input.checkValidity()||(apply.checked&&amount()===null))return;
+    if(apply.checked&&!confirm('Dit projecttarief vastleggen voor eerdere goedgekeurde, niet-gefactureerde uren zonder vastgelegd tarief?'))return;
+    const value=amount(),assign=apply.checked;save.disabled=true;input.disabled=true;apply.disabled=true;
+    try{
+     const result=await api('/works/sales-rates',{work:w.work,generation:w.generation,rate_cents:value,expected_rate_cents:w.rate_cents,assign_existing_sales:assign});
+     w.rate_cents=value;w.unpriced_count=Math.max(0,w.unpriced_count-result.assigned_sales);
+     if(ticket!==epoch)return;
+     projectFeedback.textContent=w.name+' · projecttarief opgeslagen'+(assign?' · '+result.assigned_sales+' uurregels aangevuld':'')+'.';
+     drawProjectRates();
+    }finally{input.disabled=false;apply.disabled=!w.unpriced_count;refresh()}
+   });
+   const refresh=()=>{save.disabled=!input.checkValidity()||(apply.checked&&amount()===null)||(amount()===w.rate_cents&&!apply.checked)};
+   input.oninput=apply.onchange=refresh;refresh();
+  }
+ }
+ projectSearch.oninput=drawProjectRates;drawProjectRates();
  const workBilling=node('section',undefined,management);workBilling.className='management-panel';workBilling.id='management-work-billing';
  node('h3','Facturatiemethode per werk',workBilling);
  node('p','Regie: goedgekeurde uren worden een conceptfactuur. Aangenomen werk: termijnen en nacalculatie. Gemengd: eerst regie-uren afzonderlijk classificeren.',workBilling);
@@ -1680,29 +1721,32 @@ if(path==='/hours'){
   managementHoursPeriod=managementHoursPeriod||currentHoursPeriod();
   planningYear=managementHoursPeriod.year;
  }
- const rates=role==='directie'?await api('/finance/rates'):[];if(ticket!==epoch)return;
+ const [rates,projectRates]=role==='directie'?await Promise.all([api('/finance/rates'),api('/works/sales-rates')]):[[],[]];if(ticket!==epoch)return;
 
- if(role!=='uitvoerder'){
-  const reportForm=node('form',undefined,el('actions'));
-  node('strong','Urenrapport per werk (PDF) ',reportForm);
-  node('span','Gebruik het werkfilter bij de urenmatrix. ',reportForm);
-  const start=node('input',undefined,node('label','Van ',reportForm));start.type='date';start.required=true;start.value=planningYear+'-01-01';
-  const end=node('input',undefined,node('label','Tot en met ',reportForm));end.type='date';end.required=true;end.value=planningYear+'-12-31';
+ if(role!=='uitvoerder'&&!denied.includes('work_hours_report_pdf')){
+  const reportForm=node('form',undefined,el('actions'));reportForm.id='work-hours-report';
+  node('strong','Urenrapport per werk (PDF)',reportForm);
+  const project=node('select',undefined,node('label','Rapportwerk ',reportForm));project.required=true;
+  node('option','Kies een werk',project).value='';
+  for(const w of works)node('option',w.name,project).value=String(w.id);
+  if(works.length===1)project.value=String(works[0].id);
+  const start=node('input',undefined,node('label','Rapport vanaf ',reportForm));start.type='date';start.required=true;start.value=planningYear+'-01-01';
+  const end=node('input',undefined,node('label','Rapport t/m ',reportForm));end.type='date';end.required=true;end.value=planningYear+'-12-31';
+  const status=node('select',undefined,node('label','Rapportstatus ',reportForm));
+  for(const [v,label] of [['all','Alle statussen'],['approved','Goedgekeurd'],['submitted','Ingediend'],['open','Open']])node('option',label,status).value=v;
   const download=node('button','Urenrapport downloaden',reportForm);download.type='submit';
+  const feedback=node('span','',reportForm);feedback.setAttribute('role','status');
   reportForm.onsubmit=run(async e=>{
    e.preventDefault();
-   if(!ws.value)throw Error('Selecteer eerst één werk in het centrale werkfilter voor het PDF-rapport');
-   if(start.value>end.value)throw Error('Kies een geldige periode');
-   download.disabled=true;
+   if(!project.value||start.value>end.value)throw Error('Kies een werk en geldige periode');
+   const work=project.value,from=start.value,to=end.value,filter=status.value;
+   download.disabled=true;feedback.textContent='PDF wordt gemaakt…';
    try{
-    const url='/works/'+encodeURIComponent(ws.value)+'/hours-report.pdf?start='+encodeURIComponent(start.value)+'&end='+encodeURIComponent(end.value);
-    const res=await fetch(url,{headers:{Authorization:'Bearer '+token},cache:'no-store',redirect:'error'});
-    if(!res.ok)throw Error('Urenrapport kon niet worden gemaakt ('+res.status+')');
-    if(!(res.headers.get('content-type')||'').includes('application/pdf'))throw Error('Onverwacht documenttype');
-    const blobUrl=URL.createObjectURL(await res.blob());
-    const link=node('a');link.href=blobUrl;link.download='urenrapport-werk-'+ws.value+'.pdf';link.click();
-    setTimeout(()=>URL.revokeObjectURL(blobUrl),3000);
-   }finally{download.disabled=false}
+    const url='/works/'+encodeURIComponent(work)+'/hours-report.pdf?'+new URLSearchParams({start:from,end:to,status:filter});
+    const pdf=await fetchPdf(url);
+    downloadPdf(pdf,'urenrapport-werk-'+work+'-'+from+'-'+to+'-'+filter+'.pdf');
+    feedback.textContent='PDF aangeboden als download.';
+   }catch(err){feedback.textContent=err.message;throw err}finally{download.disabled=false}
   });
  }
  let roster=role==='uitvoerder'?[]:await api('/hours/roster');const assignments=planner()?await api('/assignments'):[];const yearPlan=role!=='uitvoerder'?await api('/planning?year='+planningYear):[];if(ticket!==epoch)return;
@@ -1832,7 +1876,7 @@ if(path==='/hours'){
  const closeButton=admin()?button(a,'Controleren en afsluiten',async()=>{if(dirty||planDirty)throw Error('Sla eerst de uren en inzet op');if(!confirm('Week '+week.value+' afsluiten? Alle uren moeten goedgekeurd zijn.'))return;await api('/week-locks/'+planningYear+'/'+week.value+'/close',{});await refreshLock()}):null;
  const releaseButton=button(a,'Week vrijgeven',async()=>{const reason=prompt('Reden van vrijgave');if(!reason||!reason.trim())return;await api('/week-locks/'+planningYear+'/'+week.value+'/release',{reason});await refreshLock()});
  let lockRequest=0;const refreshLock=async()=>{const request=++lockRequest;approvalActions.replaceChildren();if(closeButton)closeButton.disabled=true;releaseButton.disabled=true;out.replaceChildren();node('p','Weekstaat laden…',out);const [state,fresh]=await Promise.all([api('/week-locks/'+planningYear+'/'+week.value),api('/hours')]);if(request!==lockRequest||ticket!==epoch)return;lockState=state;rows=fresh;ws.dataset.last=ws.value;week.dataset.last=week.value;employee.dataset.last=employee.value;lockInfo.textContent='Week '+week.value+' ('+planningYear+') · '+(lockState.status==='closed'?'Week afgesloten':'Week open');if(closeButton){closeButton.hidden=lockState.status==='closed';closeButton.disabled=false;}releaseButton.hidden=lockState.status!=='closed'||!lockState.can_release;releaseButton.disabled=false;draw();employee.dataset.last=employee.value;await refreshApprovals()};
- const draw=()=>{dirty=false;planDirty=false;out.replaceChildren();const start=isoMonday(planningYear,+week.value);const days=Array.from({length:7},(_,i)=>{const d=new Date(start);d.setUTCDate(d.getUTCDate()+i);return d.toISOString().slice(0,10)});const t=node('table',undefined,out);t.className='hoursmatrix directie-hours-matrix';const h=node('tr',undefined,t);node('th','Medewerker',h);node('th','Project',h);days.forEach((d,i)=>node('th',['Ma','Di','Wo','Do','Vr','Za','Zo'][i]+' '+d.slice(8)+'/'+d.slice(5,7),h));node('th','Gepland',h).hidden=role==='uitvoerder';node('th',role==='uitvoerder'?'Totaal':'Werkelijk',h);node('th','Afwijking',h).hidden=role==='uitvoerder';if(rateMode&&role==='directie')for(const title of ['Inkoop','Opslagtarief','Verkoop','Marge koppelbaas','Marge FTD','Totale marge',''])node('th',title,h);const demand=node('div',undefined,out);demand.hidden=true;
+ const draw=()=>{dirty=false;planDirty=false;out.replaceChildren();const start=isoMonday(planningYear,+week.value);const days=Array.from({length:7},(_,i)=>{const d=new Date(start);d.setUTCDate(d.getUTCDate()+i);return d.toISOString().slice(0,10)});const t=node('table',undefined,out);t.className='hoursmatrix directie-hours-matrix';const h=node('tr',undefined,t);node('th','Medewerker',h);node('th','Project',h);days.forEach((d,i)=>node('th',['Ma','Di','Wo','Do','Vr','Za','Zo'][i]+' '+d.slice(8)+'/'+d.slice(5,7),h));node('th','Gepland',h).hidden=role==='uitvoerder';node('th',role==='uitvoerder'?'Totaal':'Werkelijk',h);node('th','Afwijking',h).hidden=role==='uitvoerder';if(rateMode&&role==='directie')for(const title of ['Inkoop (actueel)','Opslagtarief (actueel)','Verkoop (actueel)','Marge koppelbaas','Marge FTD','Totale marge',''])node('th',title,h);const demand=node('div',undefined,out);demand.hidden=true;
  const relevantPlan=yearPlan.filter(r=>Number(r.week)===Number(week.value)&&(!ws.value||String(r.work)===ws.value));
  const normByWork=new Map();for(const r of relevantPlan)normByWork.set(Number(r.work),(normByWork.get(Number(r.work))||0)+(Number(r.count)||0)*40);const demandHours=[...normByWork.values()].reduce((sum,n)=>sum+n,0);
  const assignedHours=roster.filter(r=>days.includes(r.day)&&(!ws.value||String(r.work)===ws.value)).reduce((sum,r)=>sum+(Number(r.planned)||0),0);
@@ -1864,7 +1908,7 @@ if(path==='/hours'){
   };
   button(td,'Corrigeren',correct).classList.add('hour-correct');
  }
-} const cell={i,pi,old,person:p.id,day,work,planned};cells.push(cell);line.push(cell)}const plannedTotal=node('td','0',tr),total=node('td','0',tr),difference=node('td','0',tr);plannedTotal.hidden=difference.hidden=role==='uitvoerder';if(rateMode&&role==='directie'){const r=rates.find(x=>x.person===p.id);const euro=v=>v==null?'—':new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(v/100);for(const v of [r?.original_cost_cents,r?.ftd_buy_cents,r?.customer_sell_cents,r?.supplier_margin_cents,r?.ftd_margin_cents,r?.total_margin_cents])node('td',euro(v),tr);button(node('td',undefined,tr),'Tarieven beheren',()=>show('/users/manage','Beheer'))}const records=line.map(c=>c.old).filter(Boolean);
+} const cell={i,pi,old,person:p.id,day,work,planned};cells.push(cell);line.push(cell)}const plannedTotal=node('td','0',tr),total=node('td','0',tr),difference=node('td','0',tr);plannedTotal.hidden=difference.hidden=role==='uitvoerder';if(rateMode&&role==='directie'){const r=rates.find(x=>x.person===p.id);const euro=v=>v==null?'—':new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format(v/100);const sale=projectRates.find(x=>x.work===work)?.rate_cents??r?.customer_sell_cents;for(const v of [r?.original_cost_cents,r?.ftd_buy_cents,sale,r?.supplier_margin_cents,sale!=null&&r?.ftd_buy_cents!=null?sale-r.ftd_buy_cents:null,sale!=null&&r?.original_cost_cents!=null?sale-r.original_cost_cents:null])node('td',euro(v),tr);button(node('td',undefined,tr),'Tarieven beheren',()=>show('/users/manage','Beheer'))}const records=line.map(c=>c.old).filter(Boolean);
  if(role==='directie'&&entryMode==='actual'&&lockState.status!=='closed'&&records.length&&moduleRights.hours?.delete&&!denied.includes('delete_hour_record')&&records.every(r=>['open','submitted','approved'].includes(r.status)&&!r.invoiced)){
   button(node('td',undefined,tr),'Regel verwijderen',async()=>{
    if(confirm('Alle '+records.length+' dagregistraties van '+p.name+' op dit werk in week '+week.value+' verwijderen?'))
@@ -2066,6 +2110,14 @@ if(path==='/finance/dashboard'){
  button(card,'Bekijk projectdeclaraties',()=>show('/expenses','Declaraties'));
  }catch(e){node('p','Declaratiegegevens niet beschikbaar.',card);}
  }
+ const weekNow=currentHoursPeriod(),weekHours=data.forecasts.find(f=>f.year===weekNow.year)?.hours_weekly_status.find(w=>w.week===weekNow.week);
+ if(weekHours){
+  const card=node('section',undefined,operations);card.className='dashboard-panel';card.id='dashboard-current-hours';
+  node('h3','Uren week '+weekNow.week+' ('+weekNow.year+')',card);
+  node('strong',num(weekHours.open+weekHours.submitted+weekHours.approved)+' uur geboekt',card);
+  node('p','Open: '+num(weekHours.open)+' uur · Ingediend: '+num(weekHours.submitted)+' uur · Goedgekeurd: '+num(weekHours.approved)+' uur',card);
+  button(card,'Urenoverzicht',()=>{managementHoursPeriod={...weekNow};return show('/hours','Uren')});
+ }
  const actions=node('section',undefined,operations);actions.className='dashboard-panel';node('h3','Openstaande taken',actions);
  const tasks=[['Verlopen facturen',data.overdue_count,'facturen','/finance/ledger','Debiteuren'],['Declaraties beoordelen',data.expense_tasks?.submitted||0,'declaraties','/expenses','Declaraties'],['Declaraties vergoeden',data.expense_tasks?.approved||0,'declaraties','/expenses','Declaraties']];
  let pending=0;
@@ -2089,27 +2141,36 @@ if(path==='/finance/dashboard'){
  picker.value=String(new Date().getFullYear());if(!picker.value&&data.forecasts.length)picker.value=String(data.forecasts[0].year);
  const period=node('select',undefined,financialFilters);period.setAttribute('aria-label','Dashboardperiode');for(const [v,n] of [['year','Heel jaar'],['1','Kwartaal 1'],['2','Kwartaal 2'],['3','Kwartaal 3'],['4','Kwartaal 4'],...Array.from({length:12},(_,i)=>['m'+(i+1),new Date(2026,i,1).toLocaleString('nl-NL',{month:'long'})]),...Array.from({length:53},(_,i)=>['w'+(i+1),'Week '+(i+1)])])node('option',n,period).value=v;
  const svg=(tag,parent,attrs)=>{const e=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));parent.append(e);return e};
- function plot(title,items,format,kind='bar',second=null){
+ function plot(title,items,format,kind='bar',second=null,third=null){
  const panel=node('section',undefined,charts);panel.className='dashboard-panel compact-chart';node('h3',title,panel);
- const values=items.map(x=>x[1]);if(!values.some(v=>v!==null&&v!==0)&&!second?.some(v=>v!==null&&v!==0)){node('p','Geen gegevens beschikbaar',panel).className='chart-empty';return}
+ const values=items.map(x=>x[1]);if(!values.some(v=>v!==null&&v!==0)&&!second?.some(v=>v!==null&&v!==0)&&!third?.some(v=>v!==null&&v!==0)){node('p','Geen gegevens beschikbaar',panel).className='chart-empty';return}
  const g=svg('svg',panel,{viewBox:'0 0 360 180',role:'img','aria-label':title});
- const max=Math.max(1,...values.filter(v=>v!==null),...(second||[]).filter(v=>v!==null));
+ const max=Math.max(1,...values.filter(v=>v!==null),...(second||[]).filter(v=>v!==null),...(third||[]).filter(v=>v!==null));
  if(kind==='donut'){let offset=0;const total=values.reduce((a,b)=>a+Math.max(0,b||0),0);items.forEach(([name,v],i)=>{const part=Math.max(0,v||0)/total*100;svg('circle',g,{cx:180,cy:90,r:60,fill:'none',stroke:['#16845b','#a32280','#d97706'][i%3],'stroke-width':24,pathLength:100,'stroke-dasharray':part+' '+(100-part),'stroke-dashoffset':-offset,transform:'rotate(-90 180 90)'});offset+=part;node('p',name+' · '+format(v),panel)});return}
  const x=i=>36+(i+.5)*310/items.length,y=v=>145-120*v/max;
  for(let j=0;j<=4;j++){const v=max*j/4;svg('line',g,{x1:36,x2:346,y1:y(v),y2:y(v),stroke:'#d9dce2'});svg('text',g,{x:32,y:y(v)+3,'text-anchor':'end','font-size':8,fill:'currentColor'}).textContent=Number(v.toPrecision(2)).toLocaleString('nl-NL')}
  const series=(vs,color)=>{if(kind==='line'){let d='',open=false;vs.forEach((v,i)=>{if(v===null){open=false;return}d+=(open?'L':'M')+x(i)+' '+y(v)+' ';open=true;const dot=svg('circle',g,{cx:x(i),cy:y(v),r:2,fill:color});svg('title',dot,{}).textContent=items[i][0]+': '+format(v)});svg('path',g,{d,fill:'none',stroke:color,'stroke-width':2})}else vs.forEach((v,i)=>{if(v===null)return;const w=310/items.length*.7;const b=svg('rect',g,{x:x(i)-w/2,y:y(v),width:w,height:Math.max(0,145-y(v)),fill:color,rx:1});svg('title',b,{}).textContent=items[i][0]+': '+format(v)})};
- series(values,'#a32280');if(second){series(second,'#64748b');node('p',title.startsWith('Personeels')?'Paars: benodigd · grijs: beschikbaar':'Paars: gepland · grijs: werkelijk',panel).className='chart-legend'}
+ series(values,'#a32280');if(second){series(second,'#64748b');if(third)series(third,'#16845b');node('p',third?'Paars: gepland · grijs: geboekt · groen: goedgekeurd':title.startsWith('Personeels')?'Paars: benodigd · grijs: beschikbaar':'Paars: gepland · grijs: werkelijk',panel).className='chart-legend'}
  items.forEach(([name],i)=>{if(i%Math.ceil(items.length/6)===0)svg('text',g,{x:x(i),y:160,'text-anchor':'middle','font-size':8,fill:'currentColor'}).textContent=name});
  }
  const scenario=node('label','Beschikbare FTE (scenario) ',financialFilters);const availableInput=node('input',undefined,scenario);availableInput.type='number';availableInput.min='0';availableInput.step='0.1';availableInput.placeholder='FTE';
  const detailRoot=node('div',undefined,financial);
  function drawDashboard(){charts.replaceChildren();detailRoot.replaceChildren();yearSummary.replaceChildren();
+ const week53=period.querySelector('option[value=w53]');week53.disabled=planningWeeks(Number(picker.value))!==53;if(week53.disabled&&period.value==='w53')period.value='w52';
  const summary=(data.financial_years||[]).find(y=>String(y.year)===picker.value);if(summary){node('h3','Omzet en resultaat '+summary.year+' · kalenderjaar tot vandaag',yearSummary);const metrics=node('div',undefined,yearSummary);metrics.className='dashboard-grid';for(const [title,value] of [['Omzet excl. btw',summary.revenue_cents],['Goedgekeurde arbeidskosten',summary.labor_cost_cents],['Goedgekeurde declaratiekosten',summary.expense_cost_cents],['Voorlopig resultaat (indicatief)',summary.result_cents]]){const card=node('div',undefined,metrics);card.className='dashboard-card';node('small',title,card);node('h2',value===null?'Onvolledig':money(value),card);}node('p','Gefactureerde omzet minus vastgelegde arbeidskosten en goedgekeurde declaraties. Geen nettowinst: overige bedrijfskosten, belastingen en nog niet goedgekeurde kosten ontbreken. De jaarcijfers volgen het gekozen jaar, niet de grafiekperiode.',yearSummary);if(summary.pending_hours||summary.missing_cost_hours)node('p',num(summary.pending_hours)+' nog niet goedgekeurde uren · '+num(summary.missing_cost_hours)+' goedgekeurde uren zonder vastgelegde kostprijs.',yearSummary).className='dashboard-overdue';}
  plot('Factuursaldo incl. btw',[['Betaald',data.paid_cents],['Open',data.open_cents-data.overdue_cents],['Verlopen',data.overdue_cents]],money,'donut');
- plot('Urenstatus',[['Geboekt',data.hours_status.open.hours],['Ingediend',data.hours_status.submitted.hours],['Goedgekeurd',data.hours_status.approved.hours]],v=>num(v)+' uur','donut');
  for(const original of data.forecasts.filter(f=>String(f.year)===picker.value)){
  const inPeriod=w=>{const v=period.value;if(v==='year')return true;if(v.startsWith('w'))return w===Number(v.slice(1));const d=new Date(Date.UTC(original.year,0,4));d.setUTCDate(d.getUTCDate()-((d.getUTCDay()+6)%7)+3+(w-1)*7);return v.startsWith('m')?d.getUTCMonth()+1===Number(v.slice(1)):Math.floor(d.getUTCMonth()/3)+1===Number(v)};
  const forecast={...original,periods:original.periods.filter(p=>inPeriod(p.first)||inPeriod(p.last)),weekly_capacity:original.weekly_capacity.filter(p=>inPeriod(p.week))};
+ const weekly=original.hours_weekly_status.filter(p=>inPeriod(p.week));
+ const totalsByStatus=Object.fromEntries(['open','submitted','approved'].map(key=>[key,weekly.reduce((n,w)=>n+w[key],0)]));
+ const statusItems=[['Open',totalsByStatus.open],['Ingediend',totalsByStatus.submitted],['Goedgekeurd',totalsByStatus.approved]];
+ plot('Urenstatus',statusItems,v=>num(v)+' uur','donut');
+ const hoursCard=node('section',undefined,charts);hoursCard.className='dashboard-panel compact-chart';hoursCard.id='dashboard-hours-totals';
+ node('h3','Uren in geselecteerde periode',hoursCard);
+ node('h2',num(totalsByStatus.open+totalsByStatus.submitted+totalsByStatus.approved)+' uur geboekt',hoursCard);
+ for(const [name,value] of statusItems)node('p',name+': '+num(value)+' uur',hoursCard);
+
  if(period.value!=='year')node('p','Tweewekelijkse financiële perioden worden volledig getoond als ze de selectie raken; werkuren per werk en capaciteit volgen de geselecteerde ISO-weken.',detailRoot);
  plot('Omzetprognose excl. btw (EUR)',forecast.periods.map(p=>[p.first+'–'+p.last,p.net_cents===null?null:p.net_cents/100]),v=>money(v*100),'line',forecast.periods.map(p=>p.actual_sales_cents===null?null:p.actual_sales_cents/100));
  plot('Personeelsbehoefte per week',forecast.weekly_capacity.map(p=>['W'+p.week,p.fte]),v=>num(v)+' FTE','line',availableInput.value!==''&&Number(availableInput.value)>=0?forecast.weekly_capacity.map(()=>Number(availableInput.value)):null);
@@ -2118,7 +2179,7 @@ if(path==='/finance/dashboard'){
  plot('Verwachte ontvangsten reguliere rekening (EUR)',dueRows.map(([d,v])=>[d.slice(5),v[0]/100]),v=>money(v*100));
  plot('Verwachte ontvangsten G-rekening (EUR)',dueRows.map(([d,v])=>[d.slice(5),v[1]/100]),v=>money(v*100));
  plot('Werkelijke ontvangsten (EUR)',forecast.periods.map(p=>[p.first+'–'+p.last,p.received_cents/100]),v=>money(v*100));
- plot('Geplande versus geboekte uren',forecast.periods.map(p=>[p.first+'–'+p.last,p.hours]),v=>num(v)+' uur','line',forecast.periods.map(p=>p.actual_hours));
+ plot('Geplande, geboekte en goedgekeurde uren',forecast.weekly_capacity.map(p=>['W'+p.week,p.fte*forecast.hours_per_week]),v=>num(v)+' uur','line',weekly.map(p=>p.open+p.submitted+p.approved),weekly.map(p=>p.approved));
  const workPanel=node('details',undefined,detailRoot);workPanel.className='dashboard-panel';node('summary','Urenvoortgang per werk',workPanel);
  const totals=new Map();for(const r of original.work_progress.filter(r=>inPeriod(r.week))){const v=totals.get(r.work)||{name:r.name,planned:0,booked:0,approved:0};for(const k of ['planned','booked','approved'])v[k]+=r[k];totals.set(r.work,v)}
  if(!totals.size)node('p','Geen werkgegevens beschikbaar',workPanel);
@@ -2136,8 +2197,9 @@ if(path==='/finance/dashboard'){
  const capacityResult=node('p','Vul de beschikbare capaciteit in voor een tekortanalyse.',panel);
  capacity.oninput=()=>{const available=Number(capacity.value);if(capacity.value===''||!Number.isFinite(available)||available<0){capacityResult.textContent='Vul een geldige capaciteit in.';return}const shortage=forecast.weekly_capacity.filter(w=>w.fte>available);capacityResult.textContent=shortage.length+' weken met tekort · maximaal '+num(Math.max(0,forecast.peak_fte-available))+' FTE extra nodig · jaarcapaciteit '+num(available*44*forecast.hours_per_week)+' uur';};
 
- if(forecast.rate_cents===null)node('p','Geen historisch algemeen prognosetarief; omzet uit onverdeelde jaarplanning is nog niet geraamd.',panel);
- else node('p','Historisch algemeen prognosetarief '+money(forecast.rate_cents)+'/uur · indicatieve geplande omzet '+money(forecast.periods.reduce((sum,p)=>sum+p.net_cents,0))+' (niet voor facturatie)',panel);
+ const missingRateHours=forecast.periods.reduce((sum,p)=>sum+p.missing_planned_rate_hours,0),projectRateHours=forecast.periods.reduce((sum,p)=>sum+p.project_rate_hours,0),legacyRateHours=forecast.periods.reduce((sum,p)=>sum+p.legacy_rate_hours,0);
+ node('p',num(projectRateHours)+' geplande uren met projecttarief · '+num(legacyRateHours)+' met historisch algemeen prognosetarief. '+(missingRateHours?num(missingRateHours)+' uur zonder tarief; omzetprognose onvolledig.':'Indicatieve geplande omzet '+money(forecast.periods.reduce((sum,p)=>sum+p.net_cents,0))+'.')+' Prognose, geen facturatie.',panel);
+
  const wrap=node('div',undefined,panel);wrap.className='forecast-table';
  const table=node('table',undefined,wrap),head=node('tr',undefined,table);
  for(const name of ['Week','Geplande uren','Geboekte uren','Goedgekeurd','Geplande omzet','Arbeidsomzet indicatief','Inkoop indicatief','Marge indicatief','Vastgelegde inkoop goedgekeurd','Uren zonder historische kostprijs','Factuurdatum (prognose)','Ontvangst volgens betaaltermijn','Werkelijk ontvangen','Reguliere rekening','G-rekening'])node('th',name,head);

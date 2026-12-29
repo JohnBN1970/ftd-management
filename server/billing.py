@@ -41,7 +41,7 @@ def eligible_rows(c,work,start,end):
 def source_lines(rows):
  lines=[]
  for r in rows:
-  if r[4] is None or r[4]<=0: raise ValueError('Vastgelegd verkooptarief ontbreekt voor '+r[3]+'; controleer de medewerkerstarieven in Beheer')
+  if r[4] is None or r[4]<=0: raise ValueError('Vastgelegd verkooptarief ontbreekt voor '+r[3]+'; controleer het project- of medewerkerstarief in Beheer')
   rate=int(r[4])
   amount=int((Decimal(str(r[2]))*rate).quantize(Decimal('1'),rounding=ROUND_HALF_UP))
   lines.append(dict(id=r[0],day=r[1],hours=r[2],name=r[3],rate_cents=rate,amount_cents=amount))

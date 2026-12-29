@@ -348,7 +348,7 @@ def auth(*roles):
   with db() as c: restriction=c.execute('SELECT denied FROM user_restrictions WHERE name=?',(u['name'],)).fetchone()
   if restriction:
    blocked=set(json.loads(restriction['denied']))
-   aliases={'hours_approval_queue':{'approve','hours_read'},'contacts_save':{'customers_contact_save'},'contacts_link':{'customers_contact_save'},
+   aliases={'hours_approval_queue':{'approve','hours_read'},'approve':{'hours_read'},'work_hours_report_pdf':{'hours_read'},'contacts_save':{'customers_contact_save'},'contacts_link':{'customers_contact_save'},
             'customers_contact_save':{'contacts_save','contacts_link'}}
    if blocked.intersection({request.endpoint}|aliases.get(request.endpoint,set())): abort(403)
  return u
@@ -491,6 +491,45 @@ def works():
   for row in rows:
    row['billing_mode']=contract_mode(c,row['id'])
   return jsonify(rows)
+@app.get('/works/sales-rates')
+def work_sales_rates_read():
+ auth('directie')
+ with db() as c:
+  return jsonify([dict(r) for r in c.execute("""SELECT w.id AS work,w.name,s.generation,
+   r.rate_cents, (SELECT COUNT(*) FROM hours h WHERE h.work=w.id AND h.status='approved'
+   AND h.hours>0 AND NOT EXISTS(SELECT 1 FROM approved_hour_sales a WHERE a.hour_id=h.id)
+   AND NOT EXISTS(SELECT 1 FROM invoice_hours i WHERE i.hour_id=h.id)) AS unpriced_count
+   FROM works w JOIN record_state s ON s.module='works' AND s.record_id=w.id
+   LEFT JOIN work_sales_rates r ON r.work=w.id
+   WHERE s.deleted=0 AND s.archived=0 ORDER BY w.name""")])
+
+@app.post('/works/sales-rates')
+def work_sales_rates_write():
+ u=auth('directie'); d=payload()
+ from rate_levels import work_sell,set_work_sell,assign_work_sales
+ work,amount,expected=d.get('work'),d.get('rate_cents'),d.get('expected_rate_cents')
+ apply_existing=d.get('assign_existing_sales',False)
+ if (type(work) is not int or type(d.get('generation')) is not int
+     or 'rate_cents' not in d or 'expected_rate_cents' not in d
+     or (amount is not None and (type(amount) is not int or not 1<=amount<=10000000))
+     or (expected is not None and type(expected) is not int)
+     or type(apply_existing) is not bool or (apply_existing and amount is None)): abort(400)
+ with db() as c:
+  c.execute('BEGIN IMMEDIATE')
+  state=records.state(c,'works',work)
+  if not state or state['archived'] or state['generation']!=d['generation']: abort(409)
+  before=work_sell(c,work)
+  if before!=expected: abort(409)
+  set_work_sell(c,work,amount,u['name'])
+  assigned=assign_work_sales(c,work,u['name']) if apply_existing else 0
+  c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],json.dumps(
+   dict(action='verkooptarief werk gewijzigd',work=work,before=before,after=amount,assigned=assigned))))
+  records.event(c,state['generation'],u['name'],'verkooptarief gewijzigd')
+  if apply_existing:
+   from hour_invoice_drafts import sync_all
+   sync_all(c,u['name'],only_work=work)
+ return jsonify(ok=True,assigned_sales=assigned)
+
 @app.post('/planning/records/delete')
 def delete_planning_record():
  u=auth('directie')
@@ -801,18 +840,25 @@ def approve(id):
  with db() as c:
   c.execute('BEGIN IMMEDIATE')
   if u['role']=='uitvoerder':
-   if not function_permissions(c,u['role'])['hours']['approve']: abort(403)
+   if not c.execute('SELECT 1 FROM sessions s JOIN users u ON u.name=s.name WHERE s.token=? AND s.name=? AND s.expires>? AND u.active=1 AND u.role=?',(tokenhash(),u['name'],time.time(),u['role'])).fetchone(): abort(401)
+   restricted=c.execute('SELECT denied FROM user_restrictions WHERE name=?',(u['name'],)).fetchone()
+   if restricted and set(json.loads(restricted[0])).intersection({'approve','hours_read'}): abort(403)
+   if not all(function_permissions(c,u['role'])['hours'][key] for key in ('view','approve')): abort(403)
    if not screen_permissions(c,u['role'])['hours']: abort(403)
    permitted=c.execute(
     'SELECT id FROM hours WHERE id=? AND work IN (SELECT work FROM work_access WHERE name=?) AND '+employee_filter('person'),
     (id,u['name'],u['name'],u['name'])).fetchone()
    if not permitted: abort(403)
-  r=c.execute("UPDATE hours SET status='approved' WHERE id=? AND status='submitted' AND owner<>?",(id,u['name']))
+  # A released week from an older version may have left pricing snapshots behind.
+  # Only an unbilled submitted hour can be approved again.
+  r=c.execute("UPDATE hours SET status='approved' WHERE id=? AND status='submitted' AND owner<>? AND NOT EXISTS(SELECT 1 FROM invoice_hours i WHERE i.hour_id=hours.id)",(id,u['name']))
   if r.rowcount!=1: abort(409)
   c.execute('CREATE TABLE IF NOT EXISTS approved_hour_costs(hour_id INTEGER PRIMARY KEY REFERENCES hours(id) ON DELETE CASCADE, rate_cents INTEGER NOT NULL, approved_by TEXT NOT NULL, approved_at TEXT DEFAULT CURRENT_TIMESTAMP)')
+  c.execute('DELETE FROM approved_hour_costs WHERE hour_id=?',(id,))
   c.execute("INSERT OR REPLACE INTO approved_hour_costs(hour_id,rate_cents,approved_by) SELECT h.id,CAST(ROUND(p.verkoop*100) AS INTEGER),? FROM hours h JOIN people p ON p.id=h.person WHERE h.id=? AND p.verkoop IS NOT NULL AND p.verkoop>0",(u['name'],id))
-  c.execute("""INSERT INTO approved_hour_sales(hour_id,rate_cents,approved_by)
-   SELECT h.id,r.rate_cents,? FROM hours h JOIN employee_sales_rates r ON r.person=h.person WHERE h.id=?""",(u['name'],id))
+  c.execute('DELETE FROM approved_hour_sales WHERE hour_id=?',(id,))
+  from rate_levels import freeze_hour_sales
+  freeze_hour_sales(c,id,u['name'])
   from hour_invoice_drafts import sync_hour
   sync_hour(c,id,u['name'])
   c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],f'approved {id}'))
@@ -854,7 +900,17 @@ def week_lock_release(year,week):
   u=auth('directie')
   from week_lock import release_week
   try:
-   with db() as c: release_week(c,year,week,u['name'],payload().get('reason'))
+   with db() as c:
+    c.execute('BEGIN IMMEDIATE')
+    from datetime import date
+    from hour_invoice_drafts import sync_period
+    start=date.fromisocalendar(year,week,1).isoformat(); end=date.fromisocalendar(year,week,7).isoformat()
+    affected=[tuple(r) for r in c.execute("SELECT id,work FROM hours WHERE status='approved' AND day BETWEEN ? AND ?",(start,end))]
+    release_week(c,year,week,u['name'],payload().get('reason'))
+    c.executemany('DELETE FROM approved_hour_sales WHERE hour_id=?',[(ident,) for ident,_ in affected])
+    c.execute('CREATE TABLE IF NOT EXISTS approved_hour_costs(hour_id INTEGER PRIMARY KEY REFERENCES hours(id) ON DELETE CASCADE, rate_cents INTEGER NOT NULL, approved_by TEXT NOT NULL, approved_at TEXT DEFAULT CURRENT_TIMESTAMP)')
+    c.executemany('DELETE FROM approved_hour_costs WHERE hour_id=?',[(ident,) for ident,_ in affected])
+    for work in {work for _,work in affected}: sync_period(c,work,year,week,u['name'])
   except ValueError: abort(400)
   except RuntimeError: abort(409)
   return jsonify(ok=True)
@@ -1227,10 +1283,14 @@ def work_hours_report_pdf(work):
  auth('directie','administratie','planner')
  from work_hours_report import report
  start=request.args.get('start',''); end=request.args.get('end','')
+ status=request.args.get('status','all')
  try:
-  with db() as c: pdf=report(c,work,start,end)
- except ValueError: abort(400)
- except LookupError: abort(404)
+  with db() as c: pdf=report(c,work,start,end,status=status)
+ except ValueError: return jsonify(error='Kies een geldige periode (maximaal 367 dagen) en urenstatus.'),400
+ except LookupError: return jsonify(error='Het gekozen werk bestaat niet.'),404
+ except Exception:
+  app.logger.exception('Urenrapport PDF mislukt voor werk %s',work)
+  return jsonify(error='Urenrapport kon niet worden gemaakt. Laat het serverlogboek controleren.'),500
  return Response(pdf,mimetype='application/pdf',headers={'Content-Disposition':f'attachment; filename="urenrapport-werk-{work}.pdf"','Cache-Control':'no-store'})
 
 @app.post('/invoices/<number>/credit')
@@ -1299,7 +1359,14 @@ def invoice_document(number,kind):
  if kind not in ('invoice','weekstaat','email') or not number.isdigit(): abort(404)
  try:
   with db() as c: data=draft(c,number,include_weekstaat=request.args.get('weekstaat')=='1') if kind=='email' else archive(c,number)[0 if kind=='invoice' else 1]
- except ValueError: abort(404)
+ except (ValueError,LookupError):
+  with db() as c:
+   if not c.execute('SELECT 1 FROM invoices WHERE number=?',(number,)).fetchone(): abort(404)
+  app.logger.exception('Factuurdocument kon niet worden gemaakt voor %s',number)
+  return jsonify(error='Factuurdocument niet beschikbaar. Controleer bedrijfsconfiguratie en serverlogboek.'),503
+ except Exception:
+  app.logger.exception('Factuurdocument ophalen mislukt voor %s',number)
+  return jsonify(error='Factuurdocument niet beschikbaar. Controleer serverlogboek en documentintegriteit.'),503
  ext='eml' if kind=='email' else 'pdf'
  return Response(data,mimetype='message/rfc822' if kind=='email' else 'application/pdf',headers={'Content-Disposition':f'attachment; filename="{kind}-{number}.{ext}"'})
 @app.get('/finance/billing-workqueue')
@@ -1322,14 +1389,22 @@ def finance_ledger():
 @app.get('/finance/dashboard')
 def finance_dashboard():
  auth('directie')
- from finance import action_dashboard, planning_forecast, work_progress, dashboard_agenda, dashboard_financial_year
+ from finance import action_dashboard, planning_forecast, work_progress, dashboard_agenda, dashboard_financial_year, hours_weekly_status
  from datetime import date
+ from rate_levels import init_customer_rates
  with db() as c:
+  init_customer_rates(c)
+  c.execute('BEGIN')
   result=action_dashboard(c)
   year=date.today().year
-  result['forecasts']=[dict(planning_forecast(c,y),work_progress=work_progress(c,y)) for y in (year,year+1)]
+  years={year,year+1}
+  years.update(r[0] for r in c.execute('SELECT DISTINCT year FROM planning') if 2020<=r[0]<=2100)
+  for row in c.execute('SELECT DISTINCT day FROM hours'):
+   years.add(date.fromisoformat(row[0]).isocalendar().year)
+  years=sorted(y for y in years if 2020<=y<=2100)
+  result['forecasts']=[dict(planning_forecast(c,y),work_progress=work_progress(c,y),hours_weekly_status=hours_weekly_status(c,y)) for y in years]
   result['agenda']=dashboard_agenda(c)
-  result['financial_years']=[dashboard_financial_year(c,y) for y in (year,year+1)]
+  result['financial_years']=[dashboard_financial_year(c,y) for y in years]
   result['expense_tasks']={r['status']:r['n'] for r in c.execute("SELECT status,COUNT(*) AS n FROM expenses WHERE status IN ('submitted','approved') GROUP BY status")}
   return jsonify(result)
 @app.post('/finance/payments')

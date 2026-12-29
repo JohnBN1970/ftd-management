@@ -267,6 +267,13 @@ def main():
                     with ftd.db() as conn:
                         assert conn.execute('SELECT verkoop FROM people WHERE id=90').fetchone()[0]==50
                         assert conn.execute('SELECT rate_cents FROM employee_sales_rates WHERE person=90').fetchone()[0]==5750
+                    project_rate=page.get_by_label('Projectverkooptarief Beheer testwerk',exact=True)
+                    project_rate.fill('62.50')
+                    with page.expect_response(lambda r:r.url.endswith('/works/sales-rates') and r.request.method=='POST') as saved:
+                        page.locator('#management-project-tariffs').get_by_role('button',name='Projecttarief opslaan',exact=True).click()
+                    assert saved.value.ok
+                    with ftd.db() as conn:
+                        assert conn.execute('SELECT rate_cents FROM work_sales_rates WHERE work=90').fetchone()[0]==6250
                     page.locator('#management-work-billing').get_by_role('button',name='Facturatiemethode instellen',exact=True).click()
                     page.get_by_label('Facturatiemethode',exact=True).wait_for()
                     assert page.locator('select').and_(page.get_by_label('Werk',exact=True)).input_value()=='90'
@@ -644,6 +651,26 @@ def main():
             expect(a.get_by_label('Werkelijke uren 2020-12-28')).to_be_disabled()
             expect(a.get_by_label('Werkelijke uren 2020-12-28')).to_have_value('8')
             expect(b.get_by_label('Werkelijke uren 2021-01-03')).to_have_value('6')
+            # Real browser download (not a mocked PDF response) independent of the matrix filters.
+            report=page.locator('#work-hours-report')
+            report.get_by_label('Rapportwerk',exact=True).select_option(str(w1))
+            report.get_by_label('Rapport vanaf',exact=True).fill('2020-12-28')
+            report.get_by_label('Rapport t/m',exact=True).fill('2021-01-03')
+            report.get_by_label('Rapportstatus',exact=True).select_option('approved')
+            with page.expect_download() as downloaded:
+                report.get_by_role('button',name='Urenrapport downloaden',exact=True).click()
+            assert downloaded.value.path().read_bytes().startswith(b'%PDF-')
+            assert downloaded.value.suggested_filename.endswith('-approved.pdf')
+            page.locator('#nav').get_by_role('button',name='Dashboard',exact=True).click()
+            page.get_by_role('button',name='Financieel dashboard',exact=True).click()
+            page.get_by_label('Dashboardjaar',exact=True).select_option('2020')
+            page.get_by_label('Dashboardperiode',exact=True).select_option('w53')
+            expect(page.locator('#dashboard-hours-totals').get_by_text('Goedgekeurd: 14 uur',exact=True)).to_be_visible()
+            chart=page.get_by_role('img',name='Geplande, geboekte en goedgekeurde uren',exact=True)
+            expect(chart.locator('circle[fill="#16845b"] title')).to_have_text('W53: 14 uur')
+            page.get_by_label('Dashboardjaar',exact=True).select_option('2021')
+            page.get_by_label('Dashboardperiode',exact=True).select_option('w1')
+            expect(page.locator('#dashboard-hours-totals').get_by_text('Goedgekeurd: 0 uur',exact=True)).to_be_visible()
             # Existing correction workflow selects its intended week explicitly.
             with ftd.db() as conn:
                 person=(conn.execute("INSERT INTO people(name) VALUES('Urenproef PR65')").lastrowid,)

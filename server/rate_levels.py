@@ -11,6 +11,41 @@ def init_sales_rates(c):
   rate_cents INTEGER NOT NULL CHECK(rate_cents>0),
   approved_by TEXT NOT NULL, approved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
 
+def init_work_sales_rates(c):
+ c.execute("""CREATE TABLE IF NOT EXISTS work_sales_rates(
+  work INTEGER PRIMARY KEY REFERENCES works(id) ON DELETE CASCADE,
+  rate_cents INTEGER NOT NULL CHECK(rate_cents>0),
+  changed_by TEXT NOT NULL, changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+
+def work_sell(c,work):
+ row=c.execute('SELECT rate_cents FROM work_sales_rates WHERE work=?',(work,)).fetchone()
+ return row[0] if row else None
+
+def set_work_sell(c,work,amount,actor):
+ """Set a project-wide default, never rewrite frozen approval snapshots."""
+ if amount is None:
+  c.execute('DELETE FROM work_sales_rates WHERE work=?',(work,))
+ else:
+  c.execute("""INSERT INTO work_sales_rates(work,rate_cents,changed_by) VALUES(?,?,?)
+   ON CONFLICT(work) DO UPDATE SET rate_cents=excluded.rate_cents,
+   changed_by=excluded.changed_by,changed_at=CURRENT_TIMESTAMP""",(work,amount,actor))
+
+def assign_work_sales(c,work,actor):
+ """Explicit director action for previously approved and unpriced hours only."""
+ return c.execute("""INSERT INTO approved_hour_sales(hour_id,rate_cents,approved_by)
+ SELECT h.id,w.rate_cents,? FROM hours h JOIN work_sales_rates w ON w.work=h.work
+ WHERE h.work=? AND h.status='approved' AND h.hours>0
+ AND NOT EXISTS(SELECT 1 FROM approved_hour_sales a WHERE a.hour_id=h.id)
+ AND NOT EXISTS(SELECT 1 FROM invoice_hours i WHERE i.hour_id=h.id)""",(actor,work)).rowcount
+
+def freeze_hour_sales(c,ident,actor):
+ # Project rate takes precedence; employee rate remains the legacy fallback.
+ return c.execute("""INSERT INTO approved_hour_sales(hour_id,rate_cents,approved_by)
+ SELECT h.id,COALESCE(w.rate_cents,r.rate_cents),? FROM hours h
+ LEFT JOIN work_sales_rates w ON w.work=h.work
+ LEFT JOIN employee_sales_rates r ON r.person=h.person
+ WHERE h.id=? AND COALESCE(w.rate_cents,r.rate_cents) IS NOT NULL""",(actor,ident)).rowcount
+
 def set_customer_sell(c,person,rate,actor):
  if type(person) is not int or not c.execute('SELECT 1 FROM people WHERE id=?',(person,)).fetchone():
   raise ValueError('Onbekende medewerker')
@@ -29,13 +64,15 @@ def customer_sell(c,person):
 def assign_approved_sales(c,person,actor):
  """Explicit director action only. Never change a frozen or invoiced hour."""
  return c.execute("""INSERT INTO approved_hour_sales(hour_id,rate_cents,approved_by)
- SELECT h.id,r.rate_cents,? FROM hours h JOIN employee_sales_rates r ON r.person=h.person
+ SELECT h.id,COALESCE(w.rate_cents,r.rate_cents),? FROM hours h JOIN employee_sales_rates r ON r.person=h.person
+ LEFT JOIN work_sales_rates w ON w.work=h.work
  WHERE h.person=? AND h.status='approved' AND h.hours>0
  AND NOT EXISTS(SELECT 1 FROM approved_hour_sales a WHERE a.hour_id=h.id)
  AND NOT EXISTS(SELECT 1 FROM invoice_hours i WHERE i.hour_id=h.id)""",(actor,person)).rowcount
 
 def init_rates(c):
  init_sales_rates(c)
+ init_work_sales_rates(c)
  # Keep the older, separately entered FTD purchase values for historical review.
  c.execute("""CREATE TABLE IF NOT EXISTS ftd_rate_levels(
   person INTEGER PRIMARY KEY REFERENCES people(id),

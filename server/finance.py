@@ -69,15 +69,16 @@ def action_dashboard(c,today=None):
  for offset in range(7,-1,-1):
   start=monday-timedelta(weeks=offset)
   end=start+timedelta(days=6)
-  hours=c.execute('SELECT COALESCE(SUM(hours),0) FROM hours WHERE day BETWEEN ? AND ?',(str(start),str(end))).fetchone()[0]
-  weeks.append({'week':start.isoformat(),'hours':hours})
+  h=c.execute("SELECT COALESCE(SUM(hours),0),COALESCE(SUM(CASE WHEN status='approved' THEN hours ELSE 0 END),0) FROM hours WHERE day BETWEEN ? AND ?",(str(start),str(end))).fetchone()
+  weeks.append({'week':start.isoformat(),'hours':h[0],'approved_hours':h[1]})
  result['weeks']=weeks
  return result
 
 
 def planning_forecast(c,year,hours_per_week=40):
  c.execute('CREATE TABLE IF NOT EXISTS approved_hour_costs(hour_id INTEGER PRIMARY KEY REFERENCES hours(id) ON DELETE CASCADE, rate_cents INTEGER NOT NULL, approved_by TEXT NOT NULL, approved_at TEXT DEFAULT CURRENT_TIMESTAMP)')
- from rate_levels import customer_rates
+ from rate_levels import customer_rates, init_work_sales_rates
+ init_work_sales_rates(c)
  rates={r['year']:r['rate_cents'] for r in customer_rates(c)}
  rate=rates.get(year)
  plans={r['week']:r['n'] for r in c.execute('SELECT week,SUM(count) AS n FROM planning WHERE year=? GROUP BY week',(year,))}
@@ -87,18 +88,29 @@ def planning_forecast(c,year,hours_per_week=40):
   end=min(first+1,last)
   hours=sum(plans.get(w,0)*hours_per_week for w in range(first,end+1))
   invoice=date.fromisocalendar(year,end,7)
-  periods.append(dict(first=first,last=end,hours=hours,net_cents=round(hours*rate) if rate is not None else None,invoice_date=invoice.isoformat(),expected_date=None))
+  periods.append(dict(first=first,last=end,hours=hours,net_cents=0 if hours==0 else None,invoice_date=invoice.isoformat(),expected_date=None))
  for p in periods:
   p['planned_receipts']=[]
   p['missing_term_hours']=0
-  for row in c.execute('SELECT p.work,SUM(p.count) AS n,b.term FROM planning p LEFT JOIN billing_settings b ON b.work=p.work WHERE p.year=? AND p.week BETWEEN ? AND ? GROUP BY p.work,b.term',(year,p['first'],p['last'])):
+  p['missing_planned_rate_hours']=0
+  p['project_rate_hours']=0
+  p['legacy_rate_hours']=0
+  planned_value=0
+  for row in c.execute('SELECT p.work,SUM(p.count) AS n,b.term,r.rate_cents FROM planning p LEFT JOIN billing_settings b ON b.work=p.work LEFT JOIN work_sales_rates r ON r.work=p.work WHERE p.year=? AND p.week BETWEEN ? AND ? GROUP BY p.work,b.term,r.rate_cents',(year,p['first'],p['last'])):
    h=row['n']*hours_per_week
    if not h: continue
+   effective=row['rate_cents'] if row['rate_cents'] is not None else rate
+   value=round(h*effective) if effective is not None else None
+   if value is None: p['missing_planned_rate_hours']+=h
+   else:
+    planned_value+=value
+    p['project_rate_hours' if row['rate_cents'] is not None else 'legacy_rate_hours']+=h
    if row['term'] is None:
     p['missing_term_hours']+=h
     continue
    due=date.fromisoformat(p['invoice_date'])+timedelta(days=row['term'])
-   p['planned_receipts'].append(dict(work=row['work'],due=due.isoformat(),net_cents=round(h*rate) if rate is not None else None))
+   p['planned_receipts'].append(dict(work=row['work'],due=due.isoformat(),net_cents=value))
+  p['net_cents']=None if p['missing_planned_rate_hours'] else planned_value
   dates=sorted({r['due'] for r in p['planned_receipts']})
   p['expected_date']=', '.join(dates) if dates else None
   start=date.fromisocalendar(year,p['first'],1)
@@ -113,16 +125,27 @@ def planning_forecast(c,year,hours_per_week=40):
   p['approved_missing_cost_hours']=historic['missing']
   p['approved_hours']=actual['approved']
   sales=c.execute("""SELECT
-   COALESCE(SUM(h.hours*CASE WHEN h.status='approved' THEN a.rate_cents ELSE r.rate_cents END),0) AS value,
-   COALESCE(SUM(CASE WHEN (CASE WHEN h.status='approved' THEN a.rate_cents ELSE r.rate_cents END) IS NULL THEN h.hours ELSE 0 END),0) AS missing
+   COALESCE(SUM(h.hours*CASE WHEN h.status='approved' THEN a.rate_cents ELSE COALESCE(w.rate_cents,r.rate_cents) END),0) AS value,
+   COALESCE(SUM(CASE WHEN (CASE WHEN h.status='approved' THEN a.rate_cents ELSE COALESCE(w.rate_cents,r.rate_cents) END) IS NULL THEN h.hours ELSE 0 END),0) AS missing
    FROM hours h LEFT JOIN approved_hour_sales a ON a.hour_id=h.id
-   LEFT JOIN employee_sales_rates r ON r.person=h.person WHERE h.day BETWEEN ? AND ?""",(str(start),str(end))).fetchone()
+   LEFT JOIN employee_sales_rates r ON r.person=h.person LEFT JOIN work_sales_rates w ON w.work=h.work WHERE h.day BETWEEN ? AND ?""",(str(start),str(end))).fetchone()
   p['actual_sales_cents']=round(sales['value']) if not sales['missing'] else None
   p['actual_missing_sales_hours']=sales['missing']
   p['actual_cost_cents']=round(actual['cost']) if not actual['missing'] else None
   p['actual_margin_cents']=p['actual_sales_cents']-p['actual_cost_cents'] if p['actual_sales_cents'] is not None and p['actual_cost_cents'] is not None else None
  total=sum(p['hours'] for p in periods)
  return dict(year=year,rate_cents=rate,hours=total,fte=total/(44*hours_per_week),peak_fte=max(plans.values(),default=0),weekly_capacity=[{'week':w,'fte':plans.get(w,0)} for w in range(1,last+1)],periods=periods,working_weeks=44,hours_per_week=hours_per_week)
+
+
+def hours_weekly_status(c,year):
+ """ISO weeks, including historical records without a planning line."""
+ last=date(year,12,28).isocalendar().week
+ start,end=date.fromisocalendar(year,1,1),date.fromisocalendar(year,last,7)
+ weeks=[dict(week=w,open=0,submitted=0,approved=0) for w in range(1,last+1)]
+ for r in c.execute("SELECT day,status,SUM(hours) AS hours FROM hours WHERE day BETWEEN ? AND ? GROUP BY day,status",(str(start),str(end))):
+  if r['status'] in ('open','submitted','approved'):
+   weeks[date.fromisoformat(r['day']).isocalendar().week-1][r['status']]+=r['hours']
+ return weeks
 
 
 def work_progress(c,year,hours_per_week=40):

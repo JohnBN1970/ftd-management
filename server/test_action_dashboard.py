@@ -36,14 +36,14 @@ def test_forecast_and_indexation():
  init_finance(c)
  c.execute('CREATE TABLE planning(year INTEGER,week INTEGER,count REAL,work INTEGER)')
  c.execute('CREATE TABLE people(id INTEGER,verkoop REAL)')
- c.execute('CREATE TABLE hours(id INTEGER PRIMARY KEY,person INTEGER,status TEXT,hours REAL,day TEXT)')
+ c.execute('CREATE TABLE hours(id INTEGER PRIMARY KEY,person INTEGER,status TEXT,hours REAL,day TEXT,work INTEGER)')
  c.execute('CREATE TABLE billing_settings(work INTEGER PRIMARY KEY,term INTEGER)')
  c.execute('CREATE TABLE employee_sales_rates(person INTEGER PRIMARY KEY,rate_cents INTEGER)')
  c.execute('CREATE TABLE approved_hour_sales(hour_id INTEGER PRIMARY KEY,rate_cents INTEGER)')
  c.execute('INSERT INTO billing_settings VALUES(1,8)')
  c.execute('INSERT INTO planning VALUES(2027,1,2,1)')
  c.execute('INSERT INTO people VALUES(1,40)')
- c.execute("INSERT INTO hours VALUES(1,1,'approved',8,'2027-01-04')")
+ c.execute("INSERT INTO hours VALUES(1,1,'approved',8,'2027-01-04',1)")
  assert planning_forecast(c,2027)['periods'][0]['net_cents'] is None
  assert add_customer_rate(c,2026,50,0,'test')==5000
  assert add_customer_rate(c,2027,None,10,'test')==5500
