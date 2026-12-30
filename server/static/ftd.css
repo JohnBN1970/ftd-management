@@ -398,3 +398,7 @@ input[aria-invalid=true],select[aria-invalid=true],textarea[aria-invalid=true]{b
 .hoursmatrix .hour-status{display:block;font-size:.75rem;line-height:1.2;white-space:nowrap}
 
 .hours-day-dialog{box-sizing:border-box;width:min(760px,calc(100% - 24px));max-height:calc(100% - 24px);overflow:auto;border:1px solid #d5ced8;border-radius:12px;padding:20px;background:#fff;color:#252525;box-shadow:0 12px 40px #0003}.hours-day-dialog::backdrop{background:#0005}.hours-day-dialog h3{margin:0 0 8px}.hours-day-choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,90px),1fr));gap:7px;margin:12px 0}.hours-day-choices button{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0;margin:0;padding:10px 4px;overflow-wrap:anywhere}.hours-day-choices button span,.hours-day-choices button small{font-size:12px}.hours-day-choices button:disabled{opacity:.6;cursor:not-allowed}.action-toolbar>.relation-picker{flex:1 1 190px;max-width:320px;min-width:min(100%,190px)}
+
+/* Searchable hours filters use the same keyboard-accessible dropdown as row entry. */
+#actions>.relation-picker[data-hours-search]{display:inline-grid;vertical-align:top;width:min(100%,300px);margin:4px}
+#work-hours-report>.relation-picker[data-hours-search]{grid-column:auto;width:100%;margin:0}
