@@ -21,6 +21,7 @@ def init():
  with db() as c:
   c.executescript("""CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY,password TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('directie','planner','administratie','uitvoerder')),active INTEGER DEFAULT 1); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,name TEXT REFERENCES users(name),expires INTEGER); CREATE TABLE IF NOT EXISTS people(id INTEGER PRIMARY KEY,name TEXT UNIQUE NOT NULL,inkoop REAL,verkoop REAL); CREATE TABLE IF NOT EXISTS works(id INTEGER PRIMARY KEY,name TEXT UNIQUE NOT NULL); CREATE TABLE IF NOT EXISTS hours(id INTEGER PRIMARY KEY,person INTEGER REFERENCES people(id),work INTEGER REFERENCES works(id),day TEXT NOT NULL,hours REAL CHECK(hours>=0 AND hours<=24),owner TEXT REFERENCES users(name),status TEXT DEFAULT 'open',UNIQUE(person,work,day)); CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,actor TEXT,action TEXT,stamp TEXT DEFAULT CURRENT_TIMESTAMP); CREATE TABLE IF NOT EXISTS planning(work INTEGER REFERENCES works(id),week INTEGER CHECK(week BETWEEN 1 AND 52),count REAL CHECK(count>=0),PRIMARY KEY(work,week)); CREATE TABLE IF NOT EXISTS work_access(name TEXT REFERENCES users(name),work INTEGER REFERENCES works(id),PRIMARY KEY(name,work)); CREATE TABLE IF NOT EXISTS login_attempts(name TEXT,stamp INTEGER); CREATE INDEX IF NOT EXISTS login_attempts_idx ON login_attempts(name,stamp);""")
   init_assignments(c); init_billing(c); init_contract_billing(c); init_invoice_links(c); init_finance(c)
+  c.execute("CREATE TABLE IF NOT EXISTS release_acknowledgements(name TEXT NOT NULL REFERENCES users(name) ON DELETE CASCADE ON UPDATE CASCADE,version TEXT NOT NULL,acknowledged TEXT DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(name,version))")
   from rate_levels import init_rates
   init_rates(c)
   from expenses import install as install_expenses
@@ -360,6 +361,26 @@ def payload():
 def index(): return render_template('index.html')
 @app.get('/health')
 def health(): return 'FTD-ready'
+# Update the stable release identifier and user-facing notes with each release.
+RELEASE_VERSION = '2026-12-30-project-results'
+def release_notes(role):
+ changes=['Uren en declaraties blijven na indiening zichtbaar in het eigen overzicht.',
+          'Deze melding verschijnt bij een nieuwe release totdat je deze bevestigt.']
+ if role=='directie':
+  changes.insert(0,'Werken en het financiële dashboard tonen het projectresultaat en de marge op basis van gefactureerde omzet, goedgekeurde uren en declaraties.')
+  changes.insert(1,'Projectprijs en projectuurtarief zijn rechtstreeks bij Werken in te stellen.')
+ elif role=='administratie':
+  changes.insert(0,'Projectprijs is rechtstreeks bij Werken beschikbaar als je daarvoor bevoegd bent.')
+ return dict(version=RELEASE_VERSION,title='Wat is er nieuw in FTD?',changes=changes)
+
+@app.post('/release/acknowledge')
+def release_acknowledge():
+ u=auth()
+ if payload().get('version')!=RELEASE_VERSION: abort(409)
+ with db() as c:
+  c.execute('INSERT OR IGNORE INTO release_acknowledgements(name,version) VALUES(?,?)',(u['name'],RELEASE_VERSION))
+ return jsonify(ok=True)
+
 @app.post('/login')
 def login():
  d=payload(); name=d.get('name'); pw=d.get('password')
@@ -383,7 +404,8 @@ def login():
    if u['role']=='uitvoerder' or restricted:
     for action in ('edit',*records.LABELS): rights[module][action]=False
   if restriction and u['role']!='directie' and 'manage_person' in json.loads(restriction['denied']): rights['people']['edit']=False
- return jsonify(functions=rights,token=t,role=u['role'],screens=screens,display_name=(u['display_name'] if 'display_name' in u.keys() else None) or u['name'],account_name=u['name'],denied=json.loads(restriction['denied']) if restriction and u['role']!='directie' else [])
+  release=None if c.execute('SELECT 1 FROM release_acknowledgements WHERE name=? AND version=?',(u['name'],RELEASE_VERSION)).fetchone() else release_notes(u['role'])
+ return jsonify(release=release,functions=rights,token=t,role=u['role'],screens=screens,display_name=(u['display_name'] if 'display_name' in u.keys() else None) or u['name'],account_name=u['name'],denied=json.loads(restriction['denied']) if restriction and u['role']!='directie' else [])
 @app.post('/logout')
 def logout():
  auth()
@@ -1386,10 +1408,17 @@ def finance_ledger():
  auth('directie','administratie')
  from finance import ledger
  with db() as c: return jsonify(ledger(c))
+@app.get('/finance/project-results')
+def finance_project_results():
+ auth('directie')
+ from finance import project_results
+ with db() as c:
+  c.execute('BEGIN')
+  return jsonify(project_results(c))
 @app.get('/finance/dashboard')
 def finance_dashboard():
  auth('directie')
- from finance import action_dashboard, planning_forecast, work_progress, dashboard_agenda, dashboard_financial_year, hours_weekly_status
+ from finance import action_dashboard, planning_forecast, work_progress, dashboard_agenda, dashboard_financial_year, hours_weekly_status, project_results
  from datetime import date
  from rate_levels import init_customer_rates
  with db() as c:
@@ -1404,6 +1433,7 @@ def finance_dashboard():
   years=sorted(y for y in years if 2020<=y<=2100)
   result['forecasts']=[dict(planning_forecast(c,y),work_progress=work_progress(c,y),hours_weekly_status=hours_weekly_status(c,y)) for y in years]
   result['agenda']=dashboard_agenda(c)
+  result['project_results']=project_results(c)
   result['financial_years']=[dashboard_financial_year(c,y) for y in years]
   result['expense_tasks']={r['status']:r['n'] for r in c.execute("SELECT status,COUNT(*) AS n FROM expenses WHERE status IN ('submitted','approved') GROUP BY status")}
   return jsonify(result)
