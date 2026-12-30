@@ -7,6 +7,7 @@ async function renderRecordList(module, label, rights, ticket) {
   for (const [value, title] of [['active','Actief'], ['archived','Gearchiveerd'], ['all','Alle']])
     node('option', title, filter).value = value;
   const editor = node('div', undefined, panel);
+  if(module==='people'&&role==='uitvoerder'&&rights.verkoop_view)node('p','Opslagtarief is het totale FTD-kostentarief per uur inclusief toeslag (niet alleen de toeslag).',panel);
   let items = [], revision = 0, contracts = new Map(), projectRates = new Map(), projectResults = new Map();
   const captions = {name:'Naam', inkoop:'Inkooptarief', verkoop:'Opslagtarief', customer_sell:'Verkooptarief'};
   const billingLabels={regie:'Regie',aanneemsom:'Aangenomen werk',gemengd:'Gemengd',archived:'Contract gearchiveerd'};

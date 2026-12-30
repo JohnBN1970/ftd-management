@@ -755,6 +755,70 @@ def main():
                 page.get_by_role('row').filter(has_text='Urenproef PR65').get_by_role('button',name='Regel verwijderen',exact=True).click()
             with ftd.db() as conn:
                 assert not conn.execute('SELECT 1 FROM hours WHERE person=? AND work=?',(person[0],work)).fetchone()
+            from employee_scope import read
+            # New scoped employee and PDF chain, after existing isolated fixtures.
+            with ftd.db() as conn:
+                conn.execute("INSERT INTO users(name,password,role) VALUES(?,?,?)",
+                             ('employee-manager-test',generate_password_hash('local-test-password'),'uitvoerder'))
+                new_work=conn.execute("INSERT INTO works(name) VALUES('Uitvoerder rapportproef')").lastrowid
+                conn.execute("INSERT INTO work_access VALUES('employee-manager-test',?)",(new_work,))
+                save(conn,'employee-manager-test','selected',[])
+            director_response=page.request.post(f"http://127.0.0.1:{server.server_port}/login",data={'name':'browser-test','password':'local-test-password'})
+            assert director_response.ok
+            headers={'Authorization':'Bearer '+director_response.json()['token']}
+            assert page.request.post(f"http://127.0.0.1:{server.server_port}/roles/screens",headers=headers,data={'role':'uitvoerder','screen':'people','allowed':True}).ok
+            for screen,operation in [('people',op) for op in ('add','edit','inkoop_view','inkoop_edit','verkoop_view','verkoop_edit')]+[('hours','report')]:
+                assert page.request.post(f"http://127.0.0.1:{server.server_port}/roles/functions",headers=headers,data={'role':'uitvoerder','screen':screen,'function':operation,'allowed':True}).ok
+            worker_page=browser.new_page(viewport={'width':390,'height':900})
+            worker_page.goto(f"http://127.0.0.1:{server.server_port}/")
+            worker_page.locator('#login input[name=name]').fill('employee-manager-test')
+            worker_page.locator('#login input[name=password]').fill('local-test-password')
+            worker_page.locator('#login button').click()
+            notice=worker_page.locator('#release-dialog')
+            notice.wait_for(state='visible')
+            notice.get_by_role('button',name='Begrepen',exact=True).click()
+            notice.wait_for(state='detached')
+            worker_page.get_by_label('Weekoverzicht').wait_for()
+            if not worker_page.locator('#nav').is_visible(): worker_page.locator('#nav-toggle').click()
+            worker_page.locator('#nav').get_by_role('button',name='Medewerkers',exact=True).click()
+            worker_page.get_by_role('button',name='Medewerkers beheren',exact=True).click()
+            worker_page.get_by_role('button',name='＋ Toevoegen',exact=True).click()
+            form=worker_page.locator('#actions form')
+            form.locator('input[name=name]').fill('Uitvoerder nieuwe medewerker')
+            form.get_by_label('Inkooptarief',exact=True).fill('32')
+            form.get_by_label('Opslagtarief',exact=True).fill('42')
+            with worker_page.expect_response(lambda r:r.url.endswith('/people/manage') and r.request.method=='POST') as saved:
+                form.get_by_role('button',name='Opslaan',exact=True).click()
+            assert saved.value.ok
+            new_person=saved.value.json()['id']
+            row=worker_page.get_by_role('row').filter(has_text='Uitvoerder nieuwe medewerker')
+            row.get_by_role('button',name='✎ Bewerken',exact=True).click()
+            form.get_by_label('Opslagtarief',exact=True).fill('43')
+            with worker_page.expect_response(lambda r:r.url.endswith('/people/manage') and r.request.method=='POST') as saved:
+                form.get_by_role('button',name='Opslaan',exact=True).click()
+            assert saved.value.ok
+            worker_page.get_by_role('row').filter(has_text='Uitvoerder nieuwe medewerker').get_by_text('€ 43,00',exact=True).wait_for()
+            assert worker_page.get_by_role('row').filter(has_text='Weekproef A').count()==0
+            with ftd.db() as conn:
+                assert tuple(conn.execute('SELECT inkoop,verkoop FROM people WHERE id=?',(new_person,)).fetchone())==(32,43)
+                assert read(conn,'employee-manager-test')['people']==[new_person]
+                conn.execute("INSERT INTO hours(person,work,day,hours,owner,status) VALUES(?,?,?,8,'employee-manager-test','submitted')",(new_person,new_work,'2026-12-21'))
+                hour_id=conn.execute("SELECT id FROM hours WHERE person=? AND work=?",(new_person,new_work)).fetchone()[0]
+            assert page.request.post(f"http://127.0.0.1:{server.server_port}/approve/{hour_id}",headers=headers,data={}).ok
+            if not worker_page.locator('#nav').is_visible(): worker_page.locator('#nav-toggle').click()
+            worker_page.locator('#nav').get_by_role('button',name='Werken',exact=True).click()
+            report=worker_page.locator('#work-hours-report')
+            report.get_by_label('Rapportwerk',exact=True).select_option(str(new_work))
+            report.get_by_label('Rapportmedewerker',exact=True).select_option(str(new_person))
+            report.get_by_label('Rapport vanaf',exact=True).fill('2026-12-21')
+            report.get_by_label('Rapport t/m',exact=True).fill('2026-12-21')
+            report.get_by_label('Rapportstatus',exact=True).select_option('approved')
+            with worker_page.expect_download() as downloaded:
+                report.get_by_role('button',name='Urenrapport downloaden',exact=True).click()
+            assert downloaded.value.path().read_bytes().startswith(b'%PDF-')
+            assert not worker_page.locator('#error').inner_text()
+            assert worker_page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            worker_page.close()
             page.close()
             browser.close()
     finally:
