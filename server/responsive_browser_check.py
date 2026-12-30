@@ -661,6 +661,7 @@ def main():
                 report.get_by_role('button',name='Urenrapport downloaden',exact=True).click()
             assert downloaded.value.path().read_bytes().startswith(b'%PDF-')
             assert downloaded.value.suggested_filename.endswith('-approved.pdf')
+            if not page.locator('#nav').is_visible(): page.locator('#nav-toggle').click()
             page.locator('#nav').get_by_role('button',name='Dashboard',exact=True).click()
             page.get_by_role('button',name='Financieel dashboard',exact=True).click()
             page.get_by_label('Dashboardjaar',exact=True).select_option('2020')
