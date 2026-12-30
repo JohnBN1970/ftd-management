@@ -368,10 +368,12 @@ def index(): return render_template('index.html')
 @app.get('/health')
 def health(): return 'FTD-ready'
 # Update the stable release identifier and user-facing notes with each release.
-RELEASE_VERSION = '2026-12-30-supervisor-employees-reports'
+RELEASE_VERSION = '2026-12-30-supervisor-unified-hours'
 def release_notes(role):
  changes=['Uren en declaraties blijven na indiening zichtbaar in het eigen overzicht.',
           'Deze melding verschijnt bij een nieuwe release totdat je deze bevestigt.']
+ if role=='uitvoerder':
+  changes.insert(0,'Eén urenwerkblad: wissel tussen per project en per medewerker. Medewerkersbeheer staat apart; de gekozen week blijft behouden.')
  if role in ('directie','uitvoerder'):
   changes.insert(0,'Met expliciete bevoegdheid kan de uitvoerder medewerkers toevoegen, inkoop- en opslagtarieven beheren en eigen urenrapporten downloaden.')
  if role=='directie':
