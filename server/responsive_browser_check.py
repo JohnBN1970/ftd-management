@@ -61,6 +61,15 @@ def main():
                 page.locator('#login input[name=password]').fill('local-test-password')
                 page.locator('#login button').click()
                 page.locator('#workspace').wait_for(state='visible')
+                if width == 390:
+                    notice=page.locator('#release-dialog')
+                    notice.wait_for(state='visible')
+                    assert notice.get_by_text('Wat is er nieuw in FTD?',exact=True).is_visible()
+                    notice.get_by_role('button',name='Begrepen',exact=True).click()
+                    notice.wait_for(state='detached')
+                else:
+                    page.get_by_role('heading',name='Openstaande taken',exact=True).wait_for()
+                    assert page.locator('#release-dialog').count()==0
                 for module in ('Klanten','Contactpersonen','Werken','Medewerkers','Jaarplanning','Uren','Facturatie','Debiteuren','Dashboard'):
                     if width == 390 and not page.locator('#nav').is_visible():
                         page.locator('#nav-toggle').click()
@@ -221,6 +230,7 @@ def main():
                 year.wait_for()
                 assert finance_tab.get_attribute('aria-pressed') == 'true'
                 assert page.get_by_text('Voorlopig resultaat (indicatief)', exact=True).is_visible()
+                assert page.locator('#dashboard-project-results').is_visible()
                 assert not page.get_by_role('heading', name='Openstaande taken', exact=True).is_visible()
                 assert year.locator('option').count() == 2
                 assert page.locator('.compact-chart').count() >= 6
@@ -299,6 +309,10 @@ def main():
                         pricing.get_by_role('button',name='Projectprijs opslaan',exact=True).click()
                     assert saved.value.ok
                     work_row.get_by_text('€ 13.500,00',exact=True).wait_for()
+                    work_row.get_by_role('button',name='Marge bekijken',exact=True).click()
+                    result=page.locator('#project-result')
+                    result.get_by_role('heading',name='Projectresultaat · Beheer testwerk',exact=True).wait_for()
+                    assert result.get_by_role('columnheader',name='Marge',exact=True).is_visible()
                     with ftd.db() as conn:
                         assert tuple(conn.execute('SELECT mode,fixed_price_cents FROM billing_contracts WHERE work=90').fetchone())==('gemengd',1350000)
                         assert conn.execute('SELECT rate_cents FROM work_sales_rates WHERE work=90').fetchone()[0]==6500
@@ -427,6 +441,11 @@ def main():
             page.locator('#login input[name=password]').fill('local-test-password')
             page.locator('#login button').click()
             page.locator('#workspace').wait_for(state='visible')
+            notice=page.locator('#release-dialog')
+            notice.wait_for(state='visible')
+            assert notice.get_by_text('Projectprijs en projectuurtarief zijn rechtstreeks bij Werken in te stellen.',exact=True).count()==0
+            notice.get_by_role('button',name='Begrepen',exact=True).click()
+            notice.wait_for(state='detached')
             page.get_by_role('heading',name='Mijn taken',exact=True).wait_for()
             assert not page.locator('#nav').get_by_role('button',name='Uren',exact=True).count()
             page.locator('#nav').get_by_role('button',name='Werken',exact=True).click()
