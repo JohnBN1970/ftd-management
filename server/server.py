@@ -1,6 +1,7 @@
 import os,sqlite3,secrets,hashlib,time,json
 from flask import Flask,request,jsonify,abort,Response,render_template
 from werkzeug.security import generate_password_hash,check_password_hash
+from werkzeug.exceptions import HTTPException
 import financial_rights
 import record_controls as records
 from security_headers import install
@@ -168,6 +169,7 @@ FUNCTIONS['invoices']['draft_restore']=(
 
 FUNCTION_ENDPOINTS={endpoint:(screen,operation) for screen,operations in FUNCTIONS.items() for operation,(_,endpoints) in operations.items() for endpoint in endpoints}
 # Field permissions use the existing expandable role matrix.
+FUNCTIONS['hours']['report']=('Urenrapport PDF maken',())
 FUNCTIONS['people']['inkoop_view']=('Inkooptarief bekijken',())
 FUNCTIONS['people']['verkoop_view']=('Opslagtarief bekijken',())
 FUNCTIONS['people']['customer_sell_view']=('Verkooptarief bekijken',())
@@ -191,6 +193,10 @@ OPERATIONAL_ARCHIVE_RIGHTS={
 
 DELEGABLE_FUNCTIONS={
  ('uitvoerder','hours','approve'),
+ ('uitvoerder','hours','report'),
+ ('uitvoerder','people','add'), ('uitvoerder','people','edit'),
+ ('uitvoerder','people','inkoop_view'), ('uitvoerder','people','inkoop_edit'),
+ ('uitvoerder','people','verkoop_view'), ('uitvoerder','people','verkoop_edit'),
  ('planner','planning','delete'),
  ('planner','planning','assignment_delete'),
  ('administratie','planning','delete'),
@@ -349,7 +355,7 @@ def auth(*roles):
   with db() as c: restriction=c.execute('SELECT denied FROM user_restrictions WHERE name=?',(u['name'],)).fetchone()
   if restriction:
    blocked=set(json.loads(restriction['denied']))
-   aliases={'hours_approval_queue':{'approve','hours_read'},'approve':{'hours_read'},'work_hours_report_pdf':{'hours_read'},'contacts_save':{'customers_contact_save'},'contacts_link':{'customers_contact_save'},
+   aliases={'hours_approval_queue':{'approve','hours_read'},'approve':{'hours_read'},'work_hours_report_pdf':{'hours_read'},'manage_person':{'people'},'contacts_save':{'customers_contact_save'},'contacts_link':{'customers_contact_save'},
             'customers_contact_save':{'contacts_save','contacts_link'}}
    if blocked.intersection({request.endpoint}|aliases.get(request.endpoint,set())): abort(403)
  return u
@@ -362,10 +368,12 @@ def index(): return render_template('index.html')
 @app.get('/health')
 def health(): return 'FTD-ready'
 # Update the stable release identifier and user-facing notes with each release.
-RELEASE_VERSION = '2026-12-30-project-results'
+RELEASE_VERSION = '2026-12-30-supervisor-employees-reports'
 def release_notes(role):
  changes=['Uren en declaraties blijven na indiening zichtbaar in het eigen overzicht.',
           'Deze melding verschijnt bij een nieuwe release totdat je deze bevestigt.']
+ if role in ('directie','uitvoerder'):
+  changes.insert(0,'Met expliciete bevoegdheid kan de uitvoerder medewerkers toevoegen, inkoop- en opslagtarieven beheren en eigen urenrapporten downloaden.')
  if role=='directie':
   changes.insert(0,'Werken en het financiële dashboard tonen het projectresultaat en de marge op basis van gefactureerde omzet, goedgekeurde uren en declaraties.')
   changes.insert(1,'Projectprijs en projectuurtarief zijn rechtstreeks bij Werken in te stellen.')
@@ -398,10 +406,17 @@ def login():
   restriction=c.execute('SELECT denied FROM user_restrictions WHERE name=?',(name,)).fetchone()
   screens=screen_permissions(c,u['role'])
   rights=function_permissions(c,u['role'])
-  if u['role']=='uitvoerder': rights['people']['edit']=False
   for module,name in records.TABLES.items():
    restricted=restriction and u['role']!='directie' and 'manage_'+name in json.loads(restriction['denied'])
-   if u['role']=='uitvoerder' or restricted:
+   if u['role']=='uitvoerder':
+    if module=='people':
+     for action in ('archive','activate','delete','history','customer_sell_view','customer_sell_edit'):
+      rights[module][action]=False
+     if not screens['people'] or not rights[module]['view'] or restricted:
+      for action in ('add','edit'): rights[module][action]=False
+    else:
+     for action in ('edit',*records.LABELS): rights[module][action]=False
+   elif restricted:
     for action in ('edit',*records.LABELS): rights[module][action]=False
   if restriction and u['role']!='directie' and 'manage_person' in json.loads(restriction['denied']): rights['people']['edit']=False
   release=None if c.execute('SELECT 1 FROM release_acknowledgements WHERE name=? AND version=?',(u['name'],RELEASE_VERSION)).fetchone() else release_notes(u['role'])
@@ -421,10 +436,9 @@ def list_records(c,u,module,columns):
   if module=='works':
    where.append('r.id IN (SELECT work FROM work_access WHERE name=?)')
   else:
-   where.append('r.id IN (SELECT a.person FROM assignments a JOIN work_access w ON w.work=a.work WHERE w.name=?)')
    where.append(employee_filter('r.id'))
+   args.append(u['name'])
   args.append(u['name'])
-  if module=='people': args.extend([u['name'],u['name']])
  fields=','.join('r.'+key for key in columns)
  if 'status' in request.args: fields+=',s.archived,s.generation'
  query=f'SELECT {fields} FROM {module} r JOIN record_state s ON s.module=? AND s.record_id=r.id WHERE '
@@ -455,7 +469,7 @@ def people():
  u=auth()
  with db() as c:
   rights=function_permissions(c,u['role'])['people']
-  cols=['id','name']+[k for k in ('inkoop','verkoop') if u['role']!='uitvoerder' and rights[k+'_view']]
+  cols=['id','name']+[k for k in ('inkoop','verkoop') if rights[k+'_view']]
   response=list_records(c,u,'people',cols)
   if u['role']=='uitvoerder' or not rights['customer_sell_view']: return response
   from rate_levels import customer_sell
@@ -1302,12 +1316,25 @@ def invoice_list():
    LEFT JOIN invoices credit ON credit.id=l.credit_id ORDER BY i.id""")])
 @app.get('/works/<int:work>/hours-report.pdf')
 def work_hours_report_pdf(work):
- auth('directie','administratie','planner')
+ u=auth('directie','administratie','planner','uitvoerder')
  from work_hours_report import report
  start=request.args.get('start',''); end=request.args.get('end','')
  status=request.args.get('status','all')
  try:
-  with db() as c: pdf=report(c,work,start,end,status=status)
+  raw_person=request.args.get('person','')
+  if raw_person and (not raw_person.isascii() or not raw_person.isdigit() or len(raw_person)>18 or int(raw_person)<=0): raise ValueError('Ongeldige medewerker')
+  person=int(raw_person) if raw_person else None
+  with db() as c:
+   c.execute('BEGIN')
+   owner=None
+   if not function_permissions(c,u['role'])['hours']['report']: abort(403)
+   if u['role']=='uitvoerder':
+    from access import allowed
+    if not function_permissions(c,u['role'])['hours']['report'] or not screen_permissions(c,u['role'])['hours'] or not allowed(c,u['name'],work): abort(403)
+    if person is not None and not employee_permits(c,u['name'],person): abort(403)
+    owner=u['name']
+   pdf=report(c,work,start,end,status=status,person=person,owner=owner)
+ except HTTPException: raise
  except ValueError: return jsonify(error='Kies een geldige periode (maximaal 367 dagen) en urenstatus.'),400
  except LookupError: return jsonify(error='Het gekozen werk bestaat niet.'),404
  except Exception:
@@ -1484,6 +1511,15 @@ def manage_person():
  try:
   with db() as c:
    c.execute('BEGIN IMMEDIATE')
+   if u['role']=='uitvoerder':
+    from employee_scope import read
+    rights=function_permissions(c,u['role'])['people']
+    scope=read(c,u['name'])
+    operation='add' if d.get('id') is None else 'edit'
+    if not screen_permissions(c,u['role'])['people'] or not rights['view'] or not rights[operation]: abort(403)
+    if c.execute("SELECT 1 FROM user_restrictions WHERE name=? AND EXISTS(SELECT 1 FROM json_each(denied) WHERE value IN ('manage_person','people'))",(u['name'],)).fetchone(): abort(403)
+    if 'customer_sell' in d or apply_existing or scope['mode']=='none': abort(403)
+    if d.get('id') is not None and (type(d['id']) is not int or not employee_permits(c,u['name'],d['id'])): abort(403)
    if d.get('id') is not None:
     state=records.state(c,'people',d['id'])
     if not state or state['archived'] or d.get('generation',state['generation'])!=state['generation']: abort(409)
@@ -1499,12 +1535,17 @@ def manage_person():
    if d.get('id') is None:
     if u['role']=='directie' and len(fields)!=2: abort(400)
     ident=c.execute('INSERT INTO people(name,inkoop,verkoop) VALUES(?,?,?)',(name.strip(),d.get('inkoop'),d.get('verkoop'))).lastrowid
+    if u['role']=='uitvoerder' and scope['mode']=='selected':
+     c.execute('INSERT INTO employee_scope_members(name,person) VALUES(?,?)',(u['name'],ident))
+
    else:
     ident=d['id']; old=d.get('expected')
     if not isinstance(old,dict): abort(400)
     current=c.execute('SELECT name,inkoop,verkoop FROM people WHERE id=?',(ident,)).fetchone()
     if current is None or current['name']!=old.get('name') or any(k not in old or current[k]!=old[k] for k in fields): abort(409)
     c.execute('UPDATE people SET name=?'+''.join(','+k+'=?' for k in fields)+' WHERE id=?',[name.strip()]+[d[k] for k in fields]+[ident])
+    if 'inkoop' in fields and current['inkoop']!=d['inkoop']:
+     c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],json.dumps({'action':'Inkooptarief medewerker gewijzigd','person':ident,'before':current['inkoop'],'after':d['inkoop']},ensure_ascii=False)))
     if 'verkoop' in fields and current['verkoop']!=d['verkoop']:
      c.execute('INSERT INTO audit(actor,action) VALUES(?,?)',(u['name'],json.dumps({'action':'Opslagtarief medewerker gewijzigd','person':ident,'before':current['verkoop'],'after':d['verkoop']},ensure_ascii=False)))
    assigned=0
@@ -2237,6 +2278,7 @@ def user_rights_write():
 from expenses import register as register_expenses
 register_expenses(app,db,auth,payload)
 
+RESTRICTABLE.update({'people','manage_person','work_hours_report_pdf'})
 RESTRICTABLE.update({
  'expenses_read','expenses_save','expenses_receipt_write','expenses_ocr',
  'expenses_receipt_read','expenses_submit','expenses_review',
