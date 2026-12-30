@@ -7,7 +7,7 @@ from reportlab.lib import colors
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.pagesizes import A4
 
-def report(c, work, start, end, status='all'):
+def report(c, work, start, end, status='all', person=None, owner=None):
     try:
         start_date, end_date = date.fromisoformat(start), date.fromisoformat(end)
         if start_date > end_date or (end_date-start_date).days > 366:
@@ -19,14 +19,25 @@ def report(c, work, start, end, status='all'):
     start,end=start_date.isoformat(),end_date.isoformat()
     row=c.execute('SELECT name FROM works WHERE id=?',(work,)).fetchone()
     if not row: raise LookupError('Onbekend werk')
-    entries=c.execute("""SELECT p.name,h.day,h.hours,h.status
+    query="""SELECT p.name,h.day,h.hours,h.status
        FROM hours h JOIN people p ON p.id=h.person
-       WHERE h.work=? AND h.day BETWEEN ? AND ? AND (?='all' OR h.status=?)
-       ORDER BY p.name,h.day,h.id""",(work,start,end,status,status)).fetchall()
+       WHERE h.work=? AND h.day BETWEEN ? AND ? AND (?='all' OR h.status=?)"""
+    args=[work,start,end,status,status]
+    if person is not None:
+        query+=' AND h.person=?'
+        args.append(person)
+    if owner is not None:
+        query+=""" AND h.owner=? AND EXISTS(SELECT 1 FROM work_access WHERE name=? AND work=h.work)
+            AND (EXISTS(SELECT 1 FROM employee_scope WHERE name=? AND mode='all')
+                 OR h.person IN (SELECT m.person FROM employee_scope_members m JOIN employee_scope s ON s.name=m.name
+                    WHERE m.name=? AND s.mode='selected'))"""
+        args.extend([owner]*4)
+    entries=c.execute(query+' ORDER BY p.name,h.day,h.id',args).fetchall()
     styles=getSampleStyleSheet()
     p=lambda value: Paragraph(escape(str(value)),styles['Normal'])
     story=[Paragraph('Urenrapport per werk',styles['Title']),p('Werk: '+row['name']),
            p('Periode: '+start+' t/m '+end),p('Selectie: '+labels.get(status,'Alle statussen')),Spacer(1,14)]
+    if owner is not None: story.insert(3,p('Alleen eigen registraties binnen het toegewezen bereik'))
     data=[['Medewerker','Datum','Uren','Status']]
     totals={}
     status_totals={key:0 for key in labels}
