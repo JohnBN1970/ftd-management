@@ -447,10 +447,15 @@ def main():
             notice.get_by_role('button',name='Begrepen',exact=True).click()
             notice.wait_for(state='detached')
             page.get_by_role('heading',name='Mijn taken',exact=True).wait_for()
-            assert not page.locator('#nav').get_by_role('button',name='Uren',exact=True).count()
-            page.locator('#nav').get_by_role('button',name='Werken',exact=True).click()
-            page.get_by_role('button',name='Uren invoeren',exact=True).click()
-            assert page.locator('select').and_(page.get_by_label('Werk',exact=True)).input_value()=='101'
+            assert not page.locator('#nav').get_by_role('button',name='Werken',exact=True).count()
+            assert not page.locator('#nav').get_by_role('button',name='Medewerkers',exact=True).count()
+            assert not page.locator('#nav').get_by_role('button',name='Medewerkersbeheer',exact=True).count()
+            page.locator('#nav').get_by_role('button',name='Uren',exact=True).click()
+            page.get_by_label('Weergave',exact=True).wait_for()
+            assert page.get_by_label('Weergave',exact=True).input_value()=='work'
+            assert page.get_by_label('Weergave',exact=True).locator('option[value=work]').inner_text()=='Per project'
+            page.locator('select').and_(page.get_by_label('Werk',exact=True)).select_option('101')
+            page.locator('#data .relation-picker').nth(1).locator('.relation-picker-trigger').wait_for()
             page.get_by_label('Jaar',exact=True).wait_for()
             page.get_by_label('Jaar',exact=True).select_option('2026')
             page.get_by_label('Weeknummer',exact=True).select_option('53')
@@ -516,8 +521,8 @@ def main():
             with ftd.db() as conn:
                 assert conn.execute("SELECT status FROM hours WHERE person=101 AND work=101 AND day='2027-01-05'").fetchone()[0]=='submitted'
             assert not page.get_by_role('button',name='Uur vrijgeven',exact=True).count()
-            page.locator('#nav').get_by_role('button',name='Medewerkers',exact=True).click()
-            page.get_by_role('button',name='Uren invoeren',exact=True).click()
+            page.get_by_label('Weergave',exact=True).select_option('person')
+            assert page.get_by_label('Weeknummer',exact=True).input_value()=='1'
             page.get_by_label('Weergave',exact=True).wait_for()
             assert page.get_by_label('Weergave',exact=True).input_value()=='person'
             work_picker=page.locator('#data .relation-picker').nth(1)
@@ -541,6 +546,12 @@ def main():
                 assert copied and tuple(copied)==(7,'open')
             page.get_by_label('Weergave',exact=True).select_option('work')
             page.locator('select').and_(page.get_by_label('Werk',exact=True)).select_option('101')
+            assert page.get_by_label('Werkelijke uren 2027-01-12',exact=True).input_value()=='7'
+            page.locator('#nav').get_by_role('button',name='Dashboard',exact=True).click()
+            page.get_by_label('Weekoverzicht').select_option('2027-01-11')
+            page.get_by_role('button',name='Uren bekijken / boeken',exact=True).click()
+            page.get_by_label('Werkelijke uren 2027-01-12',exact=True).wait_for()
+            assert page.get_by_label('Weeknummer',exact=True).input_value()=='2'
             assert page.get_by_label('Werkelijke uren 2027-01-12',exact=True).input_value()=='7'
 
             page.locator('#nav').get_by_role('button',name='Declaraties',exact=True).click()
@@ -780,8 +791,8 @@ def main():
             notice.wait_for(state='detached')
             worker_page.get_by_label('Weekoverzicht').wait_for()
             if not worker_page.locator('#nav').is_visible(): worker_page.locator('#nav-toggle').click()
-            worker_page.locator('#nav').get_by_role('button',name='Medewerkers',exact=True).click()
-            worker_page.get_by_role('button',name='Medewerkers beheren',exact=True).click()
+            worker_page.locator('#nav').get_by_role('button',name='Medewerkersbeheer',exact=True).click()
+            worker_page.get_by_role('heading',name='Medewerkersbeheer',exact=True).wait_for()
             worker_page.get_by_role('button',name='＋ Toevoegen',exact=True).click()
             form=worker_page.locator('#actions form')
             form.locator('input[name=name]').fill('Uitvoerder nieuwe medewerker')
@@ -806,8 +817,20 @@ def main():
                 hour_id=conn.execute("SELECT id FROM hours WHERE person=? AND work=?",(new_person,new_work)).fetchone()[0]
             assert page.request.post(f"http://127.0.0.1:{server.server_port}/approve/{hour_id}",headers=headers,data={}).ok
             if not worker_page.locator('#nav').is_visible(): worker_page.locator('#nav-toggle').click()
-            worker_page.locator('#nav').get_by_role('button',name='Werken',exact=True).click()
+            worker_page.get_by_role('button',name='Terug naar ureninvoer',exact=True).click()
+            worker_page.get_by_label('Weergave',exact=True).wait_for()
+            # Dashboard report opens the same worksheet in the chosen ISO week.
+            if not worker_page.locator('#nav').is_visible(): worker_page.locator('#nav-toggle').click()
+            worker_page.locator('#nav').get_by_role('button',name='Dashboard',exact=True).click()
+            worker_page.get_by_label('Weekoverzicht').select_option('2026-12-21')
+            worker_page.get_by_role('button',name='Urenrapporten',exact=True).click()
+            worker_page.get_by_label('Werkelijke uren 2026-12-21',exact=True).wait_for()
+            assert worker_page.get_by_label('Werkelijke uren 2026-12-21',exact=True).input_value()=='8'
+            assert worker_page.get_by_label('Werkelijke uren 2026-12-21',exact=True).is_disabled()
+            assert worker_page.get_by_label('Weeknummer',exact=True).input_value()=='52'
             report=worker_page.locator('#work-hours-report')
+            assert report.get_by_label('Rapport vanaf',exact=True).input_value()=='2026-12-21'
+            assert report.get_by_label('Rapport t/m',exact=True).input_value()=='2026-12-27'
             report.get_by_label('Rapportwerk',exact=True).select_option(str(new_work))
             report.get_by_label('Rapportmedewerker',exact=True).select_option(str(new_person))
             report.get_by_label('Rapport vanaf',exact=True).fill('2026-12-21')
