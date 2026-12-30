@@ -92,7 +92,35 @@ const canReadContacts=()=>admin()&&screenRights.invoices!==false&&moduleRights.i
 const canSaveContacts=()=>canReadContacts()&&moduleRights.invoices?.edit!==false&&!['contacts_save','customers_contact_save'].some(k=>denied.includes(k));
 const canLinkContacts=()=>canReadContacts()&&moduleRights.invoices?.edit!==false&&!['contacts_link','customers_contact_save'].some(k=>denied.includes(k));
 const canCreateCompany=()=>admin()&&screenRights.invoices!==false&&moduleRights.invoices?.edit!==false&&!denied.includes('customers_save');
-el('login').onsubmit=run(async e=>{const f=e.target;const d=await api('/login',Object.fromEntries(new FormData(f)));token=d.token;role=d.role;accountName=d.account_name;denied=d.denied||[];screenRights=d.screens||{};moduleRights=d.functions||{};f.reset();f.hidden=true;el('workspace').hidden=false;el('nav').replaceChildren();el('header-tools').hidden=false;el('profile-name').textContent=d.display_name||d.account_name;el('profile-role').textContent=role;el('manage-toggle').hidden=!(role==='directie'&&screenRights.manage!==false);for(const [label,path,allowed] of menus)if(allowed()&&screenRights[screenForPath[path]]!==false&&!denied.includes(menuEndpoint[path]))button(el('nav'),label,()=>show(path,label));const first=menus.find(([label,path,allowed])=>allowed()&&screenRights[screenForPath[path]]!==false&&!denied.includes(menuEndpoint[path]));if(first)await show(first[1],first[0])});
+function formatProjectMargin(row){
+ return row?.margin_percent==null?'—':row.margin_percent.toLocaleString('nl-NL',{maximumFractionDigits:2})+'%';
+}
+function renderProjectResults(parent,results,title='Werkelijke projectmarges'){
+ const money=v=>v==null?'Onvolledig':(v/100).toLocaleString('nl-NL',{style:'currency',currency:'EUR'});
+ node('h3',title,parent);
+ node('p','Alle perioden t/m vandaag, excl. btw. Gefactureerde omzet minus vastgelegde goedgekeurde arbeidskosten en goedgekeurde of betaalde declaraties. Overige niet-geregistreerde kosten ontbreken; dit is geen nettowinst.',parent);
+ const wrap=node('div',undefined,parent);wrap.className='forecast-table';
+ const table=node('table',undefined,wrap),head=node('tr',undefined,node('thead',undefined,table));
+ for(const name of ['Project','Omzet','Arbeidskosten','Declaratiekosten','Resultaat','Marge','Nog te beoordelen / ontbrekend'])node('th',name,head);
+ const body=node('tbody',undefined,table);
+ for(const r of results){
+  const tr=node('tr',undefined,body);
+  for(const value of [r.name+(r.archived?' (archief)':''),money(r.revenue_cents),money(r.labor_cost_cents),money(r.expense_cost_cents),money(r.result_cents),formatProjectMargin(r),
+   [r.pending_hours? r.pending_hours+' uur niet goedgekeurd':'',r.missing_cost_hours?r.missing_cost_hours+' uur zonder kostprijs':'',r.pending_expenses?r.pending_expenses+' declaraties open/ingediend':''].filter(Boolean).join(' · ')||'—'])node('td',value,tr);
+ }
+ if(!results.length)node('p','Geen projectgegevens beschikbaar.',parent);
+}
+function showRelease(release){
+ if(!release)return;
+ const dialog=node('dialog',undefined,document.body);dialog.id='release-dialog';dialog.className='hours-day-dialog';dialog.setAttribute('aria-labelledby','release-title');
+ const heading=node('h3',release.title,dialog);heading.id='release-title';
+ const list=node('ul',undefined,dialog);for(const change of release.changes)node('li',change,list);
+ dialog.addEventListener('cancel',e=>e.preventDefault());
+ const status=node('p','',dialog);status.setAttribute('role','alert');
+ const close=button(dialog,'Begrepen',async()=>{close.disabled=true;status.textContent='';try{await api('/release/acknowledge',{version:release.version});dialog.close();dialog.remove()}catch(e){status.textContent='Bevestigen mislukt. Probeer opnieuw: '+e.message;}finally{close.disabled=false}});
+ dialog.showModal();
+}
+el('login').onsubmit=run(async e=>{const f=e.target;const d=await api('/login',Object.fromEntries(new FormData(f)));token=d.token;role=d.role;accountName=d.account_name;denied=d.denied||[];screenRights=d.screens||{};moduleRights=d.functions||{};f.reset();f.hidden=true;el('workspace').hidden=false;el('nav').replaceChildren();el('header-tools').hidden=false;el('profile-name').textContent=d.display_name||d.account_name;el('profile-role').textContent=role;el('manage-toggle').hidden=!(role==='directie'&&screenRights.manage!==false);for(const [label,path,allowed] of menus)if(allowed()&&screenRights[screenForPath[path]]!==false&&!denied.includes(menuEndpoint[path]))button(el('nav'),label,()=>show(path,label));const first=menus.find(([label,path,allowed])=>allowed()&&screenRights[screenForPath[path]]!==false&&!denied.includes(menuEndpoint[path]));showRelease(d.release);if(first)await show(first[1],first[0])});
 function closeProfile(){el('profile-panel').hidden=true;el('profile-toggle').setAttribute('aria-expanded','false')}
 el('profile-toggle').onclick=()=>{const open=el('profile-panel').hidden;el('profile-panel').hidden=!open;el('profile-toggle').setAttribute('aria-expanded',String(open))};
 document.addEventListener('click',e=>{if(!e.target.closest('.profile-wrap'))closeProfile()});
@@ -2100,6 +2128,9 @@ if(path==='/finance/dashboard'){
  const financeTab=button(tabs,'Financieel dashboard',()=>selectTab('finance'));
  function selectTab(tab){dashboardTab=tab;operations.hidden=tab!=='operations';financial.hidden=tab!=='finance';financialFilters.hidden=tab!=='finance';openTab.setAttribute('aria-pressed',String(tab==='operations'));financeTab.setAttribute('aria-pressed',String(tab==='finance'));}
  const grid=node('div',undefined,financial);grid.className='dashboard-grid';
+ const projectPanel=node('section',undefined,financial);projectPanel.className='dashboard-panel';projectPanel.id='dashboard-project-results';
+ renderProjectResults(projectPanel,data.project_results||[]);
+
  for(const [name,value] of [['Gefactureerd excl. btw · alle jaren',money(data.net_cents)],['Openstaand incl. btw',money(data.open_cents)],['Verlopen saldo',money(data.overdue_cents)]]){
  const card=node('section',undefined,grid);card.className='dashboard-card';node('small',name,card);node('h2',value,card);const target=name==='Te beoordelen uren'?'/hours':'/finance/ledger';const b=button(card,'Bekijk details',()=>show(target,target==='/hours'?'Uren':'Debiteuren'));b.disabled=screenRights[screenForPath[target]]===false||denied.includes(menuEndpoint[target]);}
  if(screenRights.expenses!==false&&moduleRights.expenses?.view!==false&&!denied.includes('expenses_totals')){

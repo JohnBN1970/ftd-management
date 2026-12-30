@@ -2,6 +2,7 @@ import json
 from datetime import date,timedelta
 
 def init_finance(c):
+ c.execute('CREATE TABLE IF NOT EXISTS approved_hour_costs(hour_id INTEGER PRIMARY KEY REFERENCES hours(id) ON DELETE CASCADE, rate_cents INTEGER NOT NULL, approved_by TEXT NOT NULL, approved_at TEXT DEFAULT CURRENT_TIMESTAMP)')
  c.execute('''CREATE TABLE IF NOT EXISTS payments(id INTEGER PRIMARY KEY, invoice_id INTEGER NOT NULL REFERENCES invoices(id), reference TEXT NOT NULL UNIQUE, day TEXT NOT NULL, amount_cents INTEGER NOT NULL CHECK(amount_cents>0), account TEXT NOT NULL CHECK(account IN ('regular','g')), actor TEXT NOT NULL)''')
 
 def init_credits(c):
@@ -205,3 +206,48 @@ def dashboard_financial_year(c, year, today=None):
                 labor_cost_cents=cost, expense_cost_cents=expenses,
                 missing_cost_hours=labor['missing'], pending_hours=labor['pending'],
                 result_cents=revenue-cost-expenses if cost is not None else None)
+
+def project_results(c, today=None):
+    """Cumulative invoiced revenue and approved recorded direct costs through today."""
+    today = today or date.today()
+    end = today.isoformat()
+    revenue = {}
+    for invoice in ledger(c, today):
+        if invoice['issued'] <= end:
+            work = invoice['work']
+            revenue[work] = revenue.get(work, 0) + invoice['net_cents']
+    labor = {r['work']: r for r in c.execute("""
+        SELECT h.work,
+            SUM(CASE WHEN h.status='approved' THEN h.hours ELSE 0 END) AS approved_hours,
+            SUM(CASE WHEN h.status='approved' THEN COALESCE(h.hours*a.rate_cents,0) ELSE 0 END) AS cost,
+            SUM(CASE WHEN h.status='approved' AND (a.rate_cents IS NULL OR a.rate_cents<=0)
+                THEN h.hours ELSE 0 END) AS missing,
+            SUM(CASE WHEN h.status!='approved' THEN h.hours ELSE 0 END) AS pending
+        FROM hours h LEFT JOIN approved_hour_costs a ON a.hour_id=h.id
+        WHERE h.day<=? GROUP BY h.work
+    """, (end,))}
+    expenses = {r['work']: r for r in c.execute("""
+        SELECT work,
+            SUM(CASE WHEN status IN ('approved','paid') THEN total_cents-vat_cents ELSE 0 END) AS cost,
+            SUM(CASE WHEN status IN ('draft','submitted') THEN 1 ELSE 0 END) AS pending
+        FROM expenses WHERE day<=? GROUP BY work
+    """, (end,))}
+    rows = []
+    for work in c.execute("""
+        SELECT w.id,w.name,s.archived FROM works w
+        LEFT JOIN record_state s ON s.module='works' AND s.record_id=w.id
+        WHERE COALESCE(s.deleted,0)=0 ORDER BY w.name,w.id
+    """):
+        ident=work['id']
+        h=labor.get(ident,dict(approved_hours=0,cost=0,missing=0,pending=0))
+        e=expenses.get(ident,dict(cost=0,pending=0))
+        net=revenue.get(ident,0)
+        cost=None if h['missing'] else round(h['cost'])
+        result=None if cost is None else net-cost-e['cost']
+        rows.append(dict(work=ident,name=work['name'],archived=bool(work['archived']),
+                         revenue_cents=net,approved_hours=h['approved_hours'],
+                         labor_cost_cents=cost,expense_cost_cents=e['cost'],
+                         pending_hours=h['pending'],missing_cost_hours=h['missing'],
+                         pending_expenses=e['pending'],result_cents=result,
+                         margin_percent=round(100*result/net,2) if result is not None and net>0 else None))
+    return rows

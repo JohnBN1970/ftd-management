@@ -7,7 +7,7 @@ async function renderRecordList(module, label, rights, ticket) {
   for (const [value, title] of [['active','Actief'], ['archived','Gearchiveerd'], ['all','Alle']])
     node('option', title, filter).value = value;
   const editor = node('div', undefined, panel);
-  let items = [], revision = 0, contracts = new Map(), projectRates = new Map();
+  let items = [], revision = 0, contracts = new Map(), projectRates = new Map(), projectResults = new Map();
   const captions = {name:'Naam', inkoop:'Inkooptarief', verkoop:'Opslagtarief', customer_sell:'Verkooptarief'};
   const billingLabels={regie:'Regie',aanneemsom:'Aangenomen werk',gemengd:'Gemengd',archived:'Contract gearchiveerd'};
   const canOpenBilling=()=>['directie','administratie'].includes(role)&&screenRights.invoices!==false&&moduleRights.invoices?.view&&!denied.includes('billing_contracts_read');
@@ -20,6 +20,12 @@ async function renderRecordList(module, label, rights, ticket) {
     return !c||c.archived?'Niet ingesteld':c.mode==='regie'?'— (regie)':moneyCents(c.fixed_price_cents);
   };
   const projectRate=row=>row.archived?'—':moneyCents(projectRates.get(row.id)?.rate_cents);
+  function openResult(row){
+    editor.replaceChildren();
+    const card=node('section',undefined,editor);card.className='dashboard-panel';card.id='project-result';
+    renderProjectResults(card,[projectResults.get(row.id)].filter(Boolean),'Projectresultaat · '+row.name);
+    button(card,'Sluiten',()=>editor.replaceChildren());
+  }
   const canCreateContract=()=>canViewProjectPrice()&&moduleRights.invoices?.edit&&!denied.includes('billing_contracts_write');
   const canEditContract=c=>role==='directie'&&moduleRights.invoices?.contract_edit&&!denied.includes('billing_contract_edit')&&!c.archived&&!(c.changes||[]).length&&(c.terms||[]).every(t=>t.status==='planned');
   async function reopenPricing(id){
@@ -149,7 +155,7 @@ async function renderRecordList(module, label, rights, ticket) {
     const table = node('table', undefined, output);
     const head = node('tr',undefined,node('thead',undefined,table));
     const rateKeys=module==='people'?['inkoop','verkoop','customer_sell'].filter(k=>rights[k+'_view']):[];
-    for (const caption of ['Naam',...rateKeys.map(k=>captions[k]),...(module==='works'?['Facturatiemethode']:[]),...(canViewProjectPrice()?['Projectprijs excl. btw']:[]),...(canViewProjectRate()?['Uurtarief excl. btw']:[]),'Status','Acties']) node('th',caption,head);
+    for (const caption of ['Naam',...rateKeys.map(k=>captions[k]),...(module==='works'?['Facturatiemethode']:[]),...(canViewProjectPrice()?['Projectprijs excl. btw']:[]),...(canViewProjectRate()?['Uurtarief excl. btw','Resultaat excl. btw','Marge']:[]),'Status','Acties']) node('th',caption,head);
     const body = node('tbody',undefined,table);
     for (const row of items.filter(r => r.name.toLocaleLowerCase().includes(search.value.toLocaleLowerCase()))) {
       const tr = node('tr',undefined,body);
@@ -157,12 +163,18 @@ async function renderRecordList(module, label, rights, ticket) {
       for(const key of rateKeys)node('td',row[key]==null?'Niet ingesteld':Number(row[key]).toLocaleString('nl-NL',{style:'currency',currency:'EUR'}),tr);
       if(module==='works')node('td',billingLabels[row.billing_mode]||'Nog niet ingesteld',tr);
       if(canViewProjectPrice())node('td',projectPrice(row),tr);
-      if(canViewProjectRate())node('td',projectRate(row),tr);
+      if(canViewProjectRate()){
+        node('td',projectRate(row),tr);
+        const result=projectResults.get(row.id);
+        node('td',result?.result_cents==null?'Onvolledig':moneyCents(result.result_cents),tr);
+        node('td',formatProjectMargin(result),tr);
+      }
       node('td',row.archived ? 'Gearchiveerd' : 'Actief',tr);
       const cell = node('td',undefined,tr);
       button(cell,'Bekijken',() => open(row,false));
       if(module==='works'&&!row.archived&&canOpenBilling())button(cell,'Facturatiemethode',()=>openBilling(row));
       if(canViewProjectPrice()||canViewProjectRate())button(cell,'Prijsafspraken',()=>openPricing(row));
+      if(canViewProjectRate())button(cell,'Marge bekijken',()=>openResult(row));
       if (rights.edit && !row.archived) {
         button(cell,'✎ Bewerken',() => open(row,true));
         tr.ondblclick = e => { if (!e.target.closest('button')) open(row,true); };
@@ -187,9 +199,10 @@ async function renderRecordList(module, label, rights, ticket) {
   }
   async function reload() {
     const version = ++revision;
-    const [result, prices, rates] = await Promise.all([api('/'+module+'?status='+filter.value),canViewProjectPrice()?api('/billing/contracts'):[],canViewProjectRate()?api('/works/sales-rates'):[]]);
+    const [result, prices, rates, margins] = await Promise.all([api('/'+module+'?status='+filter.value),canViewProjectPrice()?api('/billing/contracts'):[],canViewProjectRate()?api('/works/sales-rates'):[],canViewProjectRate()?api('/finance/project-results'):[]]);
     if (ticket !== epoch || version !== revision) return;
     contracts=new Map(prices.map(c=>[c.work,c]));projectRates=new Map(rates.map(r=>[r.work,r]));
+    projectResults=new Map(margins.map(r=>[r.work,r]));
     items = result; editor.replaceChildren(); draw();
   }
   if (rights.add) button(panel,'＋ Toevoegen',() => open(null,true));
