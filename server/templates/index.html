@@ -78,11 +78,11 @@ function relationPicker(parent,{caption,placeholder,searchLabel,newLabel,noneLab
 }
 
 const admin=()=>['directie','administratie'].includes(role),planner=()=>['directie','planner'].includes(role);
-const menuEndpoint={'/contacts':'contacts_read','/expenses':'expenses_read','/supervisor/dashboard':'hours_read','/supervisor/works':'hours_read','/supervisor/people':'hours_read','/planning':'planning','/assignments':'assignments_read','/hours':'hours_read','/billing/contracts':'billing_contracts_read','/billing/settings':'billing_settings_read','/invoices':'invoice_list','/finance/ledger':'finance_ledger'};
-const screenForPath={'/expenses':'expenses','/supervisor/dashboard':'hours','/supervisor/works':'hours','/supervisor/people':'hours','/contacts':'invoices','/customers':'invoices','/users/manage':'manage','/import':'import','/works':'works','/people':'people','/planning':'planning','/hours':'hours','/invoices/new':'invoices','/finance/ledger':'ledger','/finance/dashboard':'dashboard'};
-let supervisorEntry={view:'work',week:null};
+const menuEndpoint={'/contacts':'contacts_read','/expenses':'expenses_read','/supervisor/dashboard':'hours_read','/people':'people','/planning':'planning','/assignments':'assignments_read','/hours':'hours_read','/billing/contracts':'billing_contracts_read','/billing/settings':'billing_settings_read','/invoices':'invoice_list','/finance/ledger':'finance_ledger'};
+const screenForPath={'/expenses':'expenses','/supervisor/dashboard':'hours','/contacts':'invoices','/customers':'invoices','/users/manage':'manage','/import':'import','/works':'works','/people':'people','/planning':'planning','/hours':'hours','/invoices/new':'invoices','/finance/ledger':'ledger','/finance/dashboard':'dashboard'};
+let supervisorEntry={view:'work',week:null,year:null,work:'',person:''};
  let dashboardTab='operations';
-const menus=[['Dashboard','/supervisor/dashboard',()=>role==='uitvoerder'],['Werken','/supervisor/works',()=>role==='uitvoerder'],['Medewerkers','/supervisor/people',()=>role==='uitvoerder'],['Dashboard','/finance/dashboard',()=>role==='directie'],['Declaraties','/expenses',()=>['directie','administratie','uitvoerder'].includes(role)&&moduleRights.expenses?.view!==false],['Klanten','/customers',admin],['Contactpersonen','/contacts',()=>canReadContacts()],['Werken','/works',()=>role!=='uitvoerder'],['Medewerkers','/people',()=>role!=='uitvoerder'],['Jaarplanning','/planning',()=>role!=='uitvoerder'],['Uren','/hours',()=>role!=='uitvoerder'],['Facturatie','/invoices/new',admin],['Debiteuren','/finance/ledger',admin]];
+const menus=[['Dashboard','/supervisor/dashboard',()=>canViewSupervisorHours()],['Uren','/hours',()=>canViewSupervisorHours()],['Medewerkersbeheer','/people',()=>canViewSupervisorPeople()],['Dashboard','/finance/dashboard',()=>role==='directie'],['Declaraties','/expenses',()=>['directie','administratie','uitvoerder'].includes(role)&&moduleRights.expenses?.view!==false],['Klanten','/customers',admin],['Contactpersonen','/contacts',()=>canReadContacts()],['Werken','/works',()=>role!=='uitvoerder'],['Medewerkers','/people',()=>role!=='uitvoerder'],['Jaarplanning','/planning',()=>role!=='uitvoerder'],['Uren','/hours',()=>role!=='uitvoerder'],['Facturatie','/invoices/new',admin],['Debiteuren','/finance/ledger',admin]];
 let moduleRights={};
 let selectedImportKind='people';
 let selectedBillingWork=null;
@@ -120,7 +120,7 @@ function showRelease(release){
  const close=button(dialog,'Begrepen',async()=>{close.disabled=true;status.textContent='';try{await api('/release/acknowledge',{version:release.version});dialog.close();dialog.remove()}catch(e){status.textContent='Bevestigen mislukt. Probeer opnieuw: '+e.message;}finally{close.disabled=false}});
  dialog.showModal();
 }
-el('login').onsubmit=run(async e=>{const f=e.target;const d=await api('/login',Object.fromEntries(new FormData(f)));token=d.token;role=d.role;accountName=d.account_name;denied=d.denied||[];screenRights=d.screens||{};moduleRights=d.functions||{};f.reset();f.hidden=true;el('workspace').hidden=false;el('nav').replaceChildren();el('header-tools').hidden=false;el('profile-name').textContent=d.display_name||d.account_name;el('profile-role').textContent=role;el('manage-toggle').hidden=!(role==='directie'&&screenRights.manage!==false);for(const [label,path,allowed] of menus)if(allowed()&&screenRights[screenForPath[path]]!==false&&!denied.includes(menuEndpoint[path]))button(el('nav'),label,()=>show(path,label));const first=menus.find(([label,path,allowed])=>allowed()&&screenRights[screenForPath[path]]!==false&&!denied.includes(menuEndpoint[path]));showRelease(d.release);if(first)await show(first[1],first[0])});
+el('login').onsubmit=run(async e=>{const f=e.target;const d=await api('/login',Object.fromEntries(new FormData(f)));token=d.token;role=d.role;supervisorEntry={view:'work',week:null,year:null,work:'',person:''};accountName=d.account_name;denied=d.denied||[];screenRights=d.screens||{};moduleRights=d.functions||{};f.reset();f.hidden=true;el('workspace').hidden=false;el('nav').replaceChildren();el('header-tools').hidden=false;el('profile-name').textContent=d.display_name||d.account_name;el('profile-role').textContent=role;el('manage-toggle').hidden=!(role==='directie'&&screenRights.manage!==false);for(const [label,path,allowed] of menus)if(allowed()&&screenRights[screenForPath[path]]!==false&&!denied.includes(menuEndpoint[path]))button(el('nav'),label,()=>show(path,label));const first=menus.find(([label,path,allowed])=>allowed()&&screenRights[screenForPath[path]]!==false&&!denied.includes(menuEndpoint[path]));showRelease(d.release);if(first)await show(first[1],first[0])});
 function closeProfile(){el('profile-panel').hidden=true;el('profile-toggle').setAttribute('aria-expanded','false')}
 el('profile-toggle').onclick=()=>{const open=el('profile-panel').hidden;el('profile-panel').hidden=!open;el('profile-toggle').setAttribute('aria-expanded',String(open))};
 document.addEventListener('click',e=>{if(!e.target.closest('.profile-wrap'))closeProfile()});
@@ -406,8 +406,9 @@ async function showSupervisorDashboard(path){
  const picker=node('select',undefined,el('actions'));picker.setAttribute('aria-label','Weekoverzicht');
  const weekLabel=key=>{const p=supervisorWeekPeriod(key);return 'Week '+p.week+' ('+p.year+')'+(key===currentKey?' – Deze week':key===previousKey?' – Vorige week':'')};
  for(const key of [...keys].sort().reverse()){node('option',weekLabel(key),picker).value=key}
- picker.value=currentKey;
- if(canReportHours())button(el('actions'),'Urenrapporten',()=>show('/supervisor/works','Werken'));
+ const remembered=supervisorEntry.week===null?currentKey:isoMonday(supervisorEntry.year,supervisorEntry.week).toISOString().slice(0,10);
+ picker.value=keys.has(remembered)?remembered:currentKey;
+ if(canReportHours())button(el('actions'),'Urenrapporten',async()=>{await openHours(picker.value);el('work-hours-report')?.scrollIntoView({block:'start'});});
  const grid=node('div',undefined,out);grid.className='dashboard-grid';
  const hoursCard=node('section',undefined,grid);hoursCard.className='dashboard-card';hoursCard.id='supervisor-hours-summary';
  const expenseCard=canExpenses?node('section',undefined,grid):null;if(expenseCard){expenseCard.className='dashboard-card';expenseCard.id='supervisor-expenses-summary'}
@@ -419,7 +420,7 @@ async function showSupervisorDashboard(path){
  }
  const expenseHistory=canExpenses?node('section',undefined,out):null;
  if(expenseHistory){expenseHistory.className='dashboard-panel';expenseHistory.id='supervisor-expenses-history'}
- const openHours=key=>{const p=supervisorWeekPeriod(key);planningYear=p.year;supervisorEntry={view:'work',week:p.week};return show('/hours','Werken')};
+ const openHours=key=>{const p=supervisorWeekPeriod(key);supervisorEntry={...supervisorEntry,year:p.year,week:p.week,work:'',person:''};return show('/hours','Uren')};
  function draw(){
   const key=picker.value,p=supervisorWeekPeriod(key),summary=supervisorWeekTotals(key,data,expenses),h=summary.hours,e=summary.expenses;
   hoursCard.replaceChildren();node('h3','Geboekte uren · '+weekLabel(key),hoursCard);
@@ -486,18 +487,17 @@ async function showSupervisorDashboard(path){
    }
   }
  }
- picker.onchange=draw;draw();
+ picker.onchange=()=>{const p=supervisorWeekPeriod(picker.value);supervisorEntry={...supervisorEntry,year:p.year,week:p.week,work:'',person:''};draw()};draw();
  const tasks=node('section',undefined,grid);tasks.className='dashboard-card';node('h3','Openstaande weekstaten',tasks);
  const pending=new Map();for(const r of data)if(r.status==='open'){const k=supervisorWeekKey(r.day);pending.set(k,(pending.get(k)||0)+1)}
  for(const [key,count] of [...pending].filter(([key])=>key<=currentKey).sort((a,b)=>b[0].localeCompare(a[0])))button(tasks,weekLabel(key)+' – '+count+' open registraties indienen',()=>openHours(key));
  if(![...pending.keys()].some(key=>key<=currentKey))node('p','Geen open weekstaten.',tasks);
- for(const [name,target,description] of [['Werken','works','Uren per werk en medewerker'],['Medewerkers','people','Uren per medewerker en werk']]){
-  const card=node('section',undefined,grid);card.className='dashboard-card';node('h3',name,card);node('p',description,card);button(card,name,()=>show('/supervisor/'+target,name));
- }
+
 }
+function canViewSupervisorHours(){return role==='uitvoerder'&&screenRights.hours!==false&&moduleRights.hours?.view!==false&&!denied.includes('hours_read')}
 function canViewSupervisorPeople(){return role==='uitvoerder'&&screenRights.people===true&&moduleRights.people?.view===true&&!denied.includes('people')}
 function canReportHours(){return screenRights.hours!==false&&moduleRights.hours?.view!==false&&moduleRights.hours?.report===true&&!denied.includes('work_hours_report_pdf')&&!denied.includes('hours_read')}
-function renderHoursReportForm(parent,reportWorks,reportPeople,year,selectedWork){
+function renderHoursReportForm(parent,reportWorks,reportPeople,year,selectedWork,period=null,selectedPerson=null){
   const reportForm=node('form',undefined,parent);reportForm.id='work-hours-report';
   node('strong','Urenrapport per werk (PDF)',reportForm);
   const project=node('select',undefined,node('label','Rapportwerk ',reportForm));project.setAttribute('aria-label','Rapportwerk');project.required=true;
@@ -508,8 +508,10 @@ function renderHoursReportForm(parent,reportWorks,reportPeople,year,selectedWork
   const person=node('select',undefined,node('label','Rapportmedewerker ',reportForm));person.setAttribute('aria-label','Rapportmedewerker');
   node('option','Alle medewerkers',person).value='';
   for(const p of reportPeople)node('option',p.name,person).value=String(p.id);
+  if(selectedPerson&&reportPeople.some(p=>String(p.id)===String(selectedPerson)))person.value=String(selectedPerson);
   const start=node('input',undefined,node('label','Rapport vanaf ',reportForm));start.setAttribute('aria-label','Rapport vanaf');start.type='date';start.required=true;start.value=year+'-01-01';
   const end=node('input',undefined,node('label','Rapport t/m ',reportForm));end.setAttribute('aria-label','Rapport t/m');end.type='date';end.required=true;end.value=year+'-12-31';
+  if(period){const monday=isoMonday(period.year,period.week);start.value=monday.toISOString().slice(0,10);end.value=new Date(monday.getTime()+6*86400000).toISOString().slice(0,10);}
   const status=node('select',undefined,node('label','Rapportstatus ',reportForm));status.setAttribute('aria-label','Rapportstatus');
   for(const [v,label] of [['all','Alle statussen'],['approved','Goedgekeurd'],['submitted','Ingediend'],['open','Open']])node('option',label,status).value=v;
   const download=node('button','Urenrapport downloaden',reportForm);download.type='submit';
@@ -531,7 +533,14 @@ async function show(path,label){
  if(path==='/finance/dashboard'&&current!==path)dashboardTab='operations';
  document.getElementById('expense-panel')?.remove();
  if(path==='/expenses'){++epoch;if(current!=='/expenses')expenseReturn=[current,el('heading').textContent];current=path;el('heading').textContent='Projectdeclaraties';el('actions').replaceChildren();el('data').replaceChildren();return showExpenses();}
- if(role==='uitvoerder'&&path.startsWith('/supervisor/')){if(path!=='/supervisor/dashboard'){const ticket=++epoch,person=path.endsWith('/people');const today=new Date(),m=new Date(Date.UTC(today.getFullYear(),today.getMonth(),today.getDate()));m.setUTCDate(m.getUTCDate()-((m.getUTCDay()+6)%7));const th=new Date(m);th.setUTCDate(th.getUTCDate()+3);const currentWeek=1+Math.round((m-isoMonday(th.getUTCFullYear(),1))/604800000);if(!supervisorEntry.week)planningYear=th.getUTCFullYear();const records=await api(person?'/hours/people?status=all':'/works?status=all');const reportPeople=!person&&canReportHours()?await api('/hours/people?status=all'):[];if(ticket!==epoch)return;current=path;el('heading').textContent=label;el('actions').replaceChildren();const out=el('data');out.replaceChildren();if(person&&canViewSupervisorPeople())button(el('actions'),'Medewerkers beheren',()=>show('/people','Medewerkersbeheer'));if(!person&&canReportHours())renderHoursReportForm(el('actions'),records,reportPeople,planningYear);const search=node('input',undefined,el('actions'));search.placeholder=person?'Medewerker zoeken':'Werk zoeken';const draw=()=>{out.replaceChildren();for(const r of records.filter(r=>!r.archived&&r.name.toLowerCase().includes(search.value.toLowerCase()))){const line=node('div',undefined,out);line.classList.add('dashboard-card','action-toolbar');node('strong',r.name,line);button(line,'Uren invoeren',()=>{supervisorEntry={view:person?'person':'work',week:supervisorEntry.week||currentWeek,id:r.id};return show('/hours',label)})}};search.oninput=draw;draw();return;}return showSupervisorDashboard(path);}const ticket=++epoch;const data=['/invoices/new','/works','/people'].includes(path)?[]:await api(path==='/planning'?path+'?year='+planningYear:path);const lists= ['/planning','/assignments','/hours','/invoices','/billing/settings'].includes(path)?await Promise.all([api('/works?status=all'),api(role==='uitvoerder'&&path==='/hours'?'/hours/people?status=all':'/people?status=all')]):[[],[]];if(ticket!==epoch)return;current=path;rows=Array.isArray(data)?data:[data];[works,people]=lists;el('heading').textContent=label;el('actions').replaceChildren();el('data').replaceChildren();workField[3]=works;personField[3]=people;
+ if(role==='uitvoerder'&&path==='/supervisor/dashboard')return showSupervisorDashboard(path);
+ if(role==='uitvoerder'&&path==='/hours'){
+  const period=currentHoursPeriod();
+  if(supervisorEntry.week===null)supervisorEntry={...supervisorEntry,year:period.year,week:period.week};
+  planningYear=supervisorEntry.year;
+  label='Uren';
+ }
+ const ticket=++epoch;const data=['/invoices/new','/works','/people'].includes(path)?[]:await api(path==='/planning'?path+'?year='+planningYear:path);const lists= ['/planning','/assignments','/hours','/invoices','/billing/settings'].includes(path)?await Promise.all([api('/works?status=all'),api(role==='uitvoerder'&&path==='/hours'?'/hours/people?status=all':'/people?status=all')]):[[],[]];if(ticket!==epoch)return;current=path;rows=Array.isArray(data)?data:[data];[works,people]=lists;el('heading').textContent=label;el('actions').replaceChildren();el('data').replaceChildren();workField[3]=works;personField[3]=people;
 if(['/planning','/assignments','/hours'].includes(path)){
  await operationalArchivePanel(path,label,rows,ticket);
  if(ticket!==epoch)return;
@@ -1784,7 +1793,7 @@ if(path==='/hours'){
  }
  const [rates,projectRates]=role==='directie'?await Promise.all([api('/finance/rates'),api('/works/sales-rates')]):[[],[]];if(ticket!==epoch)return;
 
- if(canReportHours())renderHoursReportForm(el('actions'),works,people,planningYear,role==='uitvoerder'&&supervisorEntry.view==='work'?supervisorEntry.id:null);
+ if(canReportHours())renderHoursReportForm(el('actions'),works,people,planningYear,role==='uitvoerder'&&supervisorEntry.view==='work'?Number(supervisorEntry.work)||null:null,role==='uitvoerder'?supervisorEntry:null,role==='uitvoerder'&&supervisorEntry.view==='person'?supervisorEntry.person:null);
  let roster=role==='uitvoerder'?[]:await api('/hours/roster');const assignments=planner()?await api('/assignments'):[];const yearPlan=role!=='uitvoerder'?await api('/planning?year='+planningYear):[];if(ticket!==epoch)return;
  const a=el('actions'),out=el('data'),year=node('select',undefined,a),week=node('select',undefined,a),ws=node('select',undefined,a),employee=node('select',undefined,a);year.setAttribute('aria-label','Jaar');week.setAttribute('aria-label','Weeknummer');ws.setAttribute('aria-label','Werk');employee.setAttribute('aria-label','Medewerker');fillPlanYears(year);
  node('option','Alle projecten',ws).value='';for(const w of works){const o=node('option',w.name,ws);o.value=w.id}
@@ -1792,8 +1801,8 @@ if(path==='/hours'){
  if(role!=='uitvoerder')week.value=String(managementHoursPeriod.week);
  let dirty=false,planDirty=false,rateMode=false,entryMode='actual',saving=false,lockState={status:'open',can_release:false};
  const extraPairs=new Map();
- let supervisorView=role==='uitvoerder'?supervisorEntry.view:'work';if(role==='uitvoerder'&&supervisorEntry.id&&supervisorView==='work')ws.value=String(supervisorEntry.id);if(role==='uitvoerder'&&supervisorEntry.week!==null)week.value=String(supervisorEntry.week);
- if(role==='uitvoerder'){const view=node('select',undefined,a);view.setAttribute('aria-label','Weergave');node('option','Per werk',view).value='work';node('option','Per medewerker',view).value='person';view.value=supervisorView;view.onchange=()=>{if(saving||dirty){view.value=supervisorView;return}supervisorView=view.value;ws.value='';employee.value='';draw()};}
+ let supervisorView=role==='uitvoerder'?supervisorEntry.view:'work';if(role==='uitvoerder'){if(supervisorView==='work')ws.value=supervisorEntry.work;week.value=String(supervisorEntry.week);}
+ if(role==='uitvoerder'){const view=node('select',undefined,a);view.setAttribute('aria-label','Weergave');node('option','Per project',view).value='work';node('option','Per medewerker',view).value='person';view.value=supervisorView;view.onchange=()=>{if(saving||dirty||planDirty){view.value=supervisorView;return}supervisorView=view.value;supervisorEntry={...supervisorEntry,view:supervisorView,work:'',person:''};ws.value='';employee.value='';draw();ws.dataset.last=ws.value;employee.dataset.last=employee.value;};}
  const toggle=button(a,'Toon tarieven & marges',()=>{rateMode=!rateMode;toggle.textContent=rateMode?'Toon uren':'Toon tarieven & marges';draw()});
  const modeSelect=node('select',undefined,a);modeSelect.setAttribute('aria-label','Invoermodus');for(const [v,label] of [['actual','Werkelijke uren invoeren'],['plan','Inzet plannen']]){const o=node('option',label,modeSelect);o.value=v}modeSelect.onchange=()=>{entryMode=modeSelect.value;draw()};
  if(role==='uitvoerder'){toggle.hidden=true;modeSelect.hidden=true;}
@@ -1921,7 +1930,7 @@ if(path==='/hours'){
   demand.textContent='Week '+week.value+' · Jaarplanning '+demandHours+' uur · Ingezet '+assignedHours+' uur · Werkelijk '+actualHours+' uur · Nog toe te wijzen '+Math.max(0,demandHours-assignedHours)+' uur';
   demand.style.color=assignedHours<demandHours?'#8a6d00':assignedHours>demandHours?'#b42318':'#16703a';
  }
- const cells=[];const totals=[];const workGroups=new Map();const pairs=new Map();for(const r of [...roster,...rows])if(days.includes(r.day)&&(!ws.value||String(r.work)===ws.value)&&people.some(p=>p.id===r.person)&&works.some(w=>w.id===r.work))pairs.set(r.person+'/'+r.work,r);for(const [key,pair] of extraPairs)if(!ws.value||String(pair.work)===ws.value)pairs.set(key,pair);const assigned=role==='uitvoerder'?people:people.filter(p=>[...pairs.values()].some(r=>r.person===p.id));if(!assigned.length)node('p',role==='uitvoerder'?'Voeg een medewerker en werk toe.':'Geen geplande of geregistreerde uren in deze week voor het gekozen werk.',out);const selected=employee.value||(role==='uitvoerder'&&supervisorView==='person'&&supervisorEntry.id?String(supervisorEntry.id):'');employee.replaceChildren();const all=node('option','Alle medewerkers',employee);all.value='';for(const p of assigned){const o=node('option',p.name,employee);o.value=p.id}employee.value=assigned.some(p=>String(p.id)===selected)?selected:'';if(role==='uitvoerder'){ws.hidden=supervisorView==='person';employee.hidden=supervisorView==='work';}for(const pair of [...pairs.values()].sort((a,b)=>a.work-b.work||a.person-b.person).filter(r=>!employee.value||String(r.person)===employee.value)){const p=people.find(p=>p.id===pair.person),work=pair.work;const tr=node('tr',undefined,t);node('th',p.name,tr);node('td',works.find(w=>w.id===work).name,tr);const line=[];for(const day of days){const old=rows.find(r=>r.work===work&&r.person===p.id&&r.day===day);const td=node('td',undefined,tr);const i=node('input',undefined,td);i.type='number';i.min=0;i.max=24;i.step='.25';i.value=old?.hours??'';const planned=roster.find(r=>r.person===p.id&&r.work===work&&r.day===day)?.planned??0;const pi=node('input',undefined,td);pi.type='number';pi.min=0;pi.max=24;pi.step='.25';pi.value=planned;pi.title='Geplande inzet (uren)';pi.setAttribute('aria-label','Geplande uren '+day);pi.style.width='64px';pi.style.display=entryMode==='plan'?'':'none';i.style.display=entryMode==='actual'?'':'none';if(entryMode==='actual'&&planned>0){i.placeholder=String(planned);i.title='Werkelijk invullen · planning '+planned+' uur'}pi.disabled=!planner()||lockState.status==='closed';i.title='Werkelijke uren '+day;i.setAttribute('aria-label','Werkelijke uren '+day);i.style.width='64px';pi.oninput=()=>{planDirty=true;recalc()};i.disabled=lockState.status==='closed'||role==='planner'||(old&&(old.status!=='open'||old.invoiced||old.owner!==accountName));
+ const cells=[];const totals=[];const workGroups=new Map();const pairs=new Map();for(const r of [...roster,...rows])if(days.includes(r.day)&&(!ws.value||String(r.work)===ws.value)&&people.some(p=>p.id===r.person)&&works.some(w=>w.id===r.work))pairs.set(r.person+'/'+r.work,r);for(const [key,pair] of extraPairs)if(!ws.value||String(pair.work)===ws.value)pairs.set(key,pair);const assigned=role==='uitvoerder'?people:people.filter(p=>[...pairs.values()].some(r=>r.person===p.id));if(!assigned.length)node('p',role==='uitvoerder'?'Voeg een medewerker en werk toe.':'Geen geplande of geregistreerde uren in deze week voor het gekozen werk.',out);const selected=role==='uitvoerder'&&supervisorView==='person'?supervisorEntry.person:employee.value;employee.replaceChildren();const all=node('option','Alle medewerkers',employee);all.value='';for(const p of assigned){const o=node('option',p.name,employee);o.value=p.id}employee.value=assigned.some(p=>String(p.id)===selected)?selected:'';if(role==='uitvoerder'){ws.hidden=supervisorView==='person';employee.hidden=supervisorView==='work';}for(const pair of [...pairs.values()].sort((a,b)=>supervisorView==='person'?a.person-b.person||a.work-b.work:a.work-b.work||a.person-b.person).filter(r=>!employee.value||String(r.person)===employee.value)){const p=people.find(p=>p.id===pair.person),work=pair.work;const tr=node('tr',undefined,t);node('th',p.name,tr);node('td',works.find(w=>w.id===work).name,tr);const line=[];for(const day of days){const old=rows.find(r=>r.work===work&&r.person===p.id&&r.day===day);const td=node('td',undefined,tr);const i=node('input',undefined,td);i.type='number';i.min=0;i.max=24;i.step='.25';i.value=old?.hours??'';const planned=roster.find(r=>r.person===p.id&&r.work===work&&r.day===day)?.planned??0;const pi=node('input',undefined,td);pi.type='number';pi.min=0;pi.max=24;pi.step='.25';pi.value=planned;pi.title='Geplande inzet (uren)';pi.setAttribute('aria-label','Geplande uren '+day);pi.style.width='64px';pi.style.display=entryMode==='plan'?'':'none';i.style.display=entryMode==='actual'?'':'none';if(entryMode==='actual'&&planned>0){i.placeholder=String(planned);i.title='Werkelijk invullen · planning '+planned+' uur'}pi.disabled=!planner()||lockState.status==='closed';i.title='Werkelijke uren '+day;i.setAttribute('aria-label','Werkelijke uren '+day);i.style.width='64px';pi.oninput=()=>{planDirty=true;recalc()};i.disabled=lockState.status==='closed'||role==='planner'||(old&&(old.status!=='open'||old.invoiced||old.owner!==accountName));
  if(old&&entryMode==='actual'){
   const status=node('small',({open:'Open',submitted:'Ingediend',approved:'Goedgekeurd'})[old.status]||old.status,td);
   status.className='hour-status';
@@ -1992,7 +2001,7 @@ if(path==='/hours'){
    ws.value=ws.dataset.last;week.value=week.dataset.last;employee.value=employee.dataset.last;return;
   }
   if(week.value!==week.dataset.last)extraPairs.clear();
-  if(role==='uitvoerder')supervisorEntry.week=Number(week.value);
+  if(role==='uitvoerder')supervisorEntry={...supervisorEntry,week:Number(week.value),year:planningYear,work:ws.value,person:employee.value};
   else managementHoursPeriod={year:planningYear,week:Number(week.value)};
   await refreshLock();
  });
@@ -2002,7 +2011,7 @@ if(path==='/hours'){
   }
   planningYear=Number(year.value);
   const selectedWeek=Math.min(Number(week.value),planningWeeks(planningYear));
-  if(role==='uitvoerder'){fillPlanWeeks(week);week.value=String(selectedWeek);supervisorEntry.week=selectedWeek;extraPairs.clear();await refreshLock();return;}
+  if(role==='uitvoerder'){fillPlanWeeks(week);week.value=String(selectedWeek);supervisorEntry={...supervisorEntry,year:planningYear,week:selectedWeek};extraPairs.clear();await refreshLock();return;}
   managementHoursPeriod={year:planningYear,week:selectedWeek};
   await show('/hours','Uren');
 });
@@ -2249,7 +2258,7 @@ if(path==='/finance/dashboard'){
  picker.onchange=drawDashboard;period.onchange=drawDashboard;availableInput.onchange=drawDashboard;drawDashboard();selectTab(dashboardTab);
  return}
 
-if(path==='/works'||path==='/people'){if(path==='/people'&&role==='uitvoerder')button(el('actions'),'Terug naar ureninvoer',()=>show('/supervisor/people','Medewerkers'));return renderRecordList(path.slice(1),label,moduleRights[path.slice(1)],ticket);}
+if(path==='/works'||path==='/people'){if(path==='/people'&&canViewSupervisorHours())button(el('actions'),'Terug naar ureninvoer',()=>show('/hours','Uren'));return renderRecordList(path.slice(1),label,moduleRights[path.slice(1)],ticket);}
 if(path==='/planning'){
  const filters=node('div',undefined,el('actions'));
  filters.classList.add('filter-toolbar');
