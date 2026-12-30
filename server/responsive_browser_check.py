@@ -279,6 +279,32 @@ def main():
                     assert page.locator('select').and_(page.get_by_label('Werk',exact=True)).input_value()=='90'
                     page.get_by_role('button',name='Terug naar werken',exact=True).click()
                     page.wait_for_function("document.querySelector('#heading').textContent === 'Werken'")
+                    work_row=page.get_by_role('row').filter(has_text='Beheer testwerk')
+                    work_row.get_by_role('button',name='Prijsafspraken',exact=True).click()
+                    pricing=page.locator('#project-pricing')
+                    pricing.get_by_label('Projectfacturatiemethode',exact=True).select_option('gemengd')
+                    pricing.get_by_label('Projectprijs excl. btw',exact=True).fill('12500')
+                    pricing.get_by_label('Projecttermijnen in procenten',exact=True).fill('40;60')
+                    with page.expect_response(lambda r:r.url.endswith('/billing/contracts') and r.request.method=='POST') as saved:
+                        pricing.get_by_role('button',name='Projectprijs opslaan',exact=True).click()
+                    assert saved.value.status==201
+                    work_row.get_by_text('€ 12.500,00',exact=True).wait_for()
+                    pricing.get_by_label('Projectuurtarief excl. btw',exact=True).fill('65.00')
+                    with page.expect_response(lambda r:r.url.endswith('/works/sales-rates') and r.request.method=='POST') as saved:
+                        pricing.get_by_role('button',name='Uurtarief opslaan',exact=True).click()
+                    assert saved.value.ok
+                    work_row.get_by_text('€ 65,00',exact=True).wait_for()
+                    pricing.get_by_label('Projectprijs excl. btw',exact=True).fill('13500')
+                    with page.expect_response(lambda r:'/billing/contracts/' in r.url and r.url.endswith('/edit') and r.request.method=='POST') as saved:
+                        pricing.get_by_role('button',name='Projectprijs opslaan',exact=True).click()
+                    assert saved.value.ok
+                    work_row.get_by_text('€ 13.500,00',exact=True).wait_for()
+                    with ftd.db() as conn:
+                        assert tuple(conn.execute('SELECT mode,fixed_price_cents FROM billing_contracts WHERE work=90').fetchone())==('gemengd',1350000)
+                        assert conn.execute('SELECT rate_cents FROM work_sales_rates WHERE work=90').fetchone()[0]==6500
+                        assert [r[0] for r in conn.execute('SELECT basis_points FROM billing_milestones WHERE contract_id=(SELECT id FROM billing_contracts WHERE work=90) ORDER BY sequence')]==[4000,6000]
+                        conn.execute('DELETE FROM billing_milestones WHERE contract_id=(SELECT id FROM billing_contracts WHERE work=90)')
+                        conn.execute('DELETE FROM billing_contracts WHERE work=90')
                     # Isolate these management fixtures from the subsequent supervisor
                     # tests, which deliberately use a single employee and work.
                     with ftd.db() as conn:
