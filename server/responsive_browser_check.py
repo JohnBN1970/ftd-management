@@ -210,7 +210,7 @@ def main():
                     page.locator('#nav-toggle').click()
                 page.locator('#nav').get_by_role('button',name='Dashboard',exact=True).click()
                 tasks_tab = page.get_by_role('button', name='Openstaande taken & agenda', exact=True)
-                tasks_tab.wait_for()
+                page.get_by_role('button', name='Openstaande taken & agenda', exact=True, pressed=True).wait_for()
                 assert tasks_tab.get_attribute('aria-pressed') == 'true'
                 assert page.get_by_role('heading', name='Openstaande taken', exact=True).is_visible()
                 assert page.get_by_role('heading', name='Agenda · komende 14 dagen', exact=True).is_visible()
