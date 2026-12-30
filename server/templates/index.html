@@ -1726,13 +1726,13 @@ if(path==='/hours'){
  if(role!=='uitvoerder'&&!denied.includes('work_hours_report_pdf')){
   const reportForm=node('form',undefined,el('actions'));reportForm.id='work-hours-report';
   node('strong','Urenrapport per werk (PDF)',reportForm);
-  const project=node('select',undefined,node('label','Rapportwerk ',reportForm));project.required=true;
+  const project=node('select',undefined,node('label','Rapportwerk ',reportForm));project.setAttribute('aria-label','Rapportwerk');project.required=true;
   node('option','Kies een werk',project).value='';
   for(const w of works)node('option',w.name,project).value=String(w.id);
   if(works.length===1)project.value=String(works[0].id);
-  const start=node('input',undefined,node('label','Rapport vanaf ',reportForm));start.type='date';start.required=true;start.value=planningYear+'-01-01';
-  const end=node('input',undefined,node('label','Rapport t/m ',reportForm));end.type='date';end.required=true;end.value=planningYear+'-12-31';
-  const status=node('select',undefined,node('label','Rapportstatus ',reportForm));
+  const start=node('input',undefined,node('label','Rapport vanaf ',reportForm));start.setAttribute('aria-label','Rapport vanaf');start.type='date';start.required=true;start.value=planningYear+'-01-01';
+  const end=node('input',undefined,node('label','Rapport t/m ',reportForm));end.setAttribute('aria-label','Rapport t/m');end.type='date';end.required=true;end.value=planningYear+'-12-31';
+  const status=node('select',undefined,node('label','Rapportstatus ',reportForm));status.setAttribute('aria-label','Rapportstatus');
   for(const [v,label] of [['all','Alle statussen'],['approved','Goedgekeurd'],['submitted','Ingediend'],['open','Open']])node('option',label,status).value=v;
   const download=node('button','Urenrapport downloaden',reportForm);download.type='submit';
   const feedback=node('span','',reportForm);feedback.setAttribute('role','status');
