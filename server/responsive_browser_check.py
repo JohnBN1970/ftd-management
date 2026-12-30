@@ -8,6 +8,22 @@ import server as ftd
 from werkzeug.security import generate_password_hash
 from server import app
 
+def choose_hours_option(page, caption, value):
+    # Exercise the actual visible dropdown, not the underlying native select.
+    picker = page.locator(f'[data-hours-search="{caption}"]')
+    trigger = picker.locator('.relation-picker-trigger')
+    trigger.wait_for(state='visible')
+    select = page.locator('select').and_(page.get_by_label(caption, exact=True))
+    label = select.locator(f'option[value="{value}"]').inner_text()
+    trigger.click()
+    search = picker.get_by_role('searchbox')
+    search.fill('onbekende zoekterm xyz')
+    picker.get_by_text('Geen overeenkomsten.', exact=True).wait_for()
+    search.fill(label.lower())
+    picker.get_by_role('button', name=label, exact=True).click()
+    assert select.input_value() == str(value)
+    assert label in trigger.inner_text()
+
 def main():
     temp = tempfile.TemporaryDirectory()
     ftd.DB = str(Path(temp.name) / 'responsive.sqlite')
@@ -454,7 +470,7 @@ def main():
             page.get_by_label('Weergave',exact=True).wait_for()
             assert page.get_by_label('Weergave',exact=True).input_value()=='work'
             assert page.get_by_label('Weergave',exact=True).locator('option[value=work]').inner_text()=='Per project'
-            page.locator('select').and_(page.get_by_label('Werk',exact=True)).select_option('101')
+            choose_hours_option(page, 'Werk', '101')
             page.locator('#data .relation-picker').nth(1).locator('.relation-picker-trigger').wait_for()
             page.get_by_label('Jaar',exact=True).wait_for()
             page.get_by_label('Jaar',exact=True).select_option('2026')
@@ -533,7 +549,7 @@ def main():
             work_picker.get_by_role('button',name='Test werk',exact=True).click()
             if page.get_by_label('Weeknummer',exact=True).input_value()!='1':
                 page.get_by_label('Weeknummer',exact=True).select_option('1')
-            page.locator('#actions').get_by_label('Medewerker',exact=True).select_option('101')
+            choose_hours_option(page, 'Medewerker', '101')
             page.get_by_label('Werkelijke uren 2027-01-05',exact=True).wait_for()
             assert page.get_by_label('Werkelijke uren 2027-01-05',exact=True).input_value()=='7'
             page.get_by_label('Weeknummer',exact=True).select_option('2')
@@ -545,7 +561,7 @@ def main():
                 copied=conn.execute("SELECT hours,status FROM hours WHERE person=101 AND work=101 AND day='2027-01-12'").fetchone()
                 assert copied and tuple(copied)==(7,'open')
             page.get_by_label('Weergave',exact=True).select_option('work')
-            page.locator('select').and_(page.get_by_label('Werk',exact=True)).select_option('101')
+            choose_hours_option(page, 'Werk', '101')
             assert page.get_by_label('Werkelijke uren 2027-01-12',exact=True).input_value()=='7'
             page.locator('#nav').get_by_role('button',name='Dashboard',exact=True).click()
             page.get_by_label('Weekoverzicht').select_option('2027-01-11')
@@ -692,7 +708,7 @@ def main():
             expect(b.get_by_text('Goedgekeurd',exact=True)).to_be_visible()
             expect(matrix.get_by_text('Weekproef Alleen planning',exact=True)).to_be_visible()
             expect(matrix.get_by_role('row').filter(has_text='Week totaal').locator('th').nth(-2)).to_have_text('14')
-            page.locator('select').and_(page.get_by_label('Werk',exact=True)).select_option(str(w1))
+            choose_hours_option(page, 'Werk', str(w1))
             expect(matrix.get_by_text('Weekproef B',exact=True)).to_have_count(0)
             dashboard_week()  # explicit dashboard link clears both filters
             expect(matrix.get_by_text('Weekproef B',exact=True)).to_be_visible()
@@ -709,7 +725,7 @@ def main():
             expect(b.get_by_label('Werkelijke uren 2021-01-03')).to_have_value('6')
             # Real browser download (not a mocked PDF response) independent of the matrix filters.
             report=page.locator('#work-hours-report')
-            report.get_by_label('Rapportwerk',exact=True).select_option(str(w1))
+            choose_hours_option(page, 'Rapportwerk', str(w1))
             report.get_by_label('Rapport vanaf',exact=True).fill('2020-12-28')
             report.get_by_label('Rapport t/m',exact=True).fill('2021-01-03')
             report.get_by_label('Rapportstatus',exact=True).select_option('approved')
@@ -743,7 +759,7 @@ def main():
             expect(page.get_by_label('Jaar',exact=True)).to_have_value('2027')
             page.get_by_label('Weeknummer',exact=True).select_option('1')
             expect(page.locator('.hoursmatrix')).to_be_visible()
-            page.locator('select').and_(page.get_by_label('Werk',exact=True)).select_option(str(work))
+            choose_hours_option(page, 'Werk', str(work))
             def correct_dialog(dialog):
                 dialog.accept('6' if 'Gecorrigeerde' in dialog.message else 'Werkbon')
             page.on('dialog',correct_dialog)
@@ -760,7 +776,7 @@ def main():
             if not page.locator('#nav').is_visible():
                 page.locator('#nav-toggle').click()
             page.locator('#nav').get_by_role('button',name='Uren',exact=True).click()
-            page.locator('select').and_(page.get_by_label('Werk',exact=True)).select_option(str(work))
+            choose_hours_option(page, 'Werk', str(work))
             page.once('dialog',lambda dialog:dialog.accept())
             with page.expect_response(lambda r:r.url.endswith('/row/delete') and r.status==200):
                 page.get_by_role('row').filter(has_text='Urenproef PR65').get_by_role('button',name='Regel verwijderen',exact=True).click()
@@ -828,11 +844,33 @@ def main():
             assert worker_page.get_by_label('Werkelijke uren 2026-12-21',exact=True).input_value()=='8'
             assert worker_page.get_by_label('Werkelijke uren 2026-12-21',exact=True).is_disabled()
             assert worker_page.get_by_label('Weeknummer',exact=True).input_value()=='52'
+            choose_hours_option(worker_page, 'Werk', str(new_work))
+            worker_page.get_by_label('Werkelijke uren 2026-12-21',exact=True).wait_for()
+            worker_page.get_by_label('Weergave',exact=True).select_option('person')
+            choose_hours_option(worker_page, 'Medewerker', str(new_person))
+            worker_page.get_by_label('Werkelijke uren 2026-12-21',exact=True).wait_for()
+            assert worker_page.get_by_label('Weeknummer',exact=True).input_value()=='52'
+            assert worker_page.get_by_label('Werkelijke uren 2026-12-21',exact=True).input_value()=='8'
+            # Clearing the searchable filter and dismissing it by keyboard must not change the week.
+            picker=worker_page.locator('[data-hours-search="Medewerker"]')
+            trigger=picker.locator('.relation-picker-trigger')
+            trigger.click()
+            search=picker.get_by_role('searchbox')
+            search.fill('Weekproef A')
+            picker.get_by_text('Geen overeenkomsten.',exact=True).wait_for()
+            search.press('Escape')
+            assert not search.is_visible()
+            assert str(new_person)==worker_page.locator('select').and_(worker_page.get_by_label('Medewerker',exact=True)).input_value()
+            trigger.click()
+            picker.get_by_role('button',name='Alle medewerkers',exact=True).click()
+            assert worker_page.locator('select').and_(worker_page.get_by_label('Medewerker',exact=True)).input_value()==''
+            worker_page.get_by_label('Werkelijke uren 2026-12-21',exact=True).wait_for()
+            assert worker_page.get_by_label('Weeknummer',exact=True).input_value()=='52'
             report=worker_page.locator('#work-hours-report')
             assert report.get_by_label('Rapport vanaf',exact=True).input_value()=='2026-12-21'
             assert report.get_by_label('Rapport t/m',exact=True).input_value()=='2026-12-27'
-            report.get_by_label('Rapportwerk',exact=True).select_option(str(new_work))
-            report.get_by_label('Rapportmedewerker',exact=True).select_option(str(new_person))
+            choose_hours_option(worker_page, 'Rapportwerk', str(new_work))
+            choose_hours_option(worker_page, 'Rapportmedewerker', str(new_person))
             report.get_by_label('Rapport vanaf',exact=True).fill('2026-12-21')
             report.get_by_label('Rapport t/m',exact=True).fill('2026-12-21')
             report.get_by_label('Rapportstatus',exact=True).select_option('approved')
